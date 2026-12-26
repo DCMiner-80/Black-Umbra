@@ -10,10 +10,11 @@ import type {
   PlayerProfile,
   PlayerSnapshot,
   Team,
+  VehicleKind,
   VehicleSnapshot,
   WeaponId,
 } from '../../shared/types';
-import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS, EQUIPMENT, VEHICLE_ENTER_RANGE } from '../../shared/weapons';
+import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS, EQUIPMENT, VEHICLE_ENTER_RANGE, VEHICLE_ENTER_VERTICAL_TOLERANCE, SKYBIKE_ENTER_VERTICAL_TOLERANCE } from '../../shared/weapons';
 import { TUNING_CONFIG } from '../../shared/tuning';
 import {
   createMoveState,
@@ -26,7 +27,7 @@ import {
   type MoveState,
 } from '../../shared/movement';
 import { resolveMap } from '../../shared/maps';
-import { clamp, lerpAngle, normalizeAngle, raycastColliders as raycastColliders2D, resolveCircleVsCollidersAtHeight, type CircleHit } from '../../shared/collision';
+import { clamp, lerpAngle, normalizeAngle, rayBoxDistance, raycastColliders as raycastColliders2D, resolveCircleVsCollidersAtHeight, type CircleHit } from '../../shared/collision';
 import { World } from './world';
 import { FxSystem } from './effects';
 import { PickupManager, ObjectiveViews } from './entities';
@@ -50,6 +51,7 @@ import {
   ModelFactory,
   PlayerModel,
   createRaiderModel,
+  createSkybikeModel,
   createWeaponModel,
   disposeModelGeometry,
   type PoseInput,
@@ -92,8 +94,12 @@ interface PlayerInterp {
 
 interface VehicleSample {
   t: number;
+  kind: VehicleKind;
   x: number;
+  y: number;
   z: number;
+  vy: number;
+  pitch: number;
   yaw: number;
   yawVel: number;
   vx: number;
@@ -108,9 +114,13 @@ interface VehicleSample {
 
 interface VehicleRunner {
   model: RaiderModel;
+  kind: VehicleKind;
   samples: VehicleSample[];
   x: number;
+  y: number;
   z: number;
+  vy: number;
+  pitch: number;
   yaw: number;
   yawVel: number;
   vx: number;
@@ -266,6 +276,8 @@ export class GameEngine {
     zoomed: false,
     inVehicle: false,
     nearVehicle: false,
+    nearVehicleKind: null,
+    vehicleKind: 'raider',
     vehicleSpeed: 0,
     vehicleBoost: 0,
     vehicleHealth: 0,
@@ -900,15 +912,23 @@ export class GameEngine {
     seen.clear();
     for (const v of snapshot.vehicles) {
       seen.add(v.id);
+      const kind: VehicleKind = v.kind === 'skybike' ? 'skybike' : 'raider';
+      const y = typeof v.y === 'number' && Number.isFinite(v.y) ? v.y : 0;
+      const vy = typeof v.vy === 'number' && Number.isFinite(v.vy) ? v.vy : 0;
+      const pitch = typeof v.pitch === 'number' && Number.isFinite(v.pitch) ? v.pitch : 0;
       let r = this.vehicles.get(v.id);
       if (!r) {
-        const model = createRaiderModel(this.factory);
+        const model = kind === 'skybike' ? createSkybikeModel(this.factory) : createRaiderModel(this.factory);
         this.scene.add(model.group);
         r = {
           model,
+          kind,
           samples: [],
           x: v.x,
+          y,
           z: v.z,
+          vy,
+          pitch,
           yaw: v.yaw,
           yawVel: v.yawVel,
           vx: v.vx,
@@ -929,8 +949,12 @@ export class GameEngine {
       if (!last || last.t !== snapshot.serverTime) {
         r.samples.push({
           t: snapshot.serverTime,
+          kind,
           x: v.x,
+          y,
           z: v.z,
+          vy,
+          pitch,
           yaw: v.yaw,
           yawVel: v.yawVel,
           vx: v.vx,
@@ -1008,7 +1032,7 @@ export class GameEngine {
         if (v) {
           this.pred.x = v.x;
           this.pred.z = v.z;
-          this.pred.y = 0;
+          this.pred.y = v.y;
           this.pred.vx = 0;
           this.pred.vy = 0;
           this.pred.vz = 0;
@@ -1311,11 +1335,12 @@ export class GameEngine {
         const v = this.vehicles.get(ev.vehicleId);
         if (ev.action === 'destroyed') {
           const vx = v?.x ?? 0;
+          const vy = (v?.y ?? 0) + 1.1;
           const vz = v?.z ?? 0;
-          fx?.explosion(vx, 1.1, vz, 6.2, '#ff944a');
-          const dist = this.camera.position.distanceTo(_a.set(vx, 1, vz));
+          fx?.explosion(vx, vy, vz, 6.2, '#ff944a');
+          const dist = this.camera.position.distanceTo(_a.set(vx, vy, vz));
           const nowPerf = performance.now();
-          this.audio.explosionAt(vx, 1.1, vz, nowPerf);
+          this.audio.explosionAt(vx, vy, vz, nowPerf);
           const closeness = clamp(1 - dist / 28, 0, 1);
           this.empPulse = Math.max(this.empPulse, closeness * 0.8);
           const side = Math.random() < 0.5 ? -1 : 1;
@@ -1356,11 +1381,21 @@ export class GameEngine {
     let maxRange = def.range;
     if (ev.weapon === 'voidblade') maxRange = def.meleeRange;
     const origin = _a.set(ev.origin[0], ev.origin[1], ev.origin[2]);
-    const horiz = Math.hypot(dir.x, dir.z);
     let dist = maxRange;
-    if (this.map && horiz > 0.0001) {
-      const wallH = raycastColliders2D(ev.origin[0], ev.origin[2], dir.x, dir.z, maxRange * horiz, this.map.colliders);
-      dist = Math.min(maxRange, wallH / horiz);
+    if (this.map) {
+      for (const c of this.map.colliders) {
+        const t = rayBoxDistance(
+          ev.origin[0], ev.origin[1], ev.origin[2],
+          dir.x, dir.y, dir.z,
+          c.pos[0] - c.size[0] / 2, c.pos[1] - c.size[1] / 2, c.pos[2] - c.size[2] / 2,
+          c.pos[0] + c.size[0] / 2, c.pos[1] + c.size[1] / 2, c.pos[2] + c.size[2] / 2,
+        );
+        if (t !== null && t > 0.01 && t < dist) dist = t;
+      }
+      if (dir.y < -1e-5 && ev.origin[1] > 0) {
+        const tGround = -ev.origin[1] / dir.y;
+        if (tGround > 0.01 && tGround < dist) dist = tGround;
+      }
     }
     if (ev.hit && ev.targetId) {
       const tp = this.entityPos(ev.targetId, snapshot);
@@ -1373,10 +1408,9 @@ export class GameEngine {
   }
 
   private localShotOrigin(weapon: WeaponId, fallback: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3 {
-    void fallback;
     if (this.local?.vehicleId) {
-      _b.set(this.camera.position.x, this.camera.position.y - 0.4, this.camera.position.z);
-      return new THREE.Vector3().copy(_b).addScaledVector(dir, 8.2);
+      // Use the authoritative muzzle origin so twin Skybike tracers start at their own barrels.
+      return fallback.clone();
     }
     const vm = this.viewModels.get(weapon);
     if (vm) {
@@ -1392,14 +1426,14 @@ export class GameEngine {
     if (this.snapshot && id === this.snapshot.youId && this.local) {
       if (this.local.vehicleId) {
         const v = this.vehicles.get(this.local.vehicleId);
-        if (v) return { x: v.x, y: 0.8, z: v.z };
+        if (v) return { x: v.x, y: v.y + (v.kind === 'skybike' ? 0.85 : 0.8), z: v.z };
       }
       return { x: this.pred.x, y: this.pred.y, z: this.pred.z };
     }
     const r = this.runners.get(id);
     if (r) return { x: r.pos.x, y: r.pos.y, z: r.pos.z };
     const veh = this.vehicles.get(id);
-    if (veh) return { x: veh.x, y: 0.9, z: veh.z };
+    if (veh) return { x: veh.x, y: veh.y + 0.9, z: veh.z };
     const snap = snapshot ?? this.snapshot;
     const p = snap?.players.find((pl) => pl.id === id);
     return p ? { x: p.x, y: p.y, z: p.z } : null;
@@ -1687,7 +1721,10 @@ export class GameEngine {
     if (driving) {
       // Accumulate a virtual wheel from mouse X; it re-centers in the frame loop.
       this.vehicleMouseSteer = clamp(this.vehicleMouseSteer + dx * sens * VEHICLE_MOUSE_STEER_GAIN, -1, 1);
-      this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, -0.28, 0.42);
+      const drivingKind = this.vehicles.get(this.local?.vehicleId ?? '')?.kind;
+      const minPitch = drivingKind === 'skybike' ? -0.85 : -0.28;
+      const maxPitch = drivingKind === 'skybike' ? 0.65 : 0.42;
+      this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, minPitch, maxPitch);
     } else {
       this.localYaw -= dx * sens;
       const pitchLim = TUNING_CONFIG.player.pitchLimit;
@@ -2162,7 +2199,10 @@ export class GameEngine {
     for (const r of this.vehicles.values()) {
       const samples = r.samples;
       let x = r.x;
+      let y = r.y;
       let z = r.z;
+      let vy = r.vy;
+      let pitch = r.pitch;
       let yaw = r.yaw;
       let yawVel = r.yawVel;
       let vx = r.vx;
@@ -2179,25 +2219,30 @@ export class GameEngine {
           const latest = samples[samples.length - 1];
           const extra = clamp((renderTime - latest.t) / 1000, 0, 0.2);
           x = latest.x + latest.vx * extra;
+          y = Math.max(0, latest.y + latest.vy * extra);
           z = latest.z + latest.vz * extra;
           // Extrapolate heading with the authoritative yaw rate so turns do not freeze between snapshots.
           yaw = normalizeAngle(latest.yaw + latest.yawVel * extra);
           yawVel = latest.yawVel;
           vx = latest.vx; vz = latest.vz;
+          vy = latest.vy; pitch = latest.pitch;
           speed = latest.speed; steer = latest.steer; boost = latest.boost; health = latest.health; wheelSpin = latest.wheelSpin; driverId = latest.driverId;
         } else if (nextIdx === 0) {
           const s = samples[0];
-          x = s.x; z = s.z; yaw = s.yaw; yawVel = s.yawVel; vx = s.vx; vz = s.vz;
+          x = s.x; y = s.y; z = s.z; yaw = s.yaw; yawVel = s.yawVel; vx = s.vx; vz = s.vz;
+          vy = s.vy; pitch = s.pitch;
           speed = s.speed; steer = s.steer; boost = s.boost; health = s.health; wheelSpin = s.wheelSpin; driverId = s.driverId;
         } else {
           const a = samples[nextIdx - 1];
           const b = samples[nextIdx];
           const alpha = clamp((renderTime - a.t) / Math.max(1, b.t - a.t), 0, 1);
           x = a.x + (b.x - a.x) * alpha;
+          y = a.y + (b.y - a.y) * alpha;
           z = a.z + (b.z - a.z) * alpha;
           yaw = lerpAngle(a.yaw, b.yaw, alpha);
           yawVel = b.yawVel;
           vx = b.vx; vz = b.vz;
+          vy = b.vy; pitch = a.pitch + (b.pitch - a.pitch) * alpha;
           speed = a.speed + (b.speed - a.speed) * alpha;
           steer = a.steer + (b.steer - a.steer) * alpha;
           boost = a.boost + (b.boost - a.boost) * alpha;
@@ -2206,14 +2251,24 @@ export class GameEngine {
           driverId = b.driverId;
         }
       }
-      r.x = x; r.z = z; r.yaw = yaw; r.yawVel = yawVel; r.vx = vx; r.vz = vz;
+      r.x = x; r.y = y; r.z = z; r.vy = vy; r.pitch = pitch; r.yaw = yaw; r.yawVel = yawVel; r.vx = vx; r.vz = vz;
       r.speed = speed; r.steer = steer; r.boost = boost; r.health = health; r.wheelSpin = wheelSpin; r.driverId = driverId;
       const destroyed = health <= 0;
       const group = r.model.group;
-      group.position.set(x, destroyed ? -0.22 : 0, z);
+      group.position.set(x, y + (destroyed ? -0.22 : 0), z);
       group.rotation.y = yaw;
-      group.rotation.z += ((destroyed ? 0.24 : 0) - group.rotation.z) * Math.min(1, dt * 4);
-      group.rotation.x += ((destroyed ? -0.1 : 0) - group.rotation.x) * Math.min(1, dt * 4);
+      let targetRoll = 0.24;
+      if (!destroyed) {
+        if (r.kind === 'skybike') {
+          const bank = clamp(-steer * 0.46 - (Math.abs(speed) > 4 ? steer * 0.12 : 0), -0.52, 0.52);
+          targetRoll = bank * Math.min(1, 0.35 + Math.abs(speed) / 14);
+        } else {
+          targetRoll = 0;
+        }
+      }
+      group.rotation.z += (targetRoll - group.rotation.z) * Math.min(1, dt * (r.kind === 'skybike' ? 6 : 4));
+      const targetPitch = destroyed ? -0.1 : pitch;
+      group.rotation.x += (targetPitch - group.rotation.x) * Math.min(1, dt * (r.kind === 'skybike' ? 8 : 10));
       for (const w of r.model.wheels) w.rotation.x = wheelSpin;
       r.model.boostGlow.visible = !destroyed && boost > 0.15;
       if (r.model.boostGlow.visible) {
@@ -2225,10 +2280,10 @@ export class GameEngine {
       if (r.smokeTimer <= 0 && this.fx) {
         r.smokeTimer = destroyed ? 0.09 : health < r.maxHealth * 0.38 ? 0.16 : 1;
         if (destroyed) {
-          this.fx.sparks({ x: x - Math.sin(yaw) * 0.9, y: 1.2, z: z - Math.cos(yaw) * 0.9 }, Math.random() > 0.5 ? '#ff9d4b' : '#5a5a5a', 2, 2.4, 0.7, 5, 0.5);
-          if (Math.random() > 0.55) this.fx.sparks({ x, y: 1.1, z }, '#ffcf8a', 2, 1.4, 0.3, 3, 0.2);
+          this.fx.sparks({ x: x - Math.sin(yaw) * 0.9, y: y + 1.2, z: z - Math.cos(yaw) * 0.9 }, Math.random() > 0.5 ? '#ff9d4b' : '#5a5a5a', 2, 2.4, 0.7, 5, 0.5);
+          if (Math.random() > 0.55) this.fx.sparks({ x, y: y + 1.1, z }, '#ffcf8a', 2, 1.4, 0.3, 3, 0.2);
         } else if (health < r.maxHealth * 0.38) {
-          this.fx.sparks({ x: x + (Math.random() - 0.5) * 0.5, y: 1.45, z: z + 0.8 + (Math.random() - 0.5) * 0.5 }, '#676a70', 2, 1.8, 0.85, -2.5, 0.8);
+          this.fx.sparks({ x: x + (Math.random() - 0.5) * 0.5, y: y + 1.45, z: z + 0.8 + (Math.random() - 0.5) * 0.5 }, '#676a70', 2, 1.8, 0.85, -2.5, 0.8);
         }
       }
     }
@@ -2271,9 +2326,13 @@ export class GameEngine {
     this.cameraDip.update(dt);
 
     if (driving && veh) {
-      // Chase camera behind the Raider. Orbit, anchor position, height and body
+      // Chase camera behind the active vehicle. Orbit, anchor position, height and body
       // roll are smoothed separately so 20 Hz snapshots and hard steering do not
-      // snap or jitter the view.
+      // snap or jitter the view. Skybike flight follows the chassis altitude.
+      const isBike = veh.kind === 'skybike';
+      const chaseDist = isBike ? 7.2 : 6.4;
+      const camHeight = isBike ? 2.6 : 3.15;
+      const minCeilBottom = veh.y > 0.2 ? veh.y + 1.6 : 1.4;
       const targetYaw = veh.yaw;
       if (!this.vehicleCamReady) {
         this.vehicleCamReady = true;
@@ -2283,9 +2342,9 @@ export class GameEngine {
         this.vehicleLookCeil = Infinity;
         const fx0 = -Math.sin(targetYaw);
         const fz0 = -Math.cos(targetYaw);
-        this.vehicleCamX = veh.x - fx0 * 6.4;
-        this.vehicleCamZ = veh.z - fz0 * 6.4;
-        this.vehicleCamY = 3.15;
+        this.vehicleCamX = veh.x - fx0 * chaseDist;
+        this.vehicleCamZ = veh.z - fz0 * chaseDist;
+        this.vehicleCamY = veh.y + camHeight;
       }
       this.vehicleCamYaw = lerpAngle(this.vehicleCamYaw, targetYaw, 1 - Math.exp(-8.5 * dt));
       // Slightly faster aim yaw keeps the crosshair close to the authoritative vehicle heading.
@@ -2295,10 +2354,14 @@ export class GameEngine {
       const aimFx = -Math.sin(this.localYaw);
       const aimFz = -Math.cos(this.localYaw);
       const follow = 1 - Math.exp(-22 * dt);
-      this.vehicleCamX += (veh.x - posFx * 6.4 - this.vehicleCamX) * follow;
-      this.vehicleCamZ += (veh.z - posFz * 6.4 - this.vehicleCamZ) * follow;
-      const desiredCamY = 3.15 + Math.sin(this.time * 7) * 0.02 * Math.min(1, Math.abs(veh.speed) / 10);
-      const camCeil = Math.min(this.ceilingLimitAt(this.vehicleCamX, this.vehicleCamZ, 0.35), this.ceilingLimitAt(veh.x, veh.z, 0.6));
+      this.vehicleCamX += (veh.x - posFx * chaseDist - this.vehicleCamX) * follow;
+      this.vehicleCamZ += (veh.z - posFz * chaseDist - this.vehicleCamZ) * follow;
+      const bobAmp = isBike ? 0.035 : 0.02;
+      const desiredCamY = veh.y + camHeight + Math.sin(this.time * 7) * bobAmp * Math.min(1, Math.abs(veh.speed) / 10);
+      const camCeil = Math.min(
+        this.ceilingLimitAt(this.vehicleCamX, this.vehicleCamZ, 0.35, minCeilBottom),
+        this.ceilingLimitAt(veh.x, veh.z, 0.6, minCeilBottom),
+      );
       // Ease toward the lowered tunnel/deck height while keeping a hard safety cap below the slab.
       const hardCamMaxY = Number.isFinite(camCeil) ? Math.max(1.4, camCeil - 0.08) : Infinity;
       const softCamMaxY = Number.isFinite(camCeil) ? Math.max(1.4, camCeil - 0.32) : Infinity;
@@ -2317,7 +2380,10 @@ export class GameEngine {
       const lookX = camX + aimFx * 18 * cp;
       const lookZ = camZ + aimFz * 18 * cp;
       const baseLookY = camY + 18 * sp;
-      const lookCeil = Math.min(this.ceilingLimitAt(lookX, lookZ, 0.2), this.ceilingLimitAt(veh.x + aimFx * 3, veh.z + aimFz * 3, 0.4));
+      const lookCeil = Math.min(
+        this.ceilingLimitAt(lookX, lookZ, 0.2, minCeilBottom),
+        this.ceilingLimitAt(veh.x + aimFx * 3, veh.z + aimFz * 3, 0.4, minCeilBottom),
+      );
       // Ease the look-height limit under overhead cover instead of popping the view down.
       const softLookMaxY = Number.isFinite(lookCeil) ? lookCeil - 0.32 : Infinity;
       if (!Number.isFinite(softLookMaxY)) {
@@ -2338,7 +2404,7 @@ export class GameEngine {
       _a.set(lookX, lookY, lookZ);
       camera.up.set(0, 1, 0);
       camera.lookAt(_a);
-      const targetRoll = -this.boostSteerVisual(veh) * 0.03;
+      const targetRoll = -this.boostSteerVisual(veh) * (isBike ? 0.085 : 0.03);
       this.vehicleRoll += (targetRoll - this.vehicleRoll) * (1 - Math.exp(-7 * dt));
       camera.rotation.z += this.vehicleRoll + (Math.random() - 0.5) * this.shake * 0.02;
       const targetFov = Math.max(72, this.baseFov() * 0.92) + (veh.boost > 0.15 ? 5 : 0) + Math.min(5, Math.abs(veh.speed) * 0.18);
@@ -2578,14 +2644,14 @@ export class GameEngine {
   }
 
   /** Lowest overhead slab bottom over a point, or Infinity in the open. */
-  private ceilingLimitAt(x: number, z: number, radius: number): number {
+  private ceilingLimitAt(x: number, z: number, radius: number, minBottom = 1.4): number {
     const colliders = this.map?.colliders;
     if (!colliders) return Infinity;
     let limit = Infinity;
     for (const c of colliders) {
       const bottom = c.pos[1] - c.size[1] / 2;
       const top = c.pos[1] + c.size[1] / 2;
-      if (bottom < 1.4 || top < 2.0) continue;
+      if (bottom < minBottom || top < minBottom + 0.6) continue;
       if (x < c.pos[0] - c.size[0] / 2 - radius || x > c.pos[0] + c.size[0] / 2 + radius) continue;
       if (z < c.pos[2] - c.size[2] / 2 - radius || z > c.pos[2] + c.size[2] / 2 + radius) continue;
       if (bottom < limit) limit = bottom;
@@ -2596,16 +2662,20 @@ export class GameEngine {
   private updateHudLive(dt: number, serverNow: number, active: boolean): void {
     const local = this.local;
     const veh = local?.vehicleId ? this.vehicles.get(local.vehicleId) : null;
-    // Enter-vehicle prompt: on foot, alive, inside interaction range of a free Raider.
+    // Enter-vehicle prompt: on foot, alive, inside interaction range of a free vehicle.
     let nearVehicle = false;
+    let nearVehicleKind: VehicleKind | null = null;
     if (local && local.alive && !local.vehicleId && !local.hasFlag && !local.hasBall && this.snapshot?.phase === 'playing') {
       let best = VEHICLE_ENTER_RANGE + 0.35;
       for (const r of this.vehicles.values()) {
         if (r.driverId || r.current.destroyedAt !== null) continue;
+        const verticalTolerance = r.kind === 'skybike' ? SKYBIKE_ENTER_VERTICAL_TOLERANCE : VEHICLE_ENTER_VERTICAL_TOLERANCE;
+        if (Math.abs(r.y - this.pred.y) > verticalTolerance) continue;
         const d = Math.hypot(r.x - this.pred.x, r.z - this.pred.z);
         if (d <= best) {
           best = d;
           nearVehicle = true;
+          nearVehicleKind = r.kind;
         }
       }
     }
@@ -2615,6 +2685,8 @@ export class GameEngine {
     info.zoomed = this.effectiveZoomed;
     info.inVehicle = Boolean(veh);
     info.nearVehicle = nearVehicle;
+    info.nearVehicleKind = nearVehicleKind;
+    info.vehicleKind = veh ? veh.kind : 'raider';
     info.vehicleSpeed = veh?.speed ?? 0;
     info.vehicleBoost = veh?.boost ?? 0;
     info.vehicleHealth = veh?.health ?? 0;

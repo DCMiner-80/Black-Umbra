@@ -240,7 +240,7 @@ describe('expanded maps — multi-level traversal and tunnel physics', () => {
         expect(reachedGround, `${map.id} ramp ${r.id} descended to ground`).toBe(true);
         expect(downAirborne, `${map.id} ramp ${r.id} stayed grounded while descending`).toBe(false);
         expect(down.onGround).toBe(true);
-        expect(down.y, `${map.id} ramp ${r.id} ground height`).toBeLessThan(0.03);
+        expect(Math.abs(down.y - baseY), `${map.id} ramp ${r.id} lower surface height`).toBeLessThan(0.03);
       }
     });
 

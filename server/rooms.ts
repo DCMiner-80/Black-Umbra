@@ -1497,9 +1497,9 @@ function pickMatchConfig(playlist: PlaylistId): { mode: GameMode; mapId: string 
   const modes = PLAYLISTS[playlist].modes;
   const mode = modes[Math.floor(Math.random() * modes.length)];
   let pool: string[];
-  if (mode === 'ctf') pool = ['frostline', 'umbra_basin'];
-  else if (mode === 'oddball' || mode === 'koth') pool = ['citadel_nine', 'umbra_basin'];
-  else if (mode === 'infection') pool = ['citadel_nine', 'frostline'];
+  if (mode === 'ctf') pool = ['frostline', 'umbra_basin', 'umbra_depths'];
+  else if (mode === 'oddball' || mode === 'koth') pool = ['citadel_nine', 'umbra_basin', 'umbra_depths'];
+  else if (mode === 'infection') pool = ['citadel_nine', 'frostline', 'umbra_depths'];
   else pool = BUILTIN_MAPS.map((m) => m.id);
   return { mode, mapId: pool[Math.floor(Math.random() * pool.length)] };
 }
