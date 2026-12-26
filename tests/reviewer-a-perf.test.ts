@@ -169,7 +169,7 @@ describe('Reviewer A: zero-allocation hot paths', () => {
       '  private updateCameraAndViewmodel(dt: number, serverNow: number, active: boolean): void {',
     );
     expectAllocationFree('GameEngine.updateRemotePlayers', 'src/game/engine.ts', '  private updateRemotePlayers(dt: number, renderTime: number, serverNow: number): void {');
-    expectAllocationFree('GameEngine.updateVehicles', 'src/game/engine.ts', '  private updateVehicles(dt: number, renderTime: number, serverNow: number): void {');
+    expectAllocationFree('GameEngine.updateVehicles', 'src/game/engine.ts', '  private updateVehicles(dt: number, renderTime: number): void {');
     expectAllocationFree('GameEngine.updateLiveSystems', 'src/game/engine.ts', '  private updateLiveSystems(dt: number, serverNow: number): void {');
     // Prediction must reuse the scratch command/context/events rather than building them per frame.
     const pred = bodyOf('src/game/engine.ts', '  private updatePrediction(dt: number): void {');

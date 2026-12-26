@@ -1,7 +1,7 @@
 // Browser QA for Raider vehicle drivability.
 // Runs against an already-running production server (default http://127.0.0.1:3010).
 // Creates a zero-bot custom lobby, walks to the nearest vehicle, enters with E, drives
-// with keyboard input, verifies the HUD/state, and exits again.
+// with keyboard and mouse steering, verifies the HUD/state, and exits again.
 //
 // Usage: BASE_URL=http://127.0.0.1:3010 node scripts/browser-vehicles.mjs
 import { chromium } from 'playwright';
@@ -50,12 +50,10 @@ const initScript = () => {
   }
   const NativeSocket = window.WebSocket;
   window.__vehProbe = {
-    youId: null,
     phase: null,
     me: null,
     vehicles: [],
     lastInput: null,
-    snapshots: 0,
   };
   class ProbeSocket extends NativeSocket {
     constructor(...args) {
@@ -68,11 +66,7 @@ const initScript = () => {
             if (msg.type === 'gameInput' && msg.input) {
               const i = msg.input;
               window.__vehProbe.lastInput = {
-                forward: i.forward ?? 0,
-                strafe: i.strafe ?? 0,
-                jump: Boolean(i.jump),
-                fire: Boolean(i.fire),
-                interact: Boolean(i.interact),
+                steer: i.steer ?? 0,
                 yaw: i.yaw ?? 0,
               };
             }
@@ -89,8 +83,6 @@ const initScript = () => {
           if (msg.type !== 'snapshot' || !msg.snapshot) return;
           const s = msg.snapshot;
           const p = window.__vehProbe;
-          p.snapshots++;
-          p.youId = s.youId ?? null;
           p.phase = s.phase ?? null;
           p.vehicles = Array.isArray(s.vehicles)
             ? s.vehicles.map((v) => ({
@@ -98,12 +90,9 @@ const initScript = () => {
                 x: v.x,
                 z: v.z,
                 yaw: v.yaw,
-                vx: v.vx,
-                vz: v.vz,
                 speed: v.speed,
+                steer: v.steer ?? 0,
                 boost: v.boost,
-                health: v.health,
-                maxHealth: v.maxHealth,
                 driverId: v.driverId ?? null,
                 destroyedAt: v.destroyedAt ?? null,
               }))
@@ -112,15 +101,11 @@ const initScript = () => {
             const me = s.players.find((x) => x.id === s.youId) ?? null;
             p.me = me
               ? {
-                  id: me.id,
                   x: me.x,
-                  y: me.y,
                   z: me.z,
                   yaw: me.yaw,
                   pitch: me.pitch,
                   alive: Boolean(me.alive),
-                  health: me.health,
-                  shield: me.shield,
                   vehicleId: me.vehicleId ?? null,
                 }
               : null;
@@ -138,12 +123,10 @@ async function readProbe(page) {
   return page.evaluate(() => {
     const p = window.__vehProbe || {};
     return {
-      youId: p.youId ?? null,
       phase: p.phase ?? null,
       me: p.me ? { ...p.me } : null,
       vehicles: Array.isArray(p.vehicles) ? p.vehicles.map((v) => ({ ...v })) : [],
       lastInput: p.lastInput ? { ...p.lastInput } : null,
-      snapshots: p.snapshots ?? 0,
     };
   });
 }
@@ -161,8 +144,6 @@ async function readHud(page) {
     };
     return {
       hudClass: root?.className ?? '',
-      locked: Boolean(root?.classList.contains('locked')),
-      paused: Boolean(root?.classList.contains('paused')),
       driving: Boolean(root?.classList.contains('driving')),
       panelVisible: vis(panel),
       panelText: (panel?.textContent ?? '').replace(/\s+/g, ' ').trim(),
@@ -171,7 +152,6 @@ async function readHud(page) {
         visible: vis(prompt),
         text: (prompt?.textContent ?? '').replace(/\s+/g, ' ').trim(),
       },
-      pointerLocked: Boolean(document.pointerLockElement),
       speed: document.querySelector('[data-ref="vehSpeed"]')?.textContent ?? '',
     };
   });
@@ -213,6 +193,18 @@ async function dispatchLook(page, desiredYaw, desiredPitch = 0) {
       my -= step;
     }
   }, { dyaw, dpitch });
+}
+
+async function dispatchMouseSteer(page, totalDx) {
+  await page.evaluate((dx) => {
+    let left = dx;
+    let guard = 0;
+    while (Math.abs(left) > 0.01 && guard++ < 40) {
+      const step = Math.max(-120, Math.min(120, left));
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, movementX: step, movementY: 0 }));
+      left -= step;
+    }
+  }, totalDx);
 }
 
 async function pressFor(page, keys, ms) {
@@ -373,6 +365,31 @@ async function main() {
   const hudDrive = await readHud(page);
   check('Driving HUD panel is visible after entering', hudDrive.driving && hudDrive.panelVisible, `hud=${hudDrive.hudClass} text="${hudDrive.panelText.slice(0, 80)}"`);
   check('Enter prompt is hidden while driving', !hudDrive.prompt.visible, `visible=${hudDrive.prompt.visible}`);
+  const hintFit = await page.evaluate(() => {
+    const hint = document.querySelector('.bu-veh-hint');
+    const panel = document.querySelector('.bu-vehicle-panel');
+    if (!hint || !panel) return null;
+    const hr = hint.getBoundingClientRect();
+    const pr = panel.getBoundingClientRect();
+    return {
+      scrollWidth: hint.scrollWidth,
+      clientWidth: hint.clientWidth,
+      hintLeft: hr.left,
+      hintRight: hr.right,
+      panelRight: pr.right,
+      viewport: window.innerWidth,
+      text: (hint.textContent ?? '').replace(/\s+/g, ' ').trim(),
+    };
+  });
+  check(
+    'Driving HUD hint fits inside the panel and viewport',
+    Boolean(hintFit)
+      && hintFit.scrollWidth <= hintFit.clientWidth + 1
+      && hintFit.hintRight <= hintFit.panelRight + 1
+      && hintFit.hintLeft >= -1
+      && hintFit.hintRight <= hintFit.viewport + 1,
+    hintFit ? `width=${hintFit.scrollWidth}/${hintFit.clientWidth} left=${hintFit.hintLeft.toFixed(0)} right=${hintFit.hintRight.toFixed(0)} panel=${hintFit.panelRight.toFixed(0)} viewport=${hintFit.viewport}` : 'hint missing',
+  );
   await shot(page, '04-driving');
 
   // Drive forward with W (sample while the key is still held).
@@ -390,17 +407,22 @@ async function main() {
   const moved = vStart && vWEnd ? Math.hypot(vWEnd.x - vStart.x, vWEnd.z - vStart.z) : 0;
   check('Holding W drives the Raider forward', moved > 3 && Math.abs(vWEnd?.speed ?? 0) > 2.5, `moved=${moved.toFixed(2)}m speed=${vWEnd?.speed?.toFixed?.(2) ?? 'n/a'}`);
 
-  // Steer with D while driving.
+  // Steer with D while driving; right turn means negative yaw.
   const yaw0 = vWEnd?.yaw ?? 0;
   await page.keyboard.down('KeyW');
   await page.keyboard.down('KeyD');
-  await sleep(1100);
-  const vAfterD = (await readProbe(page)).vehicles.find((v) => v.id === targetV.id);
+  const dSteered = await waitFor(async () => {
+    const q = await readProbe(page);
+    const v = q.vehicles.find((x) => x.id === targetV.id);
+    if (!v) return null;
+    return wrap(v.yaw - yaw0) < -0.08 ? v : null;
+  }, 3000, 80);
   await page.keyboard.up('KeyD');
   await page.keyboard.up('KeyW');
-  await sleep(200);
-  const yawDelta = vAfterD ? Math.abs(wrap(vAfterD.yaw - yaw0)) : 0;
-  check('Holding D steers the Raider', yawDelta > 0.08, `yawDelta=${yawDelta.toFixed(2)}`);
+  await sleep(150);
+  const vAfterD = dSteered.ok ? dSteered.value : null;
+  const yawDelta = vAfterD ? wrap(vAfterD.yaw - yaw0) : 0;
+  check('Holding D steers the Raider right (negative yaw)', dSteered.ok && yawDelta < -0.08, `yawDelta=${yawDelta.toFixed(3)} elapsed=${dSteered.elapsed}ms`);
 
   // Boost with Space + W (sample while held so a wall stop afterwards cannot mask it).
   await page.keyboard.down('KeyW');
@@ -417,6 +439,82 @@ async function main() {
     `boost=${vBoost?.boost?.toFixed?.(2)} speed=${vBoost?.speed?.toFixed?.(2)} hudSpeed=${hudBoost.speed}`,
   );
   await shot(page, '05-driving-fast');
+
+  // Mouse steering: move the mouse right while driving forward; the Raider must turn right,
+  // then straighten out once the mouse stops moving. Poll instead of fixed sleeps so slow
+  // software-rendered frames cannot sample a stale snapshot.
+  await page.keyboard.down('KeyW');
+  await sleep(200);
+  const vMouseStart = (await readProbe(page)).vehicles.find((v) => v.id === targetV.id);
+  const yawM0 = vMouseStart?.yaw ?? 0;
+  await dispatchMouseSteer(page, 160);
+  const mouseSteer = await waitFor(async () => {
+    const q = await readProbe(page);
+    const v = q.vehicles.find((x) => x.id === targetV.id);
+    if (!v) return null;
+    const delta = wrap(v.yaw - yawM0);
+    return (q.lastInput?.steer ?? 0) > 0.08 && (v.steer ?? 0) > 0.05 && delta < -0.02 ? { q, v, delta } : null;
+  }, 2500, 80);
+  check(
+    'Mouse X steers the Raider while driving',
+    mouseSteer.ok,
+    mouseSteer.ok
+      ? `inputSteer=${(mouseSteer.value.q.lastInput?.steer ?? 0).toFixed(2)} snapSteer=${(mouseSteer.value.v.steer ?? 0).toFixed(2)} yawDelta=${mouseSteer.value.delta.toFixed(3)} elapsed=${mouseSteer.elapsed}ms`
+      : `timeout lastInput=${JSON.stringify((await readProbe(page)).lastInput)}`,
+  );
+  await page.keyboard.up('KeyW');
+  await sleep(120);
+
+  const centered = await waitFor(async () => {
+    const q = await readProbe(page);
+    const v = q.vehicles.find((x) => x.id === targetV.id);
+    if (!v) return null;
+    return Math.abs(q.lastInput?.steer ?? 0) < 0.05 && Math.abs(v.steer ?? 0) < 0.1 ? { q, v } : null;
+  }, 4000, 100);
+  check(
+    'Mouse steering self-centers after mouse stops',
+    centered.ok,
+    centered.ok
+      ? `inputSteer=${(centered.value.q.lastInput?.steer ?? 0).toFixed(3)} snapSteer=${(centered.value.v.steer ?? 0).toFixed(3)} elapsed=${centered.elapsed}ms`
+      : `timeout inputSteer=${(await readProbe(page)).lastInput?.steer ?? 'n/a'}`,
+  );
+
+  await sleep(300);
+  const settle0 = await readProbe(page);
+  const vSettle0 = settle0.vehicles.find((v) => v.id === targetV.id);
+  const yawSettle0 = vSettle0?.yaw ?? 0;
+  await sleep(500);
+  const mouseSettled = await readProbe(page);
+  const vSettled = mouseSettled.vehicles.find((v) => v.id === targetV.id);
+  const settleDelta = Math.abs(wrap((vSettled?.yaw ?? yawSettle0) - yawSettle0));
+  check(
+    'Yaw stops winding after mouse steering centers',
+    centered.ok && settleDelta < 0.04,
+    `yawDelta=${settleDelta.toFixed(3)} snapSteer=${(vSettled?.steer ?? 0).toFixed(3)}`,
+  );
+
+  // Left mouse movement must steer the other way.
+  await page.keyboard.down('KeyW');
+  await sleep(150);
+  const vLeft0 = (await readProbe(page)).vehicles.find((v) => v.id === targetV.id);
+  const yawL0 = vLeft0?.yaw ?? 0;
+  await dispatchMouseSteer(page, -160);
+  const mouseLeft = await waitFor(async () => {
+    const q = await readProbe(page);
+    const v = q.vehicles.find((x) => x.id === targetV.id);
+    if (!v) return null;
+    const delta = wrap(v.yaw - yawL0);
+    return (q.lastInput?.steer ?? 0) < -0.08 && (v.steer ?? 0) < -0.05 && delta > 0.02 ? { q, v, delta } : null;
+  }, 2500, 80);
+  await page.keyboard.up('KeyW');
+  await sleep(150);
+  check(
+    'Mouse X steers left as well',
+    mouseLeft.ok,
+    mouseLeft.ok
+      ? `inputSteer=${(mouseLeft.value.q.lastInput?.steer ?? 0).toFixed(2)} snapSteer=${(mouseLeft.value.v.steer ?? 0).toFixed(2)} yawDelta=${mouseLeft.value.delta.toFixed(3)} elapsed=${mouseLeft.elapsed}ms`
+      : `timeout lastInput=${JSON.stringify((await readProbe(page)).lastInput)}`,
+  );
 
   // Exit with E.
   for (let i = 0; i < 3; i++) {

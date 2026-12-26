@@ -26,7 +26,7 @@ import {
   type MoveState,
 } from '../../shared/movement';
 import { resolveMap } from '../../shared/maps';
-import { clamp, lerpAngle, raycastColliders as raycastColliders2D, resolveCircleVsCollidersAtHeight } from '../../shared/collision';
+import { clamp, lerpAngle, normalizeAngle, raycastColliders as raycastColliders2D, resolveCircleVsCollidersAtHeight } from '../../shared/collision';
 import { World } from './world';
 import { FxSystem } from './effects';
 import { PickupManager, ObjectiveViews } from './entities';
@@ -85,9 +85,11 @@ interface VehicleSample {
   x: number;
   z: number;
   yaw: number;
+  yawVel: number;
   vx: number;
   vz: number;
   speed: number;
+  steer: number;
   boost: number;
   health: number;
   wheelSpin: number;
@@ -100,9 +102,11 @@ interface VehicleRunner {
   x: number;
   z: number;
   yaw: number;
+  yawVel: number;
   vx: number;
   vz: number;
   speed: number;
+  steer: number;
   boost: number;
   health: number;
   maxHealth: number;
@@ -126,6 +130,9 @@ const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _v = new THREE.Vector3();
+/** Mouse steering gain relative to look sensitivity, and how fast the virtual wheel re-centers. */
+const VEHICLE_MOUSE_STEER_GAIN = 2.4;
+const VEHICLE_MOUSE_STEER_RETURN = 3.2;
 
 /** Nearest wall ahead at weapon height. Colliders below the muzzle or under the player's feet are skipped. */
 function raycastColliders(
@@ -231,6 +238,15 @@ export class GameEngine {
   private localYaw = 0;
   private localPitch = 0;
   private vehiclePitch = 0.04;
+  /** Self-centering virtual steering wheel driven by mouse X while driving. */
+  private vehicleMouseSteer = 0;
+  private vehicleCamYaw = 0;
+  private vehicleCamX = 0;
+  private vehicleCamY = 3.15;
+  private vehicleCamZ = 0;
+  private vehicleCamReady = false;
+  private vehicleLookCeil = Infinity;
+  private vehicleRoll = 0;
   private pred: MoveState = createMoveState();
   private readonly moveCmd: MoveCommand = { forward: 0, strafe: 0, yaw: 0, jump: false, crouch: false, sprint: false };
   private readonly moveCtx: MoveContext = { colliders: [], halfSize: 0, speedMultiplier: 1 };
@@ -466,7 +482,7 @@ export class GameEngine {
     }
 
     this.syncPlayers(snapshot, now);
-    this.syncVehicles(snapshot, now);
+    this.syncVehicles(snapshot);
     this.fx?.syncSnapshot(snapshot, this.serverOffset ?? 0);
     this.pickups?.sync(snapshot);
     this.objectives?.syncSnapshot(snapshot);
@@ -711,7 +727,7 @@ export class GameEngine {
     return `${p.team}|${p.color}|${p.emblem}|${p.name}|${p.infected}`;
   }
 
-  private syncVehicles(snapshot: GameSnapshot, now: number): void {
+  private syncVehicles(snapshot: GameSnapshot): void {
     const seen = new Set<string>();
     for (const v of snapshot.vehicles) {
       seen.add(v.id);
@@ -725,9 +741,11 @@ export class GameEngine {
           x: v.x,
           z: v.z,
           yaw: v.yaw,
+          yawVel: v.yawVel,
           vx: v.vx,
           vz: v.vz,
           speed: v.speed,
+          steer: v.steer,
           boost: v.boost,
           health: v.health,
           maxHealth: v.maxHealth,
@@ -745,9 +763,11 @@ export class GameEngine {
           x: v.x,
           z: v.z,
           yaw: v.yaw,
+          yawVel: v.yawVel,
           vx: v.vx,
           vz: v.vz,
           speed: v.speed,
+          steer: v.steer,
           boost: v.boost,
           health: v.health,
           wheelSpin: v.wheelSpin,
@@ -765,7 +785,6 @@ export class GameEngine {
         this.vehicles.delete(id);
       }
     }
-    void now;
   }
 
   private handleLocalSnapshot(prevLocal: PlayerSnapshot | null, snapshot: GameSnapshot, now: number): void {
@@ -779,6 +798,10 @@ export class GameEngine {
       this.localYaw = local.yaw;
       this.localPitch = 0;
       this.vehiclePitch = 0.04;
+      this.vehicleMouseSteer = 0;
+      this.vehicleRoll = 0;
+      this.vehicleCamReady = false;
+      this.vehicleLookCeil = Infinity;
       this.cameraDip.reset();
       this.fovSpring.snap(this.baseFov());
       this.rig.reset();
@@ -838,9 +861,20 @@ export class GameEngine {
     }
     if (local.vehicleId && !this.prevVehicleId) {
       this.vehiclePitch = 0.04;
+      this.vehicleMouseSteer = 0;
+      this.vehicleRoll = 0;
+      this.vehicleCamReady = false;
+      this.vehicleLookCeil = Infinity;
+      const yaw = this.vehicles.get(local.vehicleId)?.yaw ?? local.yaw;
+      this.vehicleCamYaw = yaw;
+      this.localYaw = yaw;
       this.audio.vehicleStart();
       this.rig.reset();
     } else if (!local.vehicleId && this.prevVehicleId) {
+      this.vehicleMouseSteer = 0;
+      this.vehicleRoll = 0;
+      this.vehicleCamReady = false;
+      this.vehicleLookCeil = Infinity;
       this.audio.vehicleStop();
     }
     this.prevVehicleId = local.vehicleId;
@@ -1356,6 +1390,7 @@ export class GameEngine {
       this.rawKeys.clear();
       this.fireHeld = false;
       this.zoomHeld = false;
+      this.vehicleMouseSteer = 0;
       this.edges = ZERO_EDGES();
       if (this.scoreboardShown) {
         this.scoreboardShown = false;
@@ -1370,6 +1405,7 @@ export class GameEngine {
     this.rawKeys.clear();
     this.fireHeld = false;
     this.zoomHeld = false;
+    this.vehicleMouseSteer = 0;
     this.edges = ZERO_EDGES();
   }
 
@@ -1467,6 +1503,7 @@ export class GameEngine {
 
   private onMouseMove(e: MouseEvent): void {
     if (!this.inputLive() || !this.snapshot || this.ended) return;
+    if (this.paused || this.briefingOpen) return;
     const canvas = this.renderer?.domElement;
     if (this.locked && (!canvas || document.pointerLockElement !== canvas)) return;
     const sens = TUNING_CONFIG.player.sensitivity * this.settings.sensitivity;
@@ -1475,6 +1512,8 @@ export class GameEngine {
     const invert = this.settings.invertY ? -1 : 1;
     const driving = Boolean(this.local?.vehicleId);
     if (driving) {
+      // Accumulate a virtual wheel from mouse X; it re-centers in the frame loop.
+      this.vehicleMouseSteer = clamp(this.vehicleMouseSteer + dx * sens * VEHICLE_MOUSE_STEER_GAIN, -1, 1);
       this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, -0.28, 0.42);
     } else {
       this.localYaw -= dx * sens;
@@ -1532,12 +1571,13 @@ export class GameEngine {
   private buildInput(active: boolean): PlayerInput {
     const local = this.local;
     const veh = local?.vehicleId ? this.vehicles.get(local.vehicleId) : null;
-    const yaw = veh ? veh.yaw : this.localYaw;
+    // Aim follows the smoothed camera yaw (also while driving) so cannon shots match the crosshair.
+    const yaw = this.localYaw;
     const pitch = veh ? this.vehiclePitch : this.localPitch;
     if (!active) {
       return {
         seq: ++this.inputSeq,
-        forward: 0, strafe: 0, yaw, pitch,
+        forward: 0, strafe: 0, steer: 0, yaw, pitch,
         sprint: false,
         jump: false, crouch: false, fire: false, zoom: false, reload: false,
         melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false,
@@ -1545,10 +1585,13 @@ export class GameEngine {
     }
     const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
     const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const drivingInput = Boolean(local?.vehicleId);
+    const steer = drivingInput ? clamp(strafe + this.vehicleMouseSteer, -1, 1) : 0;
     const input: PlayerInput = {
       seq: ++this.inputSeq,
       forward,
       strafe,
+      steer,
       yaw,
       pitch,
       sprint: this.wantsSprint(forward),
@@ -1592,7 +1635,8 @@ export class GameEngine {
   private frame = (nowMs: number): void => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.frame);
-    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+    const rawDt = Math.max(0.001, (nowMs - this.lastFrameMs) / 1000);
+    const dt = Math.min(0.05, rawDt);
     this.lastFrameMs = nowMs;
     this.time += dt;
 
@@ -1617,6 +1661,13 @@ export class GameEngine {
     this.shieldHitPulse *= Math.exp(-6.2 * dt);
     this.shieldBreakPulse *= Math.exp(-3.4 * dt);
     this.empPulse *= Math.exp(-3.6 * dt);
+    if (this.local?.vehicleId && active) {
+      // Center the virtual wheel with real elapsed time so low frame rates do not slow it down.
+      this.vehicleMouseSteer *= Math.exp(-VEHICLE_MOUSE_STEER_RETURN * rawDt);
+      if (Math.abs(this.vehicleMouseSteer) < 0.004) this.vehicleMouseSteer = 0;
+    } else {
+      this.vehicleMouseSteer = 0;
+    }
 
     if (this.world) this.world.update(dt, this.time);
 
@@ -1636,7 +1687,7 @@ export class GameEngine {
 
     // Vehicles -> camera -> remote entities -> world effects.
     const renderTime = serverNow - 100;
-    this.updateVehicles(dt, serverNow - 55, serverNow);
+    this.updateVehicles(dt, renderTime);
     this.updateCameraAndViewmodel(dt, serverNow, active);
     // Spatial audio listener follows the camera; acoustics update is throttled inside SoundSystem.
     const cam = this.camera.position;
@@ -1894,16 +1945,18 @@ export class GameEngine {
     }
   }
 
-  private updateVehicles(dt: number, renderTime: number, serverNow: number): void {
+  private updateVehicles(dt: number, renderTime: number): void {
     const nowPerf = performance.now();
     for (const r of this.vehicles.values()) {
       const samples = r.samples;
       let x = r.x;
       let z = r.z;
       let yaw = r.yaw;
+      let yawVel = r.yawVel;
       let vx = r.vx;
       let vz = r.vz;
       let speed = r.speed;
+      let steer = r.steer;
       let boost = r.boost;
       let health = r.health;
       let wheelSpin = r.wheelSpin;
@@ -1915,13 +1968,15 @@ export class GameEngine {
           const extra = clamp((renderTime - latest.t) / 1000, 0, 0.2);
           x = latest.x + latest.vx * extra;
           z = latest.z + latest.vz * extra;
-          yaw = latest.yaw;
+          // Extrapolate heading with the authoritative yaw rate so turns do not freeze between snapshots.
+          yaw = normalizeAngle(latest.yaw + latest.yawVel * extra);
+          yawVel = latest.yawVel;
           vx = latest.vx; vz = latest.vz;
-          speed = latest.speed; boost = latest.boost; health = latest.health; wheelSpin = latest.wheelSpin; driverId = latest.driverId;
+          speed = latest.speed; steer = latest.steer; boost = latest.boost; health = latest.health; wheelSpin = latest.wheelSpin; driverId = latest.driverId;
         } else if (nextIdx === 0) {
           const s = samples[0];
-          x = s.x; z = s.z; yaw = s.yaw; vx = s.vx; vz = s.vz;
-          speed = s.speed; boost = s.boost; health = s.health; wheelSpin = s.wheelSpin; driverId = s.driverId;
+          x = s.x; z = s.z; yaw = s.yaw; yawVel = s.yawVel; vx = s.vx; vz = s.vz;
+          speed = s.speed; steer = s.steer; boost = s.boost; health = s.health; wheelSpin = s.wheelSpin; driverId = s.driverId;
         } else {
           const a = samples[nextIdx - 1];
           const b = samples[nextIdx];
@@ -1929,16 +1984,18 @@ export class GameEngine {
           x = a.x + (b.x - a.x) * alpha;
           z = a.z + (b.z - a.z) * alpha;
           yaw = lerpAngle(a.yaw, b.yaw, alpha);
+          yawVel = b.yawVel;
           vx = b.vx; vz = b.vz;
           speed = a.speed + (b.speed - a.speed) * alpha;
+          steer = a.steer + (b.steer - a.steer) * alpha;
           boost = a.boost + (b.boost - a.boost) * alpha;
           health = a.health + (b.health - a.health) * alpha;
           wheelSpin = a.wheelSpin + (b.wheelSpin - a.wheelSpin) * alpha;
           driverId = b.driverId;
         }
       }
-      r.x = x; r.z = z; r.yaw = yaw; r.vx = vx; r.vz = vz;
-      r.speed = speed; r.boost = boost; r.health = health; r.wheelSpin = wheelSpin; r.driverId = driverId;
+      r.x = x; r.z = z; r.yaw = yaw; r.yawVel = yawVel; r.vx = vx; r.vz = vz;
+      r.speed = speed; r.steer = steer; r.boost = boost; r.health = health; r.wheelSpin = wheelSpin; r.driverId = driverId;
       const destroyed = health <= 0;
       const group = r.model.group;
       group.position.set(x, destroyed ? -0.22 : 0, z);
@@ -1962,7 +2019,6 @@ export class GameEngine {
           this.fx.sparks({ x: x + (Math.random() - 0.5) * 0.5, y: 1.45, z: z + 0.8 + (Math.random() - 0.5) * 0.5 }, '#676a70', 2, 1.8, 0.85, -2.5, 0.8);
         }
       }
-      void serverNow;
     }
   }
 
@@ -2003,37 +2059,76 @@ export class GameEngine {
     this.cameraDip.update(dt);
 
     if (driving && veh) {
-      // Chase camera behind the Raider.
+      // Chase camera behind the Raider. Orbit, anchor position, height and body
+      // roll are smoothed separately so 20 Hz snapshots and hard steering do not
+      // snap or jitter the view.
       const targetYaw = veh.yaw;
-      this.localYaw = lerpAngle(this.localYaw, targetYaw, 1 - Math.exp(-10 * dt));
-      const fx = -Math.sin(targetYaw);
-      const fz = -Math.cos(targetYaw);
-      const rx = Math.cos(targetYaw);
-      const rz = -Math.sin(targetYaw);
+      if (!this.vehicleCamReady) {
+        this.vehicleCamReady = true;
+        this.vehicleCamYaw = targetYaw;
+        this.localYaw = targetYaw;
+        this.vehicleRoll = 0;
+        this.vehicleLookCeil = Infinity;
+        const fx0 = -Math.sin(targetYaw);
+        const fz0 = -Math.cos(targetYaw);
+        this.vehicleCamX = veh.x - fx0 * 6.4;
+        this.vehicleCamZ = veh.z - fz0 * 6.4;
+        this.vehicleCamY = 3.15;
+      }
+      this.vehicleCamYaw = lerpAngle(this.vehicleCamYaw, targetYaw, 1 - Math.exp(-8.5 * dt));
+      // Slightly faster aim yaw keeps the crosshair close to the authoritative vehicle heading.
+      this.localYaw = lerpAngle(this.localYaw, targetYaw, 1 - Math.exp(-16 * dt));
+      const posFx = -Math.sin(this.vehicleCamYaw);
+      const posFz = -Math.cos(this.vehicleCamYaw);
+      const aimFx = -Math.sin(this.localYaw);
+      const aimFz = -Math.cos(this.localYaw);
+      const follow = 1 - Math.exp(-22 * dt);
+      this.vehicleCamX += (veh.x - posFx * 6.4 - this.vehicleCamX) * follow;
+      this.vehicleCamZ += (veh.z - posFz * 6.4 - this.vehicleCamZ) * follow;
+      const desiredCamY = 3.15 + Math.sin(this.time * 7) * 0.02 * Math.min(1, Math.abs(veh.speed) / 10);
+      const camCeil = Math.min(this.ceilingLimitAt(this.vehicleCamX, this.vehicleCamZ, 0.35), this.ceilingLimitAt(veh.x, veh.z, 0.6));
+      // Ease toward the lowered tunnel/deck height while keeping a hard safety cap below the slab.
+      const hardCamMaxY = Number.isFinite(camCeil) ? Math.max(1.4, camCeil - 0.08) : Infinity;
+      const softCamMaxY = Number.isFinite(camCeil) ? Math.max(1.4, camCeil - 0.32) : Infinity;
+      const targetCamY = Math.min(desiredCamY, softCamMaxY);
+      this.vehicleCamY += (targetCamY - this.vehicleCamY) * (1 - Math.exp(-14 * dt));
+      if (this.vehicleCamY > hardCamMaxY) this.vehicleCamY = hardCamMaxY;
       const shakeX = (Math.random() - 0.5) * this.shake * 0.16;
       const shakeY = (Math.random() - 0.5) * this.shake * 0.16;
-      const camX = veh.x - fx * 6.4 + shakeX;
-      const camZ = veh.z - fz * 6.4 + (Math.random() - 0.5) * this.shake * 0.16;
-      const desiredCamY = 3.15 + Math.sin(this.time * 7) * 0.025 * Math.min(1, Math.abs(veh.speed) / 10) + shakeY;
-      // Lower the chase camera under tunnel ceilings / raised decks so it never
-      // pokes through overhead geometry while driving inside a tunnel.
-      const camCeil = Math.min(this.ceilingLimitAt(camX, camZ, 0.35), this.ceilingLimitAt(veh.x, veh.z, 0.6));
-      const camY = Number.isFinite(camCeil) ? Math.max(1.4, Math.min(desiredCamY, camCeil - 0.32)) : desiredCamY;
+      const camX = this.vehicleCamX + shakeX;
+      const camZ = this.vehicleCamZ + (Math.random() - 0.5) * this.shake * 0.16;
+      const camY = clamp(this.vehicleCamY + shakeY, 1.4, hardCamMaxY);
       camera.position.set(camX, camY, camZ);
       // Look along the turret pitch so the crosshair matches where the cannon fires.
       const cp = Math.cos(this.vehiclePitch);
       const sp = Math.sin(this.vehiclePitch);
-      const lookX = veh.x + fx * (18 * cp - 6.4);
-      const lookZ = veh.z + fz * (18 * cp - 6.4);
-      const baseLookY = 3.15 + 18 * sp;
-      const lookCeil = Math.min(this.ceilingLimitAt(lookX, lookZ, 0.2), this.ceilingLimitAt(veh.x + fx * 3, veh.z + fz * 3, 0.4));
-      const lookY = Number.isFinite(lookCeil) ? Math.min(baseLookY, Math.max(camY - 0.9, lookCeil - 0.32)) : baseLookY;
+      const lookX = camX + aimFx * 18 * cp;
+      const lookZ = camZ + aimFz * 18 * cp;
+      const baseLookY = camY + 18 * sp;
+      const lookCeil = Math.min(this.ceilingLimitAt(lookX, lookZ, 0.2), this.ceilingLimitAt(veh.x + aimFx * 3, veh.z + aimFz * 3, 0.4));
+      // Ease the look-height limit under overhead cover instead of popping the view down.
+      const softLookMaxY = Number.isFinite(lookCeil) ? lookCeil - 0.32 : Infinity;
+      if (!Number.isFinite(softLookMaxY)) {
+        // Leaving cover: ease the stored limit back to the free look height before clearing it.
+        if (Number.isFinite(this.vehicleLookCeil)) {
+          this.vehicleLookCeil += (baseLookY - this.vehicleLookCeil) * (1 - Math.exp(-6 * dt));
+          if (Math.abs(baseLookY - this.vehicleLookCeil) < 0.05) this.vehicleLookCeil = Infinity;
+        }
+      } else if (!Number.isFinite(this.vehicleLookCeil)) {
+        this.vehicleLookCeil = Math.max(softLookMaxY, baseLookY);
+      } else {
+        const ceilRate = softLookMaxY < this.vehicleLookCeil ? 24 : 6;
+        this.vehicleLookCeil += (softLookMaxY - this.vehicleLookCeil) * (1 - Math.exp(-ceilRate * dt));
+      }
+      const lookY = Number.isFinite(this.vehicleLookCeil)
+        ? Math.min(baseLookY, Math.max(camY - 0.9, this.vehicleLookCeil))
+        : baseLookY;
       _a.set(lookX, lookY, lookZ);
       camera.up.set(0, 1, 0);
       camera.lookAt(_a);
-      camera.rotation.z += (-this.boostSteerVisual(veh) * 0.035) + (Math.random() - 0.5) * this.shake * 0.02;
-      void rx;
-      void rz;
+      const targetRoll = -this.boostSteerVisual(veh) * 0.03;
+      this.vehicleRoll += (targetRoll - this.vehicleRoll) * (1 - Math.exp(-7 * dt));
+      camera.rotation.z += this.vehicleRoll + (Math.random() - 0.5) * this.shake * 0.02;
       const targetFov = Math.max(72, this.baseFov() * 0.92) + (veh.boost > 0.15 ? 5 : 0) + Math.min(5, Math.abs(veh.speed) * 0.18);
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
       camera.updateProjectionMatrix();
@@ -2203,13 +2298,11 @@ export class GameEngine {
   }
 
   private boostSteerVisual(veh: VehicleRunner): number {
-    // Visual body roll while steering is approximated from lateral velocity relative to heading.
-    const fx = -Math.sin(veh.yaw);
-    const fz = -Math.cos(veh.yaw);
+    // Body roll follows the smoothed steering state plus any lateral slip.
     const rx = Math.cos(veh.yaw);
     const rz = -Math.sin(veh.yaw);
     const lateral = veh.vx * rx + veh.vz * rz;
-    return clamp(lateral / 14, -1, 1) + (Math.sign(veh.speed) * 0);
+    return clamp(veh.steer * 0.8 + lateral / 14, -1, 1);
   }
 
   // =========================================================================

@@ -148,7 +148,7 @@ const HUD_HTML = /* html */ `
       <div class="bu-veh-speed"><b data-ref="vehSpeed">0</b><span>KM/H</span></div>
       <div class="bu-veh-row"><span>HULL</span><div class="bu-veh-bar hull"><i data-ref="vehHullFill"></i></div><b data-ref="vehHullNum">280</b></div>
       <div class="bu-veh-row"><span>BOOST</span><div class="bu-veh-bar boost"><i data-ref="vehBoostFill"></i></div><b>SPACE</b></div>
-      <div class="bu-veh-hint"><kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT</div>
+      <div class="bu-veh-hint"><kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT</div>
     </div>
   </div>
 
@@ -196,7 +196,7 @@ const HUD_HTML = /* html */ `
       <div class="bu-brief-controls">
         <div class="bu-brief-controls-title">FIELD CONTROLS</div>
         <div class="bu-ctl"><kbd>W A S D</kbd><span>Move · hold forward to tactical sprint</span></div>
-        <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim</span></div>
+        <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim · steer the Raider while driving</span></div>
         <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon</span></div>
         <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade</span></div>
         <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim down sights</span></div>

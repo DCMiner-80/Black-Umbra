@@ -54,12 +54,23 @@ import {
   RESPAWN_TIME,
   SPAWN_PROTECTION_MS,
   TEAM_NAMES,
+  VEHICLE_ACCEL,
+  VEHICLE_BOOST_ACCEL,
   VEHICLE_BOOST_SPEED,
+  VEHICLE_BRAKE,
+  VEHICLE_COAST_DRAG,
   VEHICLE_COLLISION_HEIGHT,
+  VEHICLE_COLLISION_SCRUB,
   VEHICLE_ENTER_RANGE,
   VEHICLE_MAX_HEALTH,
+  VEHICLE_MAX_YAW_RATE,
   VEHICLE_RADIUS,
+  VEHICLE_REVERSE_ACCEL,
   VEHICLE_SPEED,
+  VEHICLE_STEER_RESPONSE,
+  VEHICLE_STEER_RETURN,
+  VEHICLE_YAW_RESPONSE,
+  VEHICLE_YAW_RETURN,
   WEAPONS,
 } from '../shared/weapons';
 import {
@@ -198,15 +209,14 @@ export interface MatchOptions {
 
 interface VehicleInternal {
   id: string;
-  kind: 'raider';
   x: number;
-  y: number;
   z: number;
   yaw: number;
   vx: number;
   vz: number;
   speed: number;
   steer: number;
+  yawVel: number;
   health: number;
   maxHealth: number;
   driverId: string | null;
@@ -457,15 +467,14 @@ export class Match {
     for (const def of this.map.vehicles) {
       this.vehicles.set(def.id, {
         id: def.id,
-        kind: 'raider',
         x: def.x,
-        y: 0.4,
         z: def.z,
         yaw: def.yaw,
         vx: 0,
         vz: 0,
         speed: 0,
         steer: 0,
+        yawVel: 0,
         health: VEHICLE_MAX_HEALTH,
         maxHealth: VEHICLE_MAX_HEALTH,
         driverId: null,
@@ -576,10 +585,12 @@ export class Match {
     const crouch = Boolean(raw.crouch);
     // Server-authoritative sprint gate: a modified client cannot sprint while firing, aiming, crouched or reloading.
     const sprint = Boolean(raw.sprint) && !fire && !zoom && !reload && !crouch && !p.reloading;
+    const steer = typeof raw.steer === 'number' && Number.isFinite(raw.steer) ? clamp(raw.steer, -1, 1) : undefined;
     const clean: PlayerInput = {
       seq: seqOverride ?? num(raw.seq, p.lastInputSeq + 1),
       forward: clamp(num(raw.forward, 0), -1, 1),
       strafe: clamp(num(raw.strafe, 0), -1, 1),
+      ...(steer !== undefined ? { steer } : {}),
       yaw,
       pitch,
       sprint,
@@ -635,7 +646,7 @@ export class Match {
     // Stop acting on stale input if a human stops sending (lag, tab switch, network drop).
     for (const p of this.players.values()) {
       if (p.alive && !p.isBot && !p.botControlled && p.connected && now - p.lastInputAt > 300) {
-        p.input = { ...p.input, forward: 0, strafe: 0, fire: false, zoom: false, jump: false, reload: false, crouch: false };
+        p.input = { ...p.input, forward: 0, strafe: 0, steer: 0, fire: false, zoom: false, jump: false, reload: false, crouch: false };
       }
     }
 
@@ -896,12 +907,12 @@ export class Match {
       const e = p.edgeQueue.shift()!;
       if (e.drop) this.handleDrop(p, now);
       if (inVehicle || p.vehicleId) {
-        if (e.interact) this.handleInteract(p, now);
+        if (e.interact) this.handleInteract(p);
         continue;
       }
       if (e.swap) this.swapWeapon(p);
       if (e.interact) {
-        this.handleInteract(p, now);
+        this.handleInteract(p);
         if (p.vehicleId) continue;
       }
       if (e.equipment) this.useEquipment(p, now);
@@ -1228,7 +1239,7 @@ export class Match {
     const victimTeamBefore = victim.team;
     const infectedNow = this.mode === 'infection' && victim.team === 'alpha';
 
-    if (victim.vehicleId) this.exitVehicle(victim, now, true);
+    if (victim.vehicleId) this.exitVehicle(victim, true);
     if (victim.hasFlag) this.dropFlag(victim.hasFlag, now, victim.x, victim.z);
     if (victim.hasBall) this.dropBall(victim, now);
 
@@ -1406,10 +1417,10 @@ export class Match {
 
   // ---------- Vehicles ----------
 
-  private handleInteract(p: InternalPlayer, now: number): void {
+  private handleInteract(p: InternalPlayer): void {
     if (!p.alive) return;
     if (p.vehicleId) {
-      this.exitVehicle(p, now, false);
+      this.exitVehicle(p, false);
       return;
     }
     if (p.hasFlag || p.hasBall) return;
@@ -1423,12 +1434,14 @@ export class Match {
         best = v;
       }
     }
-    if (best) this.enterVehicle(p, best, now);
+    if (best) this.enterVehicle(p, best);
   }
 
-  private enterVehicle(p: InternalPlayer, v: VehicleInternal, now: number): void {
+  private enterVehicle(p: InternalPlayer, v: VehicleInternal): void {
     p.vehicleId = v.id;
     v.driverId = p.id;
+    v.steer = 0;
+    v.yawVel = 0;
     p.x = v.x;
     p.z = v.z;
     p.y = 0.55;
@@ -1446,7 +1459,6 @@ export class Match {
     p.bubbleUntil = 0;
     p.input = { ...p.input, yaw: normalizeAngle(p.yaw), pitch: 0 };
     this.pushEvent({ type: 'vehicle', action: 'enter', playerId: p.id, vehicleId: v.id });
-    void now;
   }
 
   /**
@@ -1501,13 +1513,20 @@ export class Match {
     return { x: clamp(res.x, -lim, lim), z: clamp(res.z, -lim, lim) };
   }
 
-  private exitVehicle(p: InternalPlayer, now: number, silent: boolean): void {
+  private exitVehicle(p: InternalPlayer, silent: boolean): void {
     const id = p.vehicleId;
     if (!id) return;
     const v = this.vehicles.get(id);
     p.vehicleId = null;
     if (v) {
       if (v.driverId === p.id) v.driverId = null;
+      // Stop the parked Raider immediately so a same-tick snapshot cannot coast on stale velocity.
+      v.speed = 0;
+      v.vx = 0;
+      v.vz = 0;
+      v.steer = 0;
+      v.yawVel = 0;
+      v.boost = 0;
       const spot = this.vehicleExitSpot(v);
       p.x = spot.x;
       p.z = spot.z;
@@ -1519,7 +1538,6 @@ export class Match {
       this.syncMoveFromPlayer(p, true);
       if (!silent) this.pushEvent({ type: 'vehicle', action: 'exit', playerId: p.id, vehicleId: v.id });
     }
-    void now;
   }
 
   private updateVehicles(now: number, dt: number): void {
@@ -1529,6 +1547,7 @@ export class Match {
         v.vx = 0;
         v.vz = 0;
         v.steer = 0;
+        v.yawVel = 0;
         v.boost = 0;
         continue;
       }
@@ -1539,39 +1558,72 @@ export class Match {
       }
       if (!driver) {
         v.driverId = null;
-        v.speed = approach(v.speed, 0, 16 * dt);
+        v.speed = 0;
         v.vx = 0;
         v.vz = 0;
         v.steer = 0;
+        v.yawVel = 0;
         v.boost = 0;
         continue;
       }
       const inp = driver.input;
-      const throttle = clamp(inp.forward, -1, 1);
-      const steer = clamp(inp.strafe, -1, 1);
+      const throttle = Number.isFinite(inp.forward) ? clamp(inp.forward, -1, 1) : 0;
+      const rawSteer = inp.steer ?? inp.strafe;
+      const steerTarget = Number.isFinite(rawSteer) ? clamp(rawSteer, -1, 1) : 0;
       const wantsBoost = inp.jump && throttle > 0;
-      v.steer = steer;
-      const maxSpeed = wantsBoost ? VEHICLE_BOOST_SPEED : VEHICLE_SPEED;
-      const targetSpeed = throttle * maxSpeed;
-      const rate = throttle !== 0 ? (wantsBoost ? 26 : 19) * dt : 13 * dt;
-      v.speed = approach(v.speed, targetSpeed, rate);
-      if (throttle === 0 && Math.abs(v.speed) < 0.05) v.speed = 0;
-      const dirSign = v.speed >= 0 ? 1 : -1;
-      const steerRate = 1.55 * (0.45 + 0.55 * Math.min(1, Math.abs(v.speed) / 6));
-      if (Math.abs(steer) > 0.01 && (Math.abs(v.speed) > 0.3 || throttle !== 0)) {
-        v.yaw = normalizeAngle(v.yaw - steer * steerRate * dt * dirSign);
+
+      // Smoothed analog steering: no snap on mouse/keyboard input and clean self-centering.
+      const steerSpeed = Math.abs(steerTarget) > 0.01 ? VEHICLE_STEER_RESPONSE : VEHICLE_STEER_RETURN;
+      v.steer = approach(v.steer, steerTarget, steerSpeed * dt);
+      if (steerTarget === 0 && Math.abs(v.steer) < 0.01) v.steer = 0;
+
+      // Smooth throttle/reverse acceleration with braking when throttle opposes motion.
+      const boosting = wantsBoost && v.speed >= -0.2;
+      if (throttle > 0) {
+        if (v.speed < -0.1) {
+          v.speed = approach(v.speed, 0, VEHICLE_BRAKE * throttle * dt);
+        } else {
+          const maxSpeed = boosting ? VEHICLE_BOOST_SPEED : VEHICLE_SPEED;
+          const accel = boosting ? VEHICLE_BOOST_ACCEL : VEHICLE_ACCEL;
+          v.speed = approach(v.speed, maxSpeed * throttle, accel * dt);
+        }
+      } else if (throttle < 0) {
+        if (v.speed > 0.1) {
+          v.speed = approach(v.speed, 0, VEHICLE_BRAKE * -throttle * dt);
+        } else {
+          v.speed = approach(v.speed, -VEHICLE_SPEED * -throttle, VEHICLE_REVERSE_ACCEL * -throttle * dt);
+        }
+      } else {
+        v.speed = approach(v.speed, 0, VEHICLE_COAST_DRAG * dt);
+        if (Math.abs(v.speed) < 0.03) v.speed = 0;
       }
+
+      // Speed-sensitive yaw with low-speed assist, boost taper and reverse steering sign.
+      const absSpeed = Math.abs(v.speed);
+      const canSteer = Math.abs(v.steer) > 0.01 && (absSpeed > 0.15 || Math.abs(throttle) > 0.01);
+      if (canSteer) {
+        const lowSpeedAssist = 0.55 + 0.45 * Math.min(1, absSpeed / 6);
+        const boostTaper = 1 - 0.25 * clamp((absSpeed - VEHICLE_SPEED) / Math.max(0.01, VEHICLE_BOOST_SPEED - VEHICLE_SPEED), 0, 1);
+        const reverseSign = v.speed < -0.05 ? -1 : 1;
+        const targetYawVel = -v.steer * VEHICLE_MAX_YAW_RATE * lowSpeedAssist * boostTaper * reverseSign;
+        v.yawVel = approach(v.yawVel, targetYawVel, VEHICLE_YAW_RESPONSE * dt);
+      } else {
+        v.yawVel = approach(v.yawVel, 0, VEHICLE_YAW_RETURN * dt);
+      }
+      if (Math.abs(v.yawVel) < 0.0005) v.yawVel = 0;
+      v.yaw = normalizeAngle(v.yaw + v.yawVel * dt);
+
       const fx = -Math.sin(v.yaw);
       const fz = -Math.cos(v.yaw);
-      v.vx = fx * v.speed;
-      v.vz = fz * v.speed;
+      const intendedVx = fx * v.speed;
+      const intendedVz = fz * v.speed;
+      const moveX = intendedVx * dt;
+      const moveZ = intendedVz * dt;
+      const moveDist = Math.hypot(moveX, moveZ);
       const lim = this.map.halfSize - VEHICLE_RADIUS;
       // Height-aware, sub-stepped ground collision: Raider fits under tunnel
       // ceilings and raised decks (bottom >= feet + VEHICLE_COLLISION_HEIGHT)
       // while walls, rocks, crates and low cover still block it.
-      const moveX = v.vx * dt;
-      const moveZ = v.vz * dt;
-      const moveDist = Math.hypot(moveX, moveZ);
       let nx = v.x + moveX;
       let nz = v.z + moveZ;
       let collided = false;
@@ -1595,14 +1647,25 @@ export class Match {
       const boundary = Math.abs(nx) > lim || Math.abs(nz) > lim;
       const tx = clamp(nx, -lim, lim);
       const tz = clamp(nz, -lim, lim);
+      const dx = tx - v.x;
+      const dz = tz - v.z;
       if (collided || boundary) {
-        v.speed *= 0.3;
-        v.vx = fx * v.speed;
-        v.vz = fz * v.speed;
+        // Scrub speed gently toward the resolved movement so the Raider slides
+        // along walls instead of bouncing or violently cutting speed every tick.
+        const dtSafe = Math.max(dt, 1e-4);
+        const actualSpeed = Math.hypot(dx, dz) / dtSafe;
+        const direction = v.speed < 0 ? -1 : 1;
+        const slideSpeed = clamp(actualSpeed * direction, -VEHICLE_BOOST_SPEED, VEHICLE_BOOST_SPEED);
+        v.speed = approach(v.speed, slideSpeed, VEHICLE_COLLISION_SCRUB * dt);
+        v.vx = dx / dtSafe;
+        v.vz = dz / dtSafe;
+      } else {
+        v.vx = intendedVx;
+        v.vz = intendedVz;
       }
       v.x = tx;
       v.z = tz;
-      v.boost = clamp(wantsBoost ? v.boost + dt * 2.5 : v.boost - dt * 2.5, 0, 1);
+      v.boost = clamp(boosting ? v.boost + dt * 2.5 : v.boost - dt * 2.5, 0, 1);
       v.wheelSpin += (v.speed * dt) / 0.45;
 
       driver.x = v.x;
@@ -1613,8 +1676,10 @@ export class Match {
       driver.vy = 0;
       driver.onGround = true;
       driver.crouching = false;
+      // Hull physics owns v.yaw; the driver row follows the validated client aim yaw
+      // so cannon shots match the crosshair while the camera settles behind a turn.
       driver.yaw = normalizeAngle(inp.yaw);
-      driver.pitch = clamp(inp.pitch, -1.25, 1.25);
+      driver.pitch = Number.isFinite(inp.pitch) ? clamp(inp.pitch, -1.25, 1.25) : 0;
 
       if (Math.abs(v.speed) > 6) {
         for (const victim of this.players.values()) {
@@ -1663,6 +1728,7 @@ export class Match {
     v.vx = 0;
     v.vz = 0;
     v.steer = 0;
+    v.yawVel = 0;
     v.boost = 0;
     const driver = v.driverId ? this.players.get(v.driverId) : null;
     v.driverId = null;
@@ -2825,11 +2891,10 @@ export class Match {
       })),
       vehicles: [...this.vehicles.values()].map((v) => ({
         id: v.id,
-        kind: v.kind,
         x: n3(v.x),
-        y: n3(v.y),
         z: n3(v.z),
         yaw: n3(v.yaw),
+        yawVel: n2(v.yawVel),
         vx: n3(v.vx),
         vz: n3(v.vz),
         speed: n1(v.speed),

@@ -160,6 +160,8 @@ export interface PlayerInput {
   seq: number;
   forward: number;
   strafe: number;
+  /** Optional analog vehicle steering (-1 left, +1 right). Falls back to strafe when absent. */
+  steer?: number;
   yaw: number;
   pitch: number;
   /** Optional tactical-sprint request (forward + not aiming/firing). */
@@ -354,11 +356,11 @@ export interface PickupSnapshot {
 
 export interface VehicleSnapshot {
   id: string;
-  kind: 'raider';
   x: number;
-  y: number;
   z: number;
   yaw: number;
+  /** Yaw rate in rad/s for smooth client extrapolation between snapshots. */
+  yawVel: number;
   vx: number;
   vz: number;
   speed: number;

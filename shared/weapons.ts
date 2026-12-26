@@ -51,6 +51,18 @@ export const VEHICLE_RADIUS = 1.45;
 export const VEHICLE_ENTER_RANGE = 4.2;
 /** Body height used for height-aware vehicle collision (fits under tunnel ceilings). */
 export const VEHICLE_COLLISION_HEIGHT = 2.45;
+/** Vehicle handling tuning (arcade feel, shared by server physics and tests). */
+export const VEHICLE_ACCEL = 13;
+export const VEHICLE_REVERSE_ACCEL = 12;
+export const VEHICLE_BOOST_ACCEL = 18;
+export const VEHICLE_BRAKE = 28;
+export const VEHICLE_COAST_DRAG = 6.5;
+export const VEHICLE_STEER_RESPONSE = 9;
+export const VEHICLE_STEER_RETURN = 6.5;
+export const VEHICLE_MAX_YAW_RATE = 1.85;
+export const VEHICLE_YAW_RESPONSE = 10;
+export const VEHICLE_YAW_RETURN = 8;
+export const VEHICLE_COLLISION_SCRUB = 30;
 
 export const TEAM_NAMES = {
   alpha: 'ALPHA',

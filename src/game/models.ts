@@ -323,15 +323,6 @@ export class ModelFactory {
     }
   }
 
-  /** Theme-neutral vehicle/armour detail surface (lazy, optional). */
-  vehicleSurface(kind: 'metal' | 'grate' | 'crate' = 'metal') {
-    try {
-      return this.kit.surface(kind, 'forge', { repeat: 1 });
-    } catch {
-      return null;
-    }
-  }
-
   geo(key: GeoKey): THREE.BufferGeometry {
     return this.geos.get(key)!;
   }
@@ -1450,8 +1441,6 @@ export interface RaiderModel {
   group: THREE.Group;
   wheels: THREE.Object3D[];
   boostGlow: THREE.Mesh;
-  headlights: THREE.Mesh[];
-  wreck: boolean;
 }
 
 export function createRaiderModel(f: ModelFactory): RaiderModel {
@@ -1572,11 +1561,9 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
   cylX(f, group, nozzle, 0.42, 0.88, 1.75, 0.065, 0.06, false);
 
   // Headlights and taillights.
-  const headlights: THREE.Mesh[] = [];
   for (const side of [-1, 1]) {
     R(dark, [side * 0.48, 1.06, -1.47], [0.3, 0.16, 0.1]);
     const hl = R(glowCyan, [side * 0.48, 1.06, -1.5], [0.24, 0.1, 0.05], undefined, false);
-    headlights.push(hl);
     R(dark, [side * 0.55, 0.98, 1.51], [0.26, 0.13, 0.08]);
     R(glowRed, [side * 0.55, 0.98, 1.54], [0.2, 0.085, 0.04], undefined, false);
     hl.userData.noMerge = true;
@@ -1630,5 +1617,5 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
   }
   mergeGroup(group);
 
-  return { group, wheels, boostGlow, headlights, wreck: false };
+  return { group, wheels, boostGlow };
 }
