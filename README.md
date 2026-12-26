@@ -62,6 +62,8 @@ $env:DEVELOPER_GOD_KEY="your-private-key"
 npm start
 ```
 
+On Windows, `start-local.cmd` and `start-local.ps1` ask for the key once and save it to `.env.local` in the project folder. The server loads `DEVELOPER_GOD_KEY` from that gitignored file automatically when the environment variable is not set, so later starts keep god mode unlocked. To change or remove the saved key, edit or delete `.env.local`. Never commit or share that file. You can also put `DEVELOPER_GOD_KEY=your-private-key` in `.env.local` yourself.
+
 1. Open the new build link above, or open http://localhost:3010 when you run the new build on your own computer.
 2. Open **Settings → Developer**.
 3. Enter the same private key and turn on **God Mode (testing only)**.

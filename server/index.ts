@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { RoomManager } from './rooms';
+import { applyLocalGodKey } from './localEnv';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
@@ -252,6 +253,9 @@ const isMain = (() => {
 })();
 
 if (isMain) {
+  if (applyLocalGodKey(ROOT_DIR)) {
+    console.log('[BLACK UMBRA] developer god mode key loaded from local .env.local');
+  }
   startServer()
     .then((handle) => {
       const shutdown = () => {
