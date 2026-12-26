@@ -99,6 +99,18 @@ npm start
 
 `npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on port 3010 by default. Open http://localhost:3010.
 
+## One-click local start on Windows
+
+If you are on Windows, the game folder has a launcher for you. You do not need to type the npm commands yourself.
+
+1. Open the game folder. If you already have the project, run `git pull` first to get the newest files.
+2. Double-click `start-local.cmd`. Or, in PowerShell inside the game folder, run `\.\start-local.cmd`.
+3. The launcher installs packages if needed, builds the game, and asks for a private developer key. The key input is hidden. Leave it blank to play without god mode.
+4. The game starts at http://localhost:3010 and opens in your browser. Use the same key in **Settings → Developer** to turn on god mode.
+5. Keep the launcher window open while you play. Press `Ctrl+C` in that window to stop the server.
+
+The launcher always runs from its own folder, so it will not hit the `C:\WINDOWS\system32` error.
+
 ## Test
 
 ```bash
