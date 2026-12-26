@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "BLACK UMBRA - a fast online sci-fi arena shooter with voice chat.",
+  "description": "BLACK UMBRA - a fast online modern tactical arena shooter with voice chat.",
   "scripts": {
     "dev": "concurrently -k -n server,client -c yellow,cyan \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "cross-env PORT=3001 tsx watch server/index.ts",

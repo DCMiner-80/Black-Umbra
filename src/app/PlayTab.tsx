@@ -95,15 +95,15 @@ export function PlayTab({
         <div className="play-hero-copy">
           <div className="hero-kicker">
             <span className="hero-kicker-line" />
-            ORBITAL ASSAULT PROTOCOL <span className="hero-kicker-sep">//</span> SEASON 01
+            TACTICAL OPERATIONS <span className="hero-kicker-sep">//</span> SEASON 01
           </div>
           <h1 className="hero-title" aria-label="BLACK UMBRA">
             <span>BLACK</span>
             <span className="hero-title-accent">UMBRA</span>
           </h1>
           <p className="hero-tagline">
-            Drop into fast 3D arena warfare. Break shields, claim power weapons, hold the objective and
-            fight with your squad over native voice chat.
+            Deploy into fast tactical combat. Push the objective, control power weapons and coordinate
+            with your squad over native voice chat.
           </p>
           <div className="hero-chips">
             <span>
@@ -173,10 +173,10 @@ export function PlayTab({
           </div>
 
           <div className="briefing-card glass-panel">
-            <img src="/images/map-hero.jpg" alt="Umbra Basin arena" />
+            <img src="/images/map-hero.jpg" alt="Umbra Basin combat zone" />
             <div className="briefing-scrim" />
             <div className="briefing-copy">
-              <span className="eyebrow">FEATURED ARENA</span>
+              <span className="eyebrow">FEATURED COMBAT ZONE</span>
               <h3>UMBRA BASIN</h3>
               <p>Twilight canyon. Four lanes, a central ring and Raider vehicles on both flanks.</p>
             </div>
@@ -285,7 +285,7 @@ export function PlayTab({
 
         {!connectedReady ? (
           <div className="inline-notice inline-notice--warn">
-            <span className="spinner-dot" /> Establishing uplink to the game server. Playlists unlock as soon as the link is ready.
+            <span className="spinner-dot" /> Connecting to the game server. Playlists unlock as soon as the link is ready.
           </div>
         ) : null}
 

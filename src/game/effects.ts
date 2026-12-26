@@ -1119,7 +1119,7 @@ export class FxSystem {
     this.lightPool.flash(fx, fy, fz, color, 9 * p, 8, 0.08);
   }
 
-  /** Spawns a weapon tracer volley (pulse rifle shows three staggered beams). */
+  /** Spawns a weapon tracer volley (the MK-4 carbine shows three staggered beams). */
   shotBeam(from: THREE.Vector3, to: THREE.Vector3, weaponId: keyof typeof WEAPONS, originDir?: THREE.Vector3): void {
     const def = WEAPONS[weaponId];
     if (weaponId === 'voidblade' || weaponId === 'rocket') return;
@@ -1293,7 +1293,7 @@ export class FxSystem {
 
     const haloMat = new THREE.SpriteMaterial({
       map: this.tex.glow,
-      color: new THREE.Color(color).multiplyScalar(1.3),
+      color: new THREE.Color(color).multiplyScalar(1.1),
       transparent: true,
       opacity: 0.8,
       blending: THREE.AdditiveBlending,
@@ -1523,25 +1523,25 @@ export class FxSystem {
     };
 
     if (p.kind === 'bolt') {
-      // High-velocity sniper slug: a white-hot core with a cyan plasma sheath.
-      f.part(group, 'cylinder', f.accent('#9fefff', 3.0), [0, 0, 0.1], [0.028, 1.05, 0.028], [Math.PI / 2, 0, 0], false);
-      f.part(group, 'cone', f.accent('#e8fbff', 3.4), [0, 0, -0.62], [0.055, 0.26, 0.055], [-Math.PI / 2, 0, 0], false);
-      addGlow('#b7f2ff', 2.8, 0.72, [0, 0, 0.12]);
+      // High-velocity sniper slug: white-hot steel core with a restrained warm tracer glow.
+      f.part(group, 'cylinder', f.accent('#ffe7bd', 1.5), [0, 0, 0.1], [0.024, 1.05, 0.024], [Math.PI / 2, 0, 0], false);
+      f.part(group, 'cone', f.accent('#fff3dd', 1.8), [0, 0, -0.62], [0.048, 0.24, 0.048], [-Math.PI / 2, 0, 0], false);
+      addGlow('#ffd9a0', 1.7, 0.58, [0, 0, 0.12]);
     } else if (p.kind === 'rocket') {
       const dark = f.mat('dark');
-      const light = f.mat('light');
-      f.part(group, 'cylinder', light, [0, 0, 0], [0.07, 0.5, 0.07], [Math.PI / 2, 0, 0], false);
-      f.part(group, 'cone', f.accent('#ff7b54', 2.2), [0, 0, -0.34], [0.09, 0.22, 0.09], [-Math.PI / 2, 0, 0], false);
+      const olive = f.mat('olive');
+      f.part(group, 'cylinder', olive, [0, 0, 0], [0.07, 0.5, 0.07], [Math.PI / 2, 0, 0], false);
+      f.part(group, 'cone', f.accent('#d99a6c', 1.2), [0, 0, -0.34], [0.09, 0.22, 0.09], [-Math.PI / 2, 0, 0], false);
       f.part(group, 'box', dark, [0, 0, 0.22], [0.28, 0.03, 0.16], [0, 0, 0], false);
       f.part(group, 'box', dark, [0, 0, 0.22], [0.03, 0.28, 0.16], [0, 0, 0], false);
-      addGlow('#ffab5e', 2.5, 0.78, [0, 0, 0.46]);
+      addGlow('#ffc489', 1.7, 0.66, [0, 0, 0.46]);
     } else if (p.kind === 'plasma') {
       f.part(group, 'sphere', f.accent('#54e6ff', 2.6), [0, 0, 0], [0.12, 0.12, 0.12], undefined, false);
       addGlow('#47e4ff', 2.7, 0.95, [0, 0, 0]);
     } else {
-      f.part(group, 'sphere', f.mat('gun'), [0, 0, 0], [0.12, 0.14, 0.12], undefined, false);
-      f.part(group, 'octa', f.accent('#ffb703', 2.4), [0, 0.02, 0], [0.055, 0.055, 0.055], undefined, false);
-      addGlow('#ffb703', 1.3, 0.42, [0, 0, 0]);
+      f.part(group, 'sphere', f.mat('olive'), [0, 0, 0], [0.12, 0.14, 0.12], undefined, false);
+      f.part(group, 'octa', f.accent('#c9a46a', 1.0), [0, 0.02, 0], [0.055, 0.055, 0.055], undefined, false);
+      addGlow('#d6a25e', 0.7, 0.3, [0, 0, 0]);
     }
 
     group.position.set(p.x, p.y, p.z);

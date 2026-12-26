@@ -73,7 +73,7 @@ export interface WeaponRigTuning {
   adsX: number;
   adsY: number;
   adsZ: number;
-  /** Halo-style smart-link FOV in degrees used when weapon zoomFov is missing. */
+  /** ADS FOV in degrees used when weapon zoomFov is missing. */
   defaultZoomFov: number;
   /** Tracer travel presentation (visual projectile pool sizes). */
   /** Extra clearance kept between the muzzle and a wall when retracting the viewmodel. */
@@ -112,6 +112,17 @@ export interface MovementTuning {
   landingDipGain: number;
   landingDipMax: number;
   landingDipMinSpeed: number;
+  sprint: {
+    enabled: boolean;
+    /** Forward ground speed once tactical sprint has wound up. */
+    speed: number;
+    /** Time holding forward before sprint speed engages (seconds). */
+    windup: number;
+    /** Extra field of view while sprinting (degrees). */
+    fovKick: number;
+    /** Scales the lowered sprint weapon carry pose (1 = full). */
+    weaponLower: number;
+  };
   slide: {
     enabled: boolean;
     /** Minimum horizontal speed needed to start a crouch slide. */
@@ -253,13 +264,13 @@ export const TUNING_DEFAULTS = {
   movement: {
     walkSpeed: 7.1,
     crouchSpeed: 4.4,
-    gravity: 16,
+    gravity: 16.4,
     jumpSpeed: 8.8,
-    airControl: 0.92,
-    maxAirSpeed: 7.4,
-    groundAcceleration: 72,
-    groundFriction: 46,
-    airAcceleration: 22,
+    airControl: 0.8,
+    maxAirSpeed: 7.7,
+    groundAcceleration: 90,
+    groundFriction: 60,
+    airAcceleration: 28,
     playerRadius: 0.42,
     playerHeight: 1.8,
     playerEye: 1.62,
@@ -271,15 +282,22 @@ export const TUNING_DEFAULTS = {
     landingDipGain: 0.075,
     landingDipMax: 0.55,
     landingDipMinSpeed: 3.5,
+    sprint: {
+      enabled: true,
+      speed: 9.6,
+      windup: 0.22,
+      fovKick: 5,
+      weaponLower: 1,
+    },
     slide: {
       enabled: true,
       minSpeed: 4.8,
-      boost: 1.16,
+      boost: 1.26,
       slopeGravity: 1.15,
-      friction: 4.4,
-      maxTime: 0.55,
+      friction: 3.9,
+      maxTime: 0.6,
       minExitSpeed: 3.1,
-      cooldown: 0.4,
+      cooldown: 0.34,
       crouchHeight: 1.25,
     },
     mantle: {
@@ -287,7 +305,7 @@ export const TUNING_DEFAULTS = {
       minHeight: 0.55,
       maxHeight: 2.8,
       reach: 0.72,
-      duration: 0.3,
+      duration: 0.28,
       cooldown: 0.18,
       forwardMinDot: 0.35,
     },

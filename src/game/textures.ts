@@ -671,32 +671,33 @@ function drawGlyph(
 // Palettes
 // ---------------------------------------------------------------------------
 
+// Grounded surface palettes: weathered earth, concrete, parkerized steel and olive/tan crates.
 const ROCK_PAL: Record<MapTheme, { dark: RGB; mid: RGB; light: RGB; moss: RGB; crack: RGB }> = {
-  canyon: { dark: rgbOf('#3a2a20'), mid: rgbOf('#7b5b41'), light: rgbOf('#b79065'), moss: rgbOf('#566a3b'), crack: rgbOf('#1a110c') },
-  citadel: { dark: rgbOf('#12142a'), mid: rgbOf('#2b2f58'), light: rgbOf('#4d548e'), moss: rgbOf('#40446f'), crack: rgbOf('#080a16') },
-  frost: { dark: rgbOf('#2e4356'), mid: rgbOf('#5f778d'), light: rgbOf('#a2bccd'), moss: rgbOf('#d7e8f2'), crack: rgbOf('#1a2733') },
-  forge: { dark: rgbOf('#1e1938'), mid: rgbOf('#42386e'), light: rgbOf('#6b5ca2'), moss: rgbOf('#8e6d3c'), crack: rgbOf('#0e0b1e') },
+  canyon: { dark: rgbOf('#3a332b'), mid: rgbOf('#776b5a'), light: rgbOf('#a89a82'), moss: rgbOf('#5c6448'), crack: rgbOf('#1c1712') },
+  citadel: { dark: rgbOf('#272a2e'), mid: rgbOf('#565c62'), light: rgbOf('#8c9399'), moss: rgbOf('#5a6062'), crack: rgbOf('#15171a') },
+  frost: { dark: rgbOf('#405363'), mid: rgbOf('#748694'), light: rgbOf('#b6c4ce'), moss: rgbOf('#e0e9ef'), crack: rgbOf('#24313d') },
+  forge: { dark: rgbOf('#2c2a28'), mid: rgbOf('#59554e'), light: rgbOf('#8d877c'), moss: rgbOf('#6e5a40'), crack: rgbOf('#171513') },
 };
 
 const METAL_PAL: Record<MapTheme, { dark: RGB; base: RGB; light: RGB; paint: RGB; grime: RGB; rivet: string }> = {
-  canyon: { dark: rgbOf('#20272a'), base: rgbOf('#4c5557'), light: rgbOf('#98a3a2'), paint: rgbOf('#2d5a5c'), grime: rgbOf('#3b2b1f'), rivet: '#b7c2c0' },
-  citadel: { dark: rgbOf('#0f1226'), base: rgbOf('#2a3056'), light: rgbOf('#7f8cc6'), paint: rgbOf('#3a2f7a'), grime: rgbOf('#1b1a2b'), rivet: '#a7b3e6' },
-  frost: { dark: rgbOf('#223140'), base: rgbOf('#5a6f85'), light: rgbOf('#c4d8e6'), paint: rgbOf('#3e6a8e'), grime: rgbOf('#dbe9f1'), rivet: '#dde9f2' },
-  forge: { dark: rgbOf('#171331'), base: rgbOf('#3d3461'), light: rgbOf('#9686ca'), paint: rgbOf('#5b417c'), grime: rgbOf('#221b2c'), rivet: '#c0b0e6' },
+  canyon: { dark: rgbOf('#262a2b'), base: rgbOf('#4f5657'), light: rgbOf('#8e9798'), paint: rgbOf('#5b6048'), grime: rgbOf('#3b2f26'), rivet: '#b7c0bf' },
+  citadel: { dark: rgbOf('#1d2023'), base: rgbOf('#474c51'), light: rgbOf('#868d93'), paint: rgbOf('#5b4e3d'), grime: rgbOf('#242629'), rivet: '#b5bcc2' },
+  frost: { dark: rgbOf('#2a343c'), base: rgbOf('#596771'), light: rgbOf('#b3c0c8'), paint: rgbOf('#4a5a65'), grime: rgbOf('#d2dde3'), rivet: '#dbe4e9' },
+  forge: { dark: rgbOf('#25231f'), base: rgbOf('#4f4b43'), light: rgbOf('#8e887c'), paint: rgbOf('#7a5f3f'), grime: rgbOf('#2a2621'), rivet: '#c2b9a9' },
 };
 
 const CRATE_PAL: Record<MapTheme, { dark: RGB; base: RGB; light: RGB; band: RGB; bandDark: RGB; mark: RGB; grime: RGB }> = {
-  canyon: { dark: rgbOf('#1f2019'), base: rgbOf('#4b4b3b'), light: rgbOf('#7f7d62'), band: rgbOf('#c58a34'), bandDark: rgbOf('#1b1a14'), mark: rgbOf('#d9d3b8'), grime: rgbOf('#2c2318') },
-  citadel: { dark: rgbOf('#0d1024'), base: rgbOf('#252a4c'), light: rgbOf('#4f5a96'), band: rgbOf('#b04ce0'), bandDark: rgbOf('#0b0c1c'), mark: rgbOf('#cfd6ff'), grime: rgbOf('#131426') },
-  frost: { dark: rgbOf('#341d15'), base: rgbOf('#8e4a2c'), light: rgbOf('#d58a5a'), band: rgbOf('#e8f2f8'), bandDark: rgbOf('#22303c'), mark: rgbOf('#f3e9dc'), grime: rgbOf('#c9dbe6') },
-  forge: { dark: rgbOf('#171231'), base: rgbOf('#3c3263'), light: rgbOf('#6c5caa'), band: rgbOf('#ffc857'), bandDark: rgbOf('#1a1430'), mark: rgbOf('#ffe1a3'), grime: rgbOf('#221a2e') },
+  canyon: { dark: rgbOf('#1f2019'), base: rgbOf('#59543f'), light: rgbOf('#88826b'), band: rgbOf('#b07a3c'), bandDark: rgbOf('#1b1a14'), mark: rgbOf('#d4cdb9'), grime: rgbOf('#2c251c') },
+  citadel: { dark: rgbOf('#242629'), base: rgbOf('#4c4f4b'), light: rgbOf('#7d8078'), band: rgbOf('#b8874f'), bandDark: rgbOf('#1d1e1e'), mark: rgbOf('#d6d1c1'), grime: rgbOf('#2c2b28') },
+  frost: { dark: rgbOf('#3a2b22'), base: rgbOf('#8a5a3a'), light: rgbOf('#c99a70'), band: rgbOf('#e0e7ea'), bandDark: rgbOf('#2c353c'), mark: rgbOf('#eee6d8'), grime: rgbOf('#c6d2d6') },
+  forge: { dark: rgbOf('#24211d'), base: rgbOf('#555047'), light: rgbOf('#8e8679'), band: rgbOf('#c7954f'), bandDark: rgbOf('#1f1c18'), mark: rgbOf('#ded3bc'), grime: rgbOf('#302a22') },
 };
 
 const STONE_PAL: Record<MapTheme, { dark: RGB; base: RGB; light: RGB; seam: RGB; moss: RGB; glyph: string; glow: string }> = {
-  canyon: { dark: rgbOf('#49433a'), base: rgbOf('#7e7565'), light: rgbOf('#a9a08d'), seam: rgbOf('#221f19'), moss: rgbOf('#56673c'), glyph: '#241f19', glow: '#68e8ff' },
-  citadel: { dark: rgbOf('#222543'), base: rgbOf('#3c4068'), light: rgbOf('#6167a0'), seam: rgbOf('#0d0f20'), moss: rgbOf('#3a3f6a'), glyph: '#0b0d1d', glow: '#9d92ff' },
-  frost: { dark: rgbOf('#3d5165'), base: rgbOf('#6c8195'), light: rgbOf('#a0b6c8'), seam: rgbOf('#17222e'), moss: rgbOf('#d7e7f1'), glyph: '#1a2937', glow: '#8fe4ff' },
-  forge: { dark: rgbOf('#241d42'), base: rgbOf('#413863'), light: rgbOf('#685c98'), seam: rgbOf('#0f0c22'), moss: rgbOf('#7a5c34'), glyph: '#0d0a1e', glow: '#ffc857' },
+  canyon: { dark: rgbOf('#4b463e'), base: rgbOf('#7c7568'), light: rgbOf('#a79f8e'), seam: rgbOf('#27231e'), moss: rgbOf('#5c6448'), glyph: '#2a251f', glow: '#d1a96c' },
+  citadel: { dark: rgbOf('#282c30'), base: rgbOf('#4d5257'), light: rgbOf('#7b8287'), seam: rgbOf('#17191c'), moss: rgbOf('#545a5d'), glyph: '#14171a', glow: '#c49a62' },
+  frost: { dark: rgbOf('#41515e'), base: rgbOf('#71818d'), light: rgbOf('#a8b6c0'), seam: rgbOf('#1c2731'), moss: rgbOf('#d5e0e7'), glyph: '#1c2832', glow: '#b7cbd6' },
+  forge: { dark: rgbOf('#2d2b27'), base: rgbOf('#565149'), light: rgbOf('#868074'), seam: rgbOf('#191714'), moss: rgbOf('#705b40'), glyph: '#171512', glow: '#c99c5a' },
 };
 
 // ---------------------------------------------------------------------------
@@ -783,8 +784,8 @@ function buildCanyonGround(seed: number): SurfaceBuffers {
   const earthDark = rgbOf('#2a2822');
   const earth = rgbOf('#4a4335');
   const earthLight = rgbOf('#6b5e48');
-  const moss = rgbOf('#3d5732');
-  const mossLight = rgbOf('#5d7c43');
+  const moss = rgbOf('#4e5a3f');
+  const mossLight = rgbOf('#6c7650');
   const pebble = rgbOf('#8d887a');
   const crack = rgbOf('#14120e');
   const wet = rgbOf('#1c2a28');
@@ -834,12 +835,12 @@ function buildCitadelGround(seed: number): SurfaceBuffers {
   const met = makeLayer(size);
   const noise = new Noise(seed);
   const rgb = [0, 0, 0];
-  const dark = rgbOf('#151930');
-  const mid = rgbOf('#252b4a');
-  const light = rgbOf('#38416a');
-  const seamC = rgbOf('#090b17');
-  const rivetC = rgbOf('#6b79ad');
-  const accent = rgbOf('#8b7dff');
+  const dark = rgbOf('#23262a');
+  const mid = rgbOf('#41464b');
+  const light = rgbOf('#666c72');
+  const seamC = rgbOf('#15171a');
+  const rivetC = rgbOf('#9aa1a7');
+  const accent = rgbOf('#b5854f');
   const cells = 4;
   const cellPx = size / cells;
 
@@ -879,7 +880,7 @@ function buildCitadelGround(seed: number): SurfaceBuffers {
   commit(rgh);
   commit(met);
 
-  drawScratches(col.ctx, size, mulberry32(seed ^ 0x3ac1f00d), 34, 'rgba(190,205,255,1)', 0.05, 0.2, 10, 46, 0.8);
+  drawScratches(col.ctx, size, mulberry32(seed ^ 0x3ac1f00d), 34, 'rgba(205,202,192,1)', 0.05, 0.2, 10, 46, 0.8);
   drawScratches(col.ctx, size, mulberry32(seed ^ 0x77bc2211), 12, 'rgba(5,6,14,1)', 0.15, 0.35, 12, 40, 1.1);
 
   return { color: col.canvas, height: hgt.canvas, rough: rgh.canvas, metal: met.canvas };
@@ -942,11 +943,11 @@ function buildForgeGround(seed: number): SurfaceBuffers {
   const rgh = makeLayer(size);
   const noise = new Noise(seed);
   const rgb = [0, 0, 0];
-  const dark = rgbOf('#17132b');
-  const mid = rgbOf('#251f45');
-  const light = rgbOf('#393063');
-  const seamC = rgbOf('#090714');
-  const accent = rgbOf('#ffc857');
+  const dark = rgbOf('#27231f');
+  const mid = rgbOf('#46413a');
+  const light = rgbOf('#6e675c');
+  const seamC = rgbOf('#151310');
+  const accent = rgbOf('#c08a4b');
   const cells = 4;
   const cellPx = size / cells;
 

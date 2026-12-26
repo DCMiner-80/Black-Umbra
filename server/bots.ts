@@ -392,6 +392,9 @@ export class BotController {
       this.nextJumpAt = now + 2300 + Math.random() * 2700;
     }
 
+    // Tactical sprint on straight runs while not aiming, firing, crouched or reloading.
+    input.sprint = input.forward > 0.55 && !input.zoom && !input.fire && !input.crouch && !input.reload && !self.reloading;
+
     return input;
   }
 

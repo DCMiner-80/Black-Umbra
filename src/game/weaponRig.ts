@@ -15,6 +15,8 @@ export interface RigFrameInput {
   reloadAmount: number;
   moving: boolean;
   crouching: boolean;
+  /** True while tactical sprint is active (lowers and cants the weapon). */
+  sprinting: boolean;
   strafe: number;
   onGround: boolean;
   vy: number;
@@ -42,6 +44,8 @@ export interface RigPose {
   bobPhase: number;
   movingBob: number;
   strafeRoll: number;
+  /** 0..1 smoothed sprint carry pose weight. */
+  sprint: number;
 }
 
 /** Returns a fresh, reusable frame input with safe defaults. */
@@ -53,6 +57,7 @@ export function createRigFrameInput(): RigFrameInput {
     reloadAmount: 0,
     moving: false,
     crouching: false,
+    sprinting: false,
     strafe: 0,
     onGround: true,
     vy: 0,
@@ -81,6 +86,7 @@ export function createRigPose(): RigPose {
     bobPhase: 0,
     movingBob: 0,
     strafeRoll: 0,
+    sprint: 0,
   };
 }
 
@@ -94,6 +100,7 @@ export class WeaponRig {
   private readonly jumpTilt = new Spring(110, 15);
   private readonly reloadSpring = new Spring(150, 18);
   private readonly ads = new Spring(160, 34);
+  private readonly sprintBlend = new Spring(170, 25);
   private readonly visualZ = new Spring(240, 22);
   private readonly visualPitch = new Spring(240, 22);
   private readonly visualYaw = new Spring(240, 22);
@@ -188,6 +195,7 @@ export class WeaponRig {
     this.jumpTilt.reset();
     this.reloadSpring.reset();
     this.ads.snap(0);
+    this.sprintBlend.snap(0);
     this.visualZ.reset();
     this.visualPitch.reset();
     this.visualYaw.reset();
@@ -295,6 +303,14 @@ export class WeaponRig {
     this.ads.update(step);
     const ads = clampNum(this.ads.value, 0, 1);
 
+    // Sprint carry pose: spring in while tactical sprint is active, snap out
+    // smoothly when firing/aiming stops it. No allocations in this hot path.
+    const sprintTarget = input.sprinting && input.alive && !input.inVehicle && !input.zoomed ? 1 : 0;
+    this.sprintBlend.setTarget(sprintTarget);
+    this.sprintBlend.update(step);
+    const sprintWeight = clampNum(this.sprintBlend.value, 0, 1) * (1 - ads * 0.85);
+    const sprint = sprintWeight * Math.max(0, TUNING_CONFIG.movement.sprint.weaponLower);
+
     // Visual recoil springs return to zero.
     this.visualZ.setTarget(0);
     this.visualPitch.setTarget(0);
@@ -347,26 +363,32 @@ export class WeaponRig {
     out.ads = ads;
     out.x = r.baseX + (adsX - r.baseX) * ads
       + swayXv * swayScale
-      + this.bobX.value * bobScale;
+      + this.bobX.value * bobScale
+      + sprint * 0.028;
     out.y = r.baseY + (adsY - r.baseY) * ads
       - reload * 0.2
       - Math.abs(swayYv) * swayScale
       + this.bobY.value * bobScale
       + landDip * 0.6
-      + this.jumpTilt.value * 0.8;
+      + this.jumpTilt.value * 0.8
+      - sprint * 0.09;
     out.z = r.baseZ + (adsZ - r.baseZ) * ads
       + Math.max(0, zKick)
-      + landDip * 0.2;
+      + landDip * 0.2
+      + sprint * 0.035;
     out.rotX = -swayYv * swayScale
       + pKick
       - reload * 0.62
-      - this.jumpTilt.value;
+      - this.jumpTilt.value
+      - sprint * 0.36;
     out.rotY = r.baseYaw * (1 - ads * 0.85)
       - swayXv * 0.85 * swayScale
-      + yKick;
+      + yKick
+      + sprint * 0.16;
     out.rotZ = reload * 0.5
       + this.strafeRoll.value * (1 - ads * 0.35)
-      + landDip * 0.5;
+      + landDip * 0.5
+      + sprint * 0.18;
     out.cameraPitch = this.cameraPitchSpring.value;
     out.cameraYaw = this.cameraYawSpring.value;
     out.bloom = this.bloom;
@@ -374,6 +396,7 @@ export class WeaponRig {
     out.bobPhase = this.bobPhase;
     out.movingBob = this.bobAmount;
     out.strafeRoll = this.strafeRoll.value;
+    out.sprint = sprintWeight;
     return out;
   }
 

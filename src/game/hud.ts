@@ -7,13 +7,17 @@ import type {
   PlayerSnapshot,
   Team,
 } from '../../shared/types';
-import {
-  INFECTION_TEAM_COLORS,
-  MODES,
-  TEAM_COLORS,
-  WEAPONS,
-  HILL_RADIUS,
-} from '../../shared/weapons';
+import { MODES, WEAPONS, HILL_RADIUS } from '../../shared/weapons';
+
+// Tactical HUD palette: muted steel for Alpha, muted copper for Bravo.
+// These are display colours only; gameplay team identity stays unchanged.
+const HUD_TEAM_COLORS: Record<Team, string> = { alpha: '#8db4c4', bravo: '#d9915c' };
+const HUD_INFECTION_COLORS: Record<Team, string> = { alpha: '#c9b486', bravo: '#b47b93' };
+const HUD_WEAPON_ACCENT = '#d6b37a';
+const COMPASS_CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
+const COMPASS_PX_PER_DEG = 4;
+const COMPASS_CENTER_PX = 190;
+const COMPASS_BASE_PX = 360 * COMPASS_PX_PER_DEG;
 
 type KillEvent = Extract<GameEvent, { type: 'kill' }>;
 
@@ -50,7 +54,7 @@ const HUD_HTML = /* html */ `
   <div class="bu-scope-tick l1"></div><div class="bu-scope-tick l2"></div>
   <div class="bu-scope-tick r1"></div><div class="bu-scope-tick r2"></div>
   <div class="bu-scope-dot"></div>
-  <div class="bu-scope-info">SR-4 LONGSHOT <span>·</span> 6.0× SMART-LINK</div>
+  <div class="bu-scope-info">SR-7 LONGSHOT <span>·</span> 6.0× OPTIC</div>
 </div>
 
 <div class="bu-hud-main">
@@ -66,6 +70,12 @@ const HUD_HTML = /* html */ `
     <div class="bu-score bravo">
       <div class="bu-score-text"><span class="bu-score-num" data-ref="scoreBravo">0</span><span class="bu-team-label">BRAVO</span></div>
     </div>
+  </div>
+
+  <div class="bu-compass" data-ref="compassStrip" aria-hidden="true">
+    <div class="bu-compass-track" data-ref="compassTrack"></div>
+    <i class="bu-compass-caret"></i>
+    <div class="bu-compass-bearing" data-ref="compassBearing">000°</div>
   </div>
 
   <div class="bu-roster alpha" data-ref="rosterAlpha"></div>
@@ -86,6 +96,9 @@ const HUD_HTML = /* html */ `
 
   <div class="bu-medals" data-ref="medals"></div>
   <div class="bu-popups" data-ref="popups"></div>
+  <div class="bu-god-badge" data-ref="godBadge" title="Developer-only invulnerability is active">
+    <b>GOD MODE</b><span>DEVELOPER // INVULNERABLE</span>
+  </div>
 
   <div class="bu-center">
     <div class="bu-crosshair" data-ref="crosshair">
@@ -117,13 +130,13 @@ const HUD_HTML = /* html */ `
   <div class="bu-bottomright">
     <div class="bu-weapon-panel">
       <div class="bu-locked-note" data-ref="lockedNote">OBJECTIVE CARRIER — WEAPONS LOCKED</div>
-      <div class="bu-weapon-role" data-ref="weaponRole">BURST RIFLE</div>
-      <div class="bu-weapon-name" data-ref="weaponName">VX-9 PULSE RIFLE</div>
+      <div class="bu-weapon-role" data-ref="weaponRole">ASSAULT RIFLE</div>
+      <div class="bu-weapon-name" data-ref="weaponName">MK-4 CARBINE</div>
       <div class="bu-ammo"><span class="bu-ammo-cur" data-ref="ammoCur">36</span><span class="bu-ammo-max" data-ref="ammoMax">/ 36</span></div>
       <div class="bu-reload"><i data-ref="reloadFill"></i></div>
       <div class="bu-reload-label" data-ref="reloadLabel"></div>
       <div class="bu-weapon-slots">
-        <span class="bu-slot" data-ref="slotPrimary"><kbd>1</kbd><b>PULSE</b></span>
+        <span class="bu-slot" data-ref="slotPrimary"><kbd>1</kbd><b>MK-4</b></span>
         <span class="bu-slot" data-ref="slotSecondary"><kbd>2</kbd><b>SIDEARM</b></span>
       </div>
     </div>
@@ -179,11 +192,11 @@ const HUD_HTML = /* html */ `
       </div>
       <div class="bu-brief-controls">
         <div class="bu-brief-controls-title">FIELD CONTROLS</div>
-        <div class="bu-ctl"><kbd>W A S D</kbd><span>Move</span></div>
+        <div class="bu-ctl"><kbd>W A S D</kbd><span>Move · hold forward to tactical sprint</span></div>
         <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim</span></div>
         <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon</span></div>
         <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade</span></div>
-        <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / smart-link</span></div>
+        <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim down sights</span></div>
         <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / vehicle boost</span></div>
         <div class="bu-ctl"><kbd>C</kbd><span>Crouch</span></div>
         <div class="bu-ctl"><kbd>R</kbd><span>Reload</span></div>
@@ -268,8 +281,8 @@ export class Hud {
   private lastSnapshot: GameSnapshot | null = null;
   private local: PlayerSnapshot | null = null;
   private mode: GameMode = 'slayer';
-  private attackColor: string = TEAM_COLORS.alpha;
-  private defendColor: string = TEAM_COLORS.bravo;
+  private attackColor: string = HUD_TEAM_COLORS.alpha;
+  private defendColor: string = HUD_TEAM_COLORS.bravo;
   private bases: Record<Team, { x: number; z: number }> = { alpha: { x: 0, z: -36 }, bravo: { x: 0, z: 36 } };
   private attackName = 'ALPHA';
   private defendName = 'BRAVO';
@@ -288,6 +301,9 @@ export class Hud {
   private toastUntil = 0;
   private controlsHintUntil = 0;
   private lastTimerText = '';
+  private compassBearingQ = -1;
+  private compassBearingLast = -1;
+  private compassX = Number.NaN;
   private lastRespawnNum = -1;
   private lastCountdownText: string | null = null;
   private radarAccum = 0;
@@ -314,8 +330,10 @@ export class Hud {
       'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
       'respawn', 'respawnKicker', 'respawnCount', 'respawnSub', 'scoreboard', 'controlsHint', 'fps', 'mutedTag',
       'fatalMsg', 'briefCode', 'briefMode', 'briefTitle', 'briefDesc', 'briefObjective', 'briefRoster',
+      'compassTrack', 'compassBearing', 'godBadge',
     ];
     for (const n of names) this.refs[n] = this.q(n);
+    this.buildCompass();
 
     this.root.querySelectorAll<HTMLButtonElement>('button[data-action]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
@@ -331,6 +349,26 @@ export class Hud {
     } catch {
       this.reducedMotion = false;
     }
+  }
+
+  /** Builds the fixed three-turn compass tape once; updateLive only moves the tape. */
+  private buildCompass(): void {
+    const track = this.refs.compassTrack;
+    const frag = document.createDocumentFragment();
+    for (let heading = -360; heading <= 1080; heading += 15) {
+      const tick = document.createElement('span');
+      tick.className = 'bu-compass-tick';
+      const norm = ((heading % 360) + 360) % 360;
+      if (norm % 45 === 0) {
+        tick.classList.add('cardinal');
+        tick.textContent = COMPASS_CARDINALS[norm / 45];
+      } else {
+        tick.textContent = norm < 100 ? `0${norm}` : String(norm);
+      }
+      tick.style.left = `${(heading + 360) * COMPASS_PX_PER_DEG}px`;
+      frag.appendChild(tick);
+    }
+    track.appendChild(frag);
   }
 
   // -------------------------------------------------------------------------
@@ -457,13 +495,13 @@ export class Hud {
     this.mode = snapshot.mode;
 
     if (snapshot.mode === 'infection') {
-      this.attackColor = INFECTION_TEAM_COLORS.alpha;
-      this.defendColor = INFECTION_TEAM_COLORS.bravo;
+      this.attackColor = HUD_INFECTION_COLORS.alpha;
+      this.defendColor = HUD_INFECTION_COLORS.bravo;
       this.attackName = 'SURVIVORS';
       this.defendName = 'INFECTED';
     } else {
-      this.attackColor = TEAM_COLORS.alpha;
-      this.defendColor = TEAM_COLORS.bravo;
+      this.attackColor = HUD_TEAM_COLORS.alpha;
+      this.defendColor = HUD_TEAM_COLORS.bravo;
       this.attackName = 'ALPHA';
       this.defendName = 'BRAVO';
     }
@@ -631,7 +669,11 @@ export class Hud {
   private objArrowTarget: { x: number; z: number } | null = null;
 
   private updateVitals(local: PlayerSnapshot | null): void {
-    if (!local) return;
+    if (!local) {
+      this.refs.godBadge.classList.remove('show');
+      return;
+    }
+    this.refs.godBadge.classList.toggle('show', Boolean(local.godMode));
     this.refs.emblem.textContent = local.emblem || '▲';
     this.refs.emblem.style.color = local.color;
     this.refs.playerName.textContent = local.name.toUpperCase();
@@ -669,8 +711,8 @@ export class Hud {
     this.refs.weaponRole.textContent = w.role.toUpperCase();
     this.refs.weaponName.textContent = w.name.toUpperCase();
     this.refs.ammoCur.textContent = w.id === 'voidblade' ? '∞' : String(local.ammo);
-    this.refs.ammoMax.textContent = w.id === 'voidblade' ? 'VOID' : `/ ${w.magazine}`;
-    panel.style.setProperty('--weapon-color', w.color);
+    this.refs.ammoMax.textContent = w.id === 'voidblade' ? 'MELEE' : `/ ${w.magazine}`;
+    panel.style.setProperty('--weapon-color', HUD_WEAPON_ACCENT);
     panel.classList.toggle('low-ammo', w.id !== 'voidblade' && local.ammo <= Math.max(1, Math.floor(w.magazine * 0.2)));
     const sec = WEAPONS[local.secondary];
     this.refs.slotPrimary.innerHTML = '';
@@ -713,7 +755,7 @@ export class Hud {
       this.refs.respawnSub.textContent = 'CONVERSION INBOUND · YOU WILL JOIN THE HORDE';
     } else if (snapshot.mode === 'infection' && local.infected) {
       this.refs.respawnKicker.textContent = 'REDEPLOYING';
-      this.refs.respawnSub.textContent = 'INFECTED LOADOUT · VOID BLADE · UNSTOPPABLE';
+      this.refs.respawnSub.textContent = 'INFECTED LOADOUT · TACTICAL KNIFE · UNSTOPPABLE';
     } else {
       this.refs.respawnKicker.textContent = 'REDEPLOYING';
       const w1 = WEAPONS[local.weapon];
@@ -887,6 +929,23 @@ export class Hud {
     const snap = this.lastSnapshot;
     const local = this.local;
     const root = this.root;
+
+    // Tactical compass: yaw 0 looks toward -Z (north), clockwise bearing increases to the right.
+    const rawBearing = (((-info.localYaw * 180) / Math.PI) % 360 + 360) % 360;
+    const bearingQ = Math.round(rawBearing * 4) / 4;
+    if (bearingQ !== this.compassBearingQ) {
+      this.compassBearingQ = bearingQ;
+      const x = COMPASS_CENTER_PX - COMPASS_BASE_PX - bearingQ * COMPASS_PX_PER_DEG;
+      if (x !== this.compassX) {
+        this.compassX = x;
+        this.refs.compassTrack.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
+      }
+    }
+    const roundedBearing = Math.round(rawBearing) % 360;
+    if (roundedBearing !== this.compassBearingLast) {
+      this.compassBearingLast = roundedBearing;
+      this.refs.compassBearing.textContent = `${roundedBearing < 10 ? '00' : roundedBearing < 100 ? '0' : ''}${roundedBearing}°`;
+    }
 
     if (snap) {
       // Timer.
@@ -1097,14 +1156,14 @@ export class Hud {
 
     // Backdrop.
     const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
-    bg.addColorStop(0, 'rgba(14, 37, 48, 0.82)');
-    bg.addColorStop(0.7, 'rgba(6, 17, 26, 0.86)');
-    bg.addColorStop(1, 'rgba(2, 8, 13, 0.92)');
+    bg.addColorStop(0, 'rgba(30, 31, 29, 0.88)');
+    bg.addColorStop(0.7, 'rgba(17, 19, 18, 0.9)');
+    bg.addColorStop(1, 'rgba(6, 7, 7, 0.94)');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, S, S);
 
     // Range rings.
-    ctx.strokeStyle = 'rgba(120, 225, 255, 0.16)';
+    ctx.strokeStyle = 'rgba(214, 196, 164, 0.17)';
     ctx.lineWidth = 1;
     for (const rr of [0.33, 0.66, 1]) {
       ctx.beginPath();
@@ -1120,13 +1179,13 @@ export class Hud {
 
     // Sweep.
     const sweep = (now / 1000) * 1.7 - Math.PI / 2;
-    ctx.fillStyle = 'rgba(110, 232, 255, 0.075)';
+    ctx.fillStyle = 'rgba(214, 179, 122, 0.07)';
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, R, sweep - 0.55, sweep);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = 'rgba(130, 238, 255, 0.4)';
+    ctx.strokeStyle = 'rgba(214, 179, 122, 0.38)';
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(cx + Math.cos(sweep) * R, cy + Math.sin(sweep) * R);
@@ -1160,8 +1219,8 @@ export class Hud {
         if (!(local.team === t && f.state === 'carried' && f.carrier === local.id)) drawMarker(f.x, f.z, col, f.state === 'carried');
       }
     }
-    if (snap.mode === 'oddball' && snap.ball && !(snap.ball.carrier === local.id)) drawMarker(snap.ball.x, snap.ball.z, '#d99bff', snap.ball.state === 'carried');
-    if (snap.mode === 'koth' && snap.hill) drawMarker(snap.hill.x, snap.hill.z, '#ffd166', true);
+    if (snap.mode === 'oddball' && snap.ball && !(snap.ball.carrier === local.id)) drawMarker(snap.ball.x, snap.ball.z, '#c0a0ad', snap.ball.state === 'carried');
+    if (snap.mode === 'koth' && snap.hill) drawMarker(snap.hill.x, snap.hill.z, '#d6b37a', true);
 
     // Players.
     for (const p of snap.players) {
@@ -1175,7 +1234,7 @@ export class Hud {
         const visible = pr.dist < 6 || speed > 2.4 || info.serverNow - p.lastShotAt < 1600 || revealed;
         if (!visible) continue;
       }
-      const col = enemy ? '#ff5f5f' : '#7df9ff';
+      const col = enemy ? '#d66a54' : '#9dbcc8';
       const size = enemy ? 4.4 : 3.2;
       ctx.beginPath();
       ctx.arc(pr.x, pr.y, size, 0, Math.PI * 2);
@@ -1187,7 +1246,7 @@ export class Hud {
       if (p.hasBall || p.hasFlag) {
         ctx.beginPath();
         ctx.arc(pr.x, pr.y, size + 3.5, 0, Math.PI * 2);
-        ctx.strokeStyle = p.hasBall ? '#d99bff' : '#ffd166';
+        ctx.strokeStyle = p.hasBall ? '#c0a0ad' : '#d6b37a';
         ctx.lineWidth = 1.6;
         ctx.stroke();
       }
@@ -1196,7 +1255,7 @@ export class Hud {
     // Local arrow.
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.fillStyle = '#f2fdff';
+    ctx.fillStyle = '#efe8d8';
     ctx.beginPath();
     ctx.moveTo(0, -7);
     ctx.lineTo(5, 5);
@@ -1210,12 +1269,12 @@ export class Hud {
     // Outer bezel.
     ctx.beginPath();
     ctx.arc(cx, cy, R + 1.5, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(125, 249, 255, 0.5)';
+    ctx.strokeStyle = 'rgba(214, 196, 164, 0.48)';
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(cx, cy, R + 6, 0.2, 1.15);
-    ctx.strokeStyle = 'rgba(125, 249, 255, 0.25)';
+    ctx.strokeStyle = 'rgba(214, 179, 122, 0.3)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }

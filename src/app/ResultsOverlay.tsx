@@ -153,9 +153,9 @@ export function ResultsOverlay({
   const outcome = draw ? 'draw' : won ? 'win' : 'loss';
   const headline = draw ? 'DRAW' : won ? 'VICTORY' : 'DEFEAT';
   const subline = draw
-    ? 'No clear victor. The sector remains contested.'
+    ? 'No clear victor. The fight remains even.'
     : won
-      ? 'Objective secured. Outstanding work, operator.'
+      ? 'Objective secured. Strong work.'
       : 'The enemy took this one. Regroup and hit them back.';
   const modeDef = MODES[summary.mode];
   const sorted = [...summary.players].sort((a, b) => b.score - a.score || b.kills - a.kills);

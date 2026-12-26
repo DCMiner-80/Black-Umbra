@@ -1011,3 +1011,22 @@
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Modern tactical palette override. */
+.voice-panel {
+  --voice-bg: rgba(21, 22, 21, 0.92);
+  --voice-bg-2: rgba(15, 16, 15, 0.95);
+  --voice-line: rgba(214, 196, 164, 0.18);
+  --voice-accent: #d6b37a;
+  --voice-amber: #e0a85a;
+  --voice-text: #ece6d8;
+  --voice-muted: #9f9888;
+  --voice-green: #9fbf9a;
+  --voice-red: #d96552;
+}
+.voice-panel--full, .voice-panel--compact { border-radius: 4px; }
+.voice-panel--full {
+  background:
+    radial-gradient(120% 90% at 0% 0%, rgba(214, 179, 122, 0.07), transparent 55%),
+    linear-gradient(160deg, rgba(23, 24, 22, 0.95), rgba(12, 13, 13, 0.97));
+}

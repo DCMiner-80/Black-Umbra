@@ -98,6 +98,8 @@ export interface InternalPlayer {
   botDifficulty?: BotDifficulty;
   connected: boolean;
   botControlled: boolean;
+  /** Server-verified developer god mode. Bots can never receive it. */
+  devGod: boolean;
   ping: number;
   x: number;
   y: number;
@@ -165,6 +167,11 @@ export interface PendingEdges {
   drop: boolean;
 }
 
+/** Developer god mode is active only for a connected, human-controlled player in this match. */
+function hasActiveGodMode(p: { devGod: boolean; isBot: boolean; connected: boolean; botControlled: boolean }): boolean {
+  return p.devGod && !p.isBot && p.connected && !p.botControlled;
+}
+
 export interface MatchPlayerSeed {
   id: string;
   name: string;
@@ -175,6 +182,7 @@ export interface MatchPlayerSeed {
   botDifficulty?: BotDifficulty;
   connected?: boolean;
   botControlled?: boolean;
+  devGod?: boolean;
 }
 
 export interface MatchOptions {
@@ -352,6 +360,8 @@ export class Match {
   // ---------- Initialisation ----------
 
   private addPlayer(seed: MatchPlayerSeed): void {
+    const connected = seed.connected ?? true;
+    const botControlled = seed.botControlled ?? false;
     const p: InternalPlayer = {
       id: seed.id,
       name: seed.name,
@@ -360,8 +370,9 @@ export class Match {
       emblem: seed.emblem,
       isBot: seed.isBot,
       botDifficulty: seed.botDifficulty,
-      connected: seed.connected ?? true,
-      botControlled: seed.botControlled ?? false,
+      connected,
+      botControlled,
+      devGod: seed.devGod === true && !seed.isBot && connected && !botControlled,
       ping: seed.isBot ? 0 : 26,
       x: 0,
       y: 0,
@@ -519,9 +530,24 @@ export class Match {
     if (!p) return;
     p.connected = false;
     p.botControlled = true;
+    // A developer who drops mid-match must not leave an invulnerable bot body behind.
+    p.devGod = false;
     p.edgeQueue = [];
     p.input = { ...EMPTY_INPUT, yaw: p.yaw, pitch: p.pitch, seq: p.lastInputSeq };
     p.brain = p.brain ?? null;
+  }
+
+  /** Enable or disable developer god mode. Only human players in this match can be changed. */
+  setGodMode(playerId: string, enabled: boolean): boolean {
+    const p = this.players.get(playerId);
+    if (!p || p.isBot || !p.connected || p.botControlled) return false;
+    p.devGod = enabled === true;
+    if (p.devGod) {
+      p.health = p.maxShieldBase > 0 ? MAX_HEALTH : Math.max(p.health, 100);
+      p.shield = p.maxShieldBase;
+      p.lastDamageAt = 0;
+    }
+    return true;
   }
 
   handleInput(playerId: string, raw: unknown): void {
@@ -539,17 +565,24 @@ export class Match {
     const yaw = normalizeAngle(num(raw.yaw, p.yaw));
     const pitch = clamp(num(raw.pitch, p.pitch), -1.45, 1.45);
     const grenade: GrenadeId | null = raw.grenade === 'frag' || raw.grenade === 'plasma' ? raw.grenade : null;
+    const fire = Boolean(raw.fire);
+    const zoom = Boolean(raw.zoom);
+    const reload = Boolean(raw.reload);
+    const crouch = Boolean(raw.crouch);
+    // Server-authoritative sprint gate: a modified client cannot sprint while firing, aiming, crouched or reloading.
+    const sprint = Boolean(raw.sprint) && !fire && !zoom && !reload && !crouch && !p.reloading;
     const clean: PlayerInput = {
       seq: seqOverride ?? num(raw.seq, p.lastInputSeq + 1),
       forward: clamp(num(raw.forward, 0), -1, 1),
       strafe: clamp(num(raw.strafe, 0), -1, 1),
       yaw,
       pitch,
+      sprint,
       jump: Boolean(raw.jump),
-      crouch: Boolean(raw.crouch),
-      fire: Boolean(raw.fire),
-      zoom: Boolean(raw.zoom),
-      reload: Boolean(raw.reload),
+      crouch,
+      fire,
+      zoom,
+      reload,
       melee: Boolean(raw.melee),
       grenade,
       swap: Boolean(raw.swap),
@@ -808,6 +841,8 @@ export class Match {
     cmd.forward = inp.forward;
     cmd.strafe = inp.strafe;
     cmd.yaw = p.yaw;
+    cmd.sprint = Boolean(inp.sprint) && !inp.fire && !inp.zoom && !inp.reload && !p.reloading
+      && !inp.crouch && inp.forward > 0.1;
     cmd.jump = inp.jump;
     cmd.crouch = inp.crouch;
     const ctx = this.moveCtx;
@@ -1142,6 +1177,10 @@ export class Match {
   private applyDamage(target: InternalPlayer, amount: number, attacker: InternalPlayer | null, info: DamageInfo, now: number): DamageResult {
     const miss: DamageResult = { dealt: 0, killed: false, shieldBroken: false, protected: false, hit: false };
     if (!target.alive || this.phase !== 'playing') return miss;
+    // Developer god mode: absorb every damage source without touching shields, health or attackers.
+    if (hasActiveGodMode(target)) {
+      return { dealt: 0, killed: false, shieldBroken: false, protected: true, hit: true };
+    }
     if (now < target.respawnProtectUntil) return { ...miss, protected: true };
     if (attacker && attacker.id !== target.id && attacker.team === target.team) return miss;
     if (!(amount > 0)) return miss;
@@ -1179,7 +1218,7 @@ export class Match {
   }
 
   private killPlayer(victim: InternalPlayer, attacker: InternalPlayer | null, info: DamageInfo, now: number): void {
-    if (!victim.alive) return;
+    if (!victim.alive || hasActiveGodMode(victim)) return;
     const killer = attacker && attacker.id !== victim.id ? attacker : null;
     const victimTeamBefore = victim.team;
     const infectedNow = this.mode === 'infection' && victim.team === 'alpha';
@@ -1548,6 +1587,8 @@ export class Match {
 
   private damageVehicle(v: VehicleInternal, amount: number, attacker: InternalPlayer | null, now: number): void {
     if (v.destroyedAt !== null || !(amount > 0)) return;
+    const driver = v.driverId ? this.players.get(v.driverId) : null;
+    if (driver && hasActiveGodMode(driver)) return;
     v.health = Math.max(0, v.health - amount);
     if (v.health <= 0) this.destroyVehicle(v, attacker, now);
   }
@@ -2633,6 +2674,8 @@ export class Match {
       onGround: p.onGround,
       sliding: p.move.sliding,
       mantling: p.move.mantling,
+      sprinting: p.move.sprinting,
+      godMode: hasActiveGodMode(p),
       alive: p.alive,
       health: n1(p.health),
       shield: n1(Math.min(p.shield, maxShield)),

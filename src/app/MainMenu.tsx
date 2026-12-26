@@ -88,7 +88,7 @@ export function MainMenu(props: MainMenuProps) {
           <LogoMark size={36} />
           <span className="brand-copy">
             <b>BLACK UMBRA</b>
-            <em>ORBITAL ASSAULT PROTOCOL</em>
+            <em>TACTICAL OPERATIONS GROUP</em>
           </span>
         </button>
 
@@ -169,7 +169,7 @@ export function MainMenu(props: MainMenuProps) {
       <footer className="menu-footer">
         <div className="footer-left">
           <span className={`footer-conn footer-conn--${connectedReady ? 'on' : 'off'}`}>
-            <i /> {connectedReady ? 'UPLINK ONLINE' : connectionText}
+            <i /> {connectedReady ? 'NETWORK ONLINE' : connectionText}
           </span>
           <span>PING {pingMs !== null ? `${pingMs} ms` : '—'}</span>
           <span className="footer-sep">/</span>
@@ -179,7 +179,7 @@ export function MainMenu(props: MainMenuProps) {
           <span>
             <Gamepad2 size={13} /> Desktop · Keyboard + Mouse
           </span>
-          <span className="footer-disclaimer">An original sci-fi arena shooter. Not affiliated with any existing franchise.</span>
+          <span className="footer-disclaimer">An original modern tactical arena shooter. Not affiliated with any existing franchise.</span>
         </div>
       </footer>
 

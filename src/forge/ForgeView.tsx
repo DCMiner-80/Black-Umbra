@@ -105,12 +105,12 @@ const FORGE_SPAWNS: [number, number][] = [
 ];
 
 const PAD_ITEMS: PadMeta[] = [
-  { item: 'pulse', label: 'VX-9 Pulse Rifle', short: 'PULSE', glyph: 'VX', color: WEAPONS.pulse.color, kind: 'weapon' },
-  { item: 'sidearm', label: 'K-7 Sidearm', short: 'SIDEARM', glyph: 'K7', color: WEAPONS.sidearm.color, kind: 'weapon' },
-  { item: 'shotgun', label: 'M90 Breacher', short: 'BREACHER', glyph: 'M9', color: WEAPONS.shotgun.color, kind: 'weapon' },
-  { item: 'sniper', label: 'SR-4 Longshot', short: 'LONGSHOT', glyph: 'SR', color: WEAPONS.sniper.color, kind: 'weapon' },
-  { item: 'rocket', label: 'HAVOC Launcher', short: 'HAVOC', glyph: 'HV', color: WEAPONS.rocket.color, kind: 'weapon' },
-  { item: 'voidblade', label: 'Void Blade', short: 'VOID BLADE', glyph: 'VB', color: WEAPONS.voidblade.color, kind: 'weapon' },
+  { item: 'pulse', label: WEAPONS.pulse.name, short: WEAPONS.pulse.shortName.toUpperCase(), glyph: 'MK', color: WEAPONS.pulse.color, kind: 'weapon' },
+  { item: 'sidearm', label: WEAPONS.sidearm.name, short: WEAPONS.sidearm.shortName.toUpperCase(), glyph: 'P9', color: WEAPONS.sidearm.color, kind: 'weapon' },
+  { item: 'shotgun', label: WEAPONS.shotgun.name, short: WEAPONS.shotgun.shortName.toUpperCase(), glyph: 'M12', color: WEAPONS.shotgun.color, kind: 'weapon' },
+  { item: 'sniper', label: WEAPONS.sniper.name, short: WEAPONS.sniper.shortName.toUpperCase(), glyph: 'SR7', color: WEAPONS.sniper.color, kind: 'weapon' },
+  { item: 'rocket', label: WEAPONS.rocket.name, short: WEAPONS.rocket.shortName.toUpperCase(), glyph: 'LAW', color: WEAPONS.rocket.color, kind: 'weapon' },
+  { item: 'voidblade', label: WEAPONS.voidblade.name, short: WEAPONS.voidblade.shortName.toUpperCase(), glyph: 'KN', color: WEAPONS.voidblade.color, kind: 'weapon' },
   { item: 'overshield', label: 'Overshield', short: 'OVERSHIELD', glyph: 'OS', color: '#52d68a', kind: 'powerup' },
   { item: 'grenades', label: 'Grenade Cache', short: 'GRENADES', glyph: 'GR', color: '#ffb454', kind: 'powerup' },
   { item: 'bubble', label: 'Bubble Shield', short: 'BUBBLE', glyph: 'BS', color: '#62e8ff', kind: 'powerup' },

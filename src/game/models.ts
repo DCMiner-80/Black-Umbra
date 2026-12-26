@@ -249,7 +249,8 @@ export class ModelFactory {
     std('rubber', '#11141b', 0.04, 0.9);
     std('undersuit', '#1a1f29', 0.2, 0.68, detail(undefined, this.armorBump, this.armorRough, 0.03));
     std('nozzle', '#333945', 0.72, 0.48, detail(armorMap, this.armorBump, this.armorRough, 0.02));
-    std('glass', '#8fd8ff', 0.16, 0.05, { emissive: '#5bd7ff', emissiveIntensity: 0.6 });
+    // Muted coated optic glass: a faint reflection, not a glowing energy strip.
+    std('glass', '#9fb6bf', 0.22, 0.08, { emissive: '#6d8e99', emissiveIntensity: 0.12 });
 
     // Modern SOF fabrics and nylon gear: cloth tones stay matte so metal kit reads separately.
     // Ripstop weave tints the ranger-green shirt; the camo map carries its own colours.
@@ -617,249 +618,279 @@ export function createWeaponModel(f: ModelFactory, id: WeaponId, variant: 'view'
   const rubber = f.mat('rubber');
   const glass = f.mat('glass');
   const nozzle = f.mat('nozzle');
-  const accent = f.accent(WEAPONS[id].color, 2.0);
+  const accent = f.accent(WEAPONS[id].color, 0.35);
+  const tan = f.mat('tan');
+  const olive = f.mat('olive');
   const muzzle = new THREE.Vector3(0, 0.06, -0.8);
   const R = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, group, mat, pos, size, rot, shadows);
 
   switch (id) {
     case 'pulse': {
-      // VX-9 Pulse Rifle: layered receiver, vented handguard, optic and curved magazine.
-      R(gun, [0, 0.055, -0.12], [0.072, 0.1, 0.5]);
-      R(dark, [0, -0.005, -0.02], [0.066, 0.085, 0.3]);
-      R(dark, [0, 0.118, -0.16], [0.042, 0.024, 0.58]);
-      R(gun, [0, 0.134, -0.3], [0.03, 0.014, 0.2], undefined, false);
-      R(gun, [0, 0.134, -0.55], [0.03, 0.014, 0.1], undefined, false);
-      R(gun, [0, 0.045, -0.5], [0.07, 0.09, 0.34]);
-      R(dark, [0, -0.004, -0.5], [0.06, 0.04, 0.3], undefined, false);
+      // MK-4 Carbine: flat-top receiver, M-LOK handguard, suppressor, holo optic and curved magazine.
+      R(gun, [0, 0.055, -0.1], [0.07, 0.098, 0.46]);
+      R(dark, [0, 0.0, -0.01], [0.064, 0.082, 0.28]);
+      R(tan, [0, 0.05, -0.46], [0.068, 0.088, 0.34]);
+      R(olive, [0, 0.012, -0.5], [0.074, 0.03, 0.28], undefined, false);
+      // M-LOK slots cut into both sides of the handguard.
       for (const side of [-1, 1]) {
-        R(dark, [side * 0.038, 0.05, -0.5], [0.008, 0.05, 0.22], undefined, false);
+        for (let i = 0; i < 4; i++) R(dark, [side * 0.036, 0.05, -0.34 - i * 0.07], [0.006, 0.026, 0.04], undefined, false);
       }
-      cylX(f, group, dark, 0, 0.055, -0.74, 0.017, 0.28);
-      cylX(f, group, gun, 0, 0.055, -0.675, 0.028, 0.1);
-      cylX(f, group, light, 0, 0.055, -0.86, 0.026, 0.09);
-      cylX(f, group, dark, 0, 0.055, -0.9, 0.03, 0.022, false);
-      R(dark, [0, 0.1, -0.64], [0.024, 0.048, 0.036]);
-      R(accent, [0, 0.128, -0.64], [0.008, 0.018, 0.018], undefined, false);
-      // Magazine.
+      // Flat-top tactical rail with cross slots.
+      R(dark, [0, 0.114, -0.22], [0.04, 0.02, 0.7], undefined, false);
+      for (let i = 0; i < 9; i++) R(olive, [0, 0.127, -0.5 + i * 0.07], [0.046, 0.008, 0.03], undefined, false);
+      // Steel barrel, suppressor and muzzle cap.
+      cylX(f, group, steel, 0, 0.055, -0.71, 0.017, 0.22);
+      cylX(f, group, dark, 0, 0.055, -0.835, 0.03, 0.19);
+      cylX(f, group, nozzle, 0, 0.055, -0.905, 0.026, 0.035, false);
+      R(dark, [0, 0.1, -0.66], [0.024, 0.046, 0.04]);
+      // Tan angled foregrip.
+      R(tan, [0, -0.02, -0.43], [0.04, 0.09, 0.055], [0.32, 0, 0]);
+      R(rubber, [0, -0.058, -0.44], [0.046, 0.024, 0.06], [0.32, 0, 0], false);
+      // Standard curved magazine.
       R(dark, [0, -0.065, -0.115], [0.06, 0.06, 0.12]);
-      R(gun, [0, -0.155, -0.112], [0.05, 0.18, 0.092], [-0.22, 0, 0]);
+      R(tan, [0, -0.155, -0.112], [0.05, 0.18, 0.092], [-0.22, 0, 0]);
       R(dark, [0, -0.24, -0.094], [0.056, 0.022, 0.1], [-0.22, 0, 0], false);
-      R(accent, [0.028, -0.155, -0.11], [0.006, 0.1, 0.05], [-0.22, 0, 0], false);
-      // Trigger group and grip.
+      R(olive, [0.028, -0.155, -0.11], [0.006, 0.1, 0.05], [-0.22, 0, 0], false);
+      // Trigger group, grip and subdued selector mark.
       R(dark, [0, -0.075, 0.035], [0.03, 0.014, 0.095], undefined, false);
-      R(light, [0, -0.058, 0.04], [0.012, 0.036, 0.014], [0.3, 0, 0], false);
-      R(dark, [0, -0.108, 0.125], [0.048, 0.14, 0.066], [-0.28, 0, 0]);
+      R(steel, [0, -0.058, 0.04], [0.012, 0.036, 0.014], [0.3, 0, 0], false);
+      R(tan, [0, -0.108, 0.125], [0.048, 0.14, 0.066], [-0.28, 0, 0]);
       R(rubber, [0, -0.12, 0.122], [0.052, 0.035, 0.072], [-0.28, 0, 0], false);
       R(rubber, [0, -0.2, 0.146], [0.052, 0.026, 0.07], [-0.28, 0, 0], false);
-      // Stock.
+      R(accent, [0.036, -0.045, 0.035], [0.008, 0.014, 0.02], undefined, false);
+      // Adjustable tan stock with rubber buttpad and cheek rest.
       cylX(f, group, dark, 0, 0.06, 0.21, 0.022, 0.17, false);
-      R(gun, [0, 0.03, 0.305], [0.06, 0.115, 0.19]);
+      R(tan, [0, 0.03, 0.305], [0.06, 0.115, 0.19]);
       R(dark, [0, 0.095, 0.295], [0.05, 0.036, 0.16], undefined, false);
       R(rubber, [0, 0.014, 0.405], [0.066, 0.15, 0.032], undefined, false);
-      R(accent, [0.031, 0.03, 0.305], [0.006, 0.028, 0.13], undefined, false);
-      R(accent, [-0.031, 0.03, 0.305], [0.006, 0.028, 0.13], undefined, false);
-      // Holo optic.
-      R(dark, [0, 0.138, -0.1], [0.05, 0.03, 0.11], undefined, false);
+      R(olive, [0, -0.012, 0.35], [0.052, 0.03, 0.1], undefined, false);
+      // Holo optic on the rail.
+      R(dark, [0, 0.14, -0.1], [0.052, 0.032, 0.12], undefined, false);
       R(gun, [0, 0.172, -0.1], [0.05, 0.06, 0.095]);
       R(dark, [0, 0.207, -0.115], [0.044, 0.018, 0.08], undefined, false);
       R(glass, [0, 0.174, -0.15], [0.036, 0.038, 0.01], undefined, false);
-      R(accent, [0, 0.174, -0.156], [0.012, 0.012, 0.006], undefined, false);
-      R(accent, [0, 0.176, -0.055], [0.016, 0.014, 0.01], undefined, false);
-      // Controls and side accents.
-      R(light, [0.043, 0.08, -0.03], [0.02, 0.022, 0.06], undefined, false);
-      R(dark, [0.038, 0.075, -0.06], [0.008, 0.03, 0.09], undefined, false);
-      R(accent, [0.038, 0.062, -0.2], [0.007, 0.022, 0.16], undefined, false);
-      R(accent, [-0.038, 0.062, -0.2], [0.007, 0.022, 0.16], undefined, false);
-      R(accent, [0.037, 0.02, -0.52], [0.006, 0.014, 0.14], undefined, false);
-      R(accent, [-0.037, 0.02, -0.52], [0.006, 0.014, 0.14], undefined, false);
+      R(nozzle, [0, 0.174, -0.055], [0.02, 0.02, 0.03], undefined, false);
+      // Weapon light and laser module on the right side.
+      R(dark, [0.045, 0.08, -0.42], [0.032, 0.036, 0.09], undefined, false);
+      R(steel, [0.045, 0.08, -0.47], [0.03, 0.034, 0.02], undefined, false);
+      R(steel, [0.043, 0.078, -0.03], [0.018, 0.022, 0.055], undefined, false);
+      R(olive, [0.039, 0.075, -0.06], [0.008, 0.03, 0.085], undefined, false);
+      R(dark, [0.039, 0.058, -0.25], [0.008, 0.018, 0.11], undefined, false);
       muzzle.set(0, 0.055, -0.915);
-      if (variant === 'view') addGlovedHands(f, group, accent, 0.125, -0.47);
+      if (variant === 'view') addGlovedHands(f, group, accent, 0.125, -0.43);
       break;
     }
     case 'sidearm': {
+      // P9 Sidearm: matte service pistol with tan grip panels, rail light and coated optic lens.
       R(gun, [0, 0.055, -0.1], [0.052, 0.07, 0.26]);
       R(dark, [0, 0.094, -0.1], [0.036, 0.022, 0.24]);
       R(dark, [0, 0.01, -0.07], [0.05, 0.048, 0.22]);
-      cylX(f, group, light, 0, 0.058, -0.246, 0.017, 0.05);
-      cylX(f, group, dark, 0, 0.03, -0.232, 0.011, 0.035, false);
-      R(dark, [0, 0.02, -0.212], [0.034, 0.02, 0.05], undefined, false);
-      // Grip.
+      R(nozzle, [0, 0.02, -0.212], [0.04, 0.034, 0.055], undefined, false);
+      cylX(f, group, steel, 0, 0.058, -0.238, 0.017, 0.06);
+      cylX(f, group, dark, 0, 0.058, -0.274, 0.021, 0.03, false);
+      R(steel, [0, 0.02, -0.245], [0.03, 0.026, 0.012], undefined, false);
+      // Grip with tan side panels and rubber backstrap.
       R(dark, [0, -0.072, 0.02], [0.048, 0.14, 0.072], [-0.28, 0, 0]);
-      R(rubber, [-0.026, -0.078, 0.026], [0.008, 0.1, 0.055], [-0.28, 0, 0], false);
-      R(rubber, [0.026, -0.078, 0.026], [0.008, 0.1, 0.055], [-0.28, 0, 0], false);
+      R(tan, [-0.027, -0.078, 0.026], [0.009, 0.1, 0.055], [-0.28, 0, 0], false);
+      R(tan, [0.027, -0.078, 0.026], [0.009, 0.1, 0.055], [-0.28, 0, 0], false);
+      R(rubber, [0, -0.08, 0.058], [0.04, 0.095, 0.014], [-0.28, 0, 0], false);
       R(gun, [0, -0.146, 0.042], [0.052, 0.022, 0.082], [-0.28, 0, 0], false);
       R(dark, [0, -0.035, -0.018], [0.028, 0.014, 0.085], undefined, false);
       R(light, [0, -0.025, -0.012], [0.01, 0.032, 0.012], [0.3, 0, 0], false);
-      // Sights.
-      R(dark, [0, 0.108, -0.207], [0.026, 0.018, 0.022], undefined, false);
-      R(accent, [0, 0.118, -0.207], [0.007, 0.008, 0.012], undefined, false);
-      R(dark, [0, 0.108, 0.012], [0.044, 0.018, 0.022], undefined, false);
-      R(accent, [-0.013, 0.118, 0.011], [0.007, 0.008, 0.01], undefined, false);
-      R(accent, [0.013, 0.118, 0.011], [0.007, 0.008, 0.01], undefined, false);
-      // Slide cuts and accent strips.
-      for (const z of [-0.14, -0.17, -0.2]) {
-        R(dark, [0.027, 0.06, z], [0.005, 0.032, 0.014], undefined, false);
-        R(dark, [-0.027, 0.06, z], [0.005, 0.032, 0.014], undefined, false);
+      // Slide serrations and iron sights (matte, no glowing dots).
+      for (const z of [-0.13, -0.16, -0.19]) {
+        R(olive, [0.027, 0.06, z], [0.005, 0.032, 0.014], undefined, false);
+        R(olive, [-0.027, 0.06, z], [0.005, 0.032, 0.014], undefined, false);
       }
-      R(accent, [0.0275, 0.055, -0.07], [0.005, 0.018, 0.1], undefined, false);
-      R(accent, [-0.0275, 0.055, -0.07], [0.005, 0.018, 0.1], undefined, false);
+      R(dark, [0, 0.108, -0.207], [0.026, 0.018, 0.022], undefined, false);
+      R(steel, [0, 0.12, -0.207], [0.007, 0.009, 0.01], undefined, false);
+      R(dark, [0, 0.108, 0.012], [0.044, 0.018, 0.022], undefined, false);
+      R(steel, [-0.014, 0.12, 0.011], [0.007, 0.008, 0.01], undefined, false);
+      R(steel, [0.014, 0.12, 0.011], [0.007, 0.008, 0.01], undefined, false);
+      R(accent, [0.0275, 0.035, -0.02], [0.005, 0.008, 0.014], undefined, false);
       muzzle.set(0, 0.058, -0.29);
       if (variant === 'view') addGlovedHands(f, group, accent, 0.022, 0.01, 0.0);
       break;
     }
     case 'shotgun': {
+      // M12 Breacher: matte pump shotgun with heat shield, ghost-ring sights and tan furniture.
       cylX(f, group, dark, 0, 0.085, -0.48, 0.032, 0.72);
       R(gun, [0, 0.118, -0.46], [0.074, 0.022, 0.36]);
       for (let i = 0; i < 5; i++) R(dark, [0, 0.131, -0.32 - i * 0.065], [0.056, 0.012, 0.028], undefined, false);
       cylX(f, group, gun, 0, 0.032, -0.44, 0.026, 0.58);
-      cylX(f, group, light, 0, 0.032, -0.745, 0.032, 0.05);
-      // Pump forend.
-      R(gun, [0, 0.038, -0.45], [0.086, 0.086, 0.19]);
+      cylX(f, group, steel, 0, 0.032, -0.745, 0.032, 0.05);
+      R(steel, [0, 0.085, -0.835], [0.036, 0.05, 0.05], undefined, false);
+      for (let i = 0; i < 4; i++) R(dark, [0, 0.085, -0.86 - i * 0.018], [0.042, 0.058, 0.008], undefined, false);
+      // Tan pump forend with grip ribs and glove-safe side rails.
+      R(tan, [0, 0.038, -0.45], [0.086, 0.086, 0.19]);
       for (let i = 0; i < 5; i++) R(dark, [0, 0.038, -0.39 - i * 0.03], [0.092, 0.07, 0.012], undefined, false);
-      R(light, [0.065, 0.058, -0.36], [0.014, 0.02, 0.16], undefined, false);
-      R(light, [-0.065, 0.058, -0.36], [0.014, 0.02, 0.16], undefined, false);
-      // Receiver.
+      R(olive, [0.065, 0.058, -0.36], [0.014, 0.02, 0.16], undefined, false);
+      R(olive, [-0.065, 0.058, -0.36], [0.014, 0.02, 0.16], undefined, false);
+      // Matte receiver with ejection port and top rail slots.
       R(gun, [0, 0.045, -0.02], [0.09, 0.13, 0.34]);
       R(dark, [0, -0.025, 0.02], [0.078, 0.06, 0.24]);
       R(dark, [0.046, 0.06, 0.0], [0.008, 0.032, 0.085], undefined, false);
-      R(light, [0.044, 0.062, 0.03], [0.012, 0.022, 0.04], undefined, false);
-      // Side-saddle shells.
+      R(steel, [0.044, 0.062, 0.03], [0.012, 0.022, 0.04], undefined, false);
+      for (let i = 0; i < 5; i++) R(olive, [0, 0.116, 0.04 - i * 0.04], [0.05, 0.008, 0.022], undefined, false);
+      // Ghost-ring rear sight and steel front blade.
+      R(dark, [0, 0.128, 0.06], [0.056, 0.026, 0.03], undefined, false);
+      R(dark, [0, 0.142, 0.06], [0.03, 0.02, 0.02], undefined, false);
+      R(steel, [0, 0.142, -0.77], [0.014, 0.026, 0.02], undefined, false);
+      // Side-saddle shell carrier: brass bases and tan hulls, no glow.
       for (let i = 0; i < 3; i++) {
-        cylX(f, group, accent, -0.054, 0.055, -0.06 + i * 0.052, 0.016, 0.052, false);
-        cylX(f, group, light, -0.054, 0.055, -0.06 + i * 0.052 + 0.03, 0.018, 0.012, false);
+        cylX(f, group, tan, -0.054, 0.055, -0.06 + i * 0.052, 0.016, 0.052, false);
+        cylX(f, group, steel, -0.054, 0.055, -0.06 + i * 0.052 + 0.03, 0.018, 0.012, false);
       }
       R(dark, [-0.052, 0.055, -0.006], [0.014, 0.05, 0.18], undefined, false);
-      // Grip, stock.
+      // Grip and tan stock with rubber buttpad.
       R(dark, [0, -0.075, 0.09], [0.052, 0.125, 0.064], [-0.3, 0, 0]);
+      R(rubber, [0, -0.08, 0.092], [0.056, 0.04, 0.07], [-0.3, 0, 0], false);
       R(dark, [0, -0.038, 0.02], [0.03, 0.014, 0.085], undefined, false);
-      R(light, [0, -0.03, 0.022], [0.01, 0.032, 0.012], [0.3, 0, 0], false);
-      R(gun, [0, 0.025, 0.265], [0.074, 0.125, 0.3], [0.1, 0, 0]);
-      R(dark, [0, 0.088, 0.25], [0.058, 0.05, 0.22], [0.1, 0, 0], false);
+      R(steel, [0, -0.03, 0.022], [0.01, 0.032, 0.012], [0.3, 0, 0], false);
+      R(tan, [0, 0.025, 0.265], [0.074, 0.125, 0.3], [0.1, 0, 0]);
+      R(olive, [0, 0.092, 0.25], [0.058, 0.042, 0.22], [0.1, 0, 0], false);
       R(rubber, [0, -0.004, 0.418], [0.08, 0.15, 0.035], [0.1, 0, 0]);
-      R(accent, [0.04, 0.035, 0.265], [0.006, 0.03, 0.15], [0.1, 0, 0], false);
-      R(accent, [-0.04, 0.035, 0.265], [0.006, 0.03, 0.15], [0.1, 0, 0], false);
-      f.part(group, 'sphere', accent, [0, 0.132, -0.8], [0.012, 0.012, 0.012], undefined, false);
+      R(dark, [0.04, 0.035, 0.265], [0.006, 0.03, 0.15], [0.1, 0, 0], false);
+      R(dark, [-0.04, 0.035, 0.265], [0.006, 0.03, 0.15], [0.1, 0, 0], false);
+      R(accent, [0.041, 0.01, 0.36], [0.005, 0.014, 0.04], [0.1, 0, 0], false);
       muzzle.set(0, 0.085, -0.86);
       if (variant === 'view') addGlovedHands(f, group, accent, 0.09, -0.44);
       break;
     }
     case 'sniper': {
+      // SR-7 Longshot: tan chassis precision rifle, steel barrel, muzzle brake and matte scope.
       cylX(f, group, dark, 0, 0.06, -0.72, 0.02, 0.86);
-      cylX(f, group, gun, 0, 0.06, -0.5, 0.03, 0.3);
-      R(light, [0, 0.06, -1.13], [0.052, 0.062, 0.12]);
-      for (let i = 0; i < 3; i++) R(dark, [0, 0.092, -1.095 - i * 0.03], [0.03, 0.01, 0.016], undefined, false);
+      cylX(f, group, steel, 0, 0.06, -0.5, 0.03, 0.3);
+      // Muzzle brake with three ports.
+      R(dark, [0, 0.06, -1.13], [0.054, 0.064, 0.12]);
+      for (let i = 0; i < 3; i++) R(steel, [0, 0.06, -1.155 - i * 0.026], [0.04, 0.07, 0.012], undefined, false);
       cylX(f, group, dark, 0, 0.06, -1.195, 0.024, 0.03);
       R(gun, [0, 0.035, -0.05], [0.076, 0.106, 0.46]);
       R(dark, [0, -0.015, 0.03], [0.07, 0.072, 0.3]);
+      // Top rail with olive cross slots.
+      for (let i = 0; i < 7; i++) R(olive, [0, 0.1, 0.09 - i * 0.06], [0.05, 0.008, 0.03], undefined, false);
       // Bolt handle.
-      cylXAxis(f, group, light, 0.062, 0.07, 0.08, 0.012, 0.06, false);
+      cylXAxis(f, group, steel, 0.062, 0.07, 0.08, 0.012, 0.06, false);
       f.part(group, 'sphere', dark, [0.096, 0.07, 0.08], [0.02, 0.02, 0.02], undefined, false);
       R(dark, [0.04, 0.062, -0.04], [0.008, 0.028, 0.1], undefined, false);
-      // Magazine, trigger, grip.
+      // Detachable magazine, trigger and grip.
       R(dark, [0, -0.088, -0.05], [0.056, 0.1, 0.1]);
-      R(accent, [0.03, -0.088, -0.05], [0.006, 0.06, 0.06], undefined, false);
+      R(tan, [0.03, -0.088, -0.05], [0.006, 0.06, 0.06], undefined, false);
       R(dark, [0, -0.088, 0.155], [0.05, 0.135, 0.066], [-0.3, 0, 0]);
       R(rubber, [0, -0.097, 0.152], [0.054, 0.032, 0.072], [-0.3, 0, 0], false);
       R(dark, [0, -0.05, 0.075], [0.03, 0.014, 0.09], undefined, false);
-      R(light, [0, -0.04, 0.078], [0.01, 0.034, 0.012], [0.3, 0, 0], false);
-      // Stock.
-      R(gun, [0, 0.035, 0.33], [0.076, 0.16, 0.44], [0.06, 0, 0]);
-      R(dark, [0, 0.125, 0.31], [0.06, 0.05, 0.24], [0.06, 0, 0], false);
+      R(steel, [0, -0.04, 0.078], [0.01, 0.034, 0.012], [0.3, 0, 0], false);
+      // Tan stock with olive cheek rest, steel adjustment wheel and rubber buttpad.
+      R(tan, [0, 0.035, 0.33], [0.076, 0.16, 0.44], [0.06, 0, 0]);
+      R(olive, [0, 0.125, 0.31], [0.06, 0.05, 0.24], [0.06, 0, 0], false);
       R(dark, [0, 0.0, 0.145], [0.066, 0.07, 0.08], [0.06, 0, 0], false);
       R(rubber, [0, -0.005, 0.555], [0.082, 0.19, 0.036], [0.06, 0, 0]);
-      R(light, [0, 0.095, 0.42], [0.03, 0.03, 0.03], undefined, false);
-      R(accent, [0.04, 0.04, 0.32], [0.006, 0.03, 0.2], [0.06, 0, 0], false);
-      R(accent, [-0.04, 0.04, 0.32], [0.006, 0.03, 0.2], [0.06, 0, 0], false);
+      R(steel, [0, 0.095, 0.42], [0.03, 0.03, 0.03], undefined, false);
+      R(dark, [0.04, 0.04, 0.32], [0.006, 0.03, 0.2], [0.06, 0, 0], false);
+      R(dark, [-0.04, 0.04, 0.32], [0.006, 0.03, 0.2], [0.06, 0, 0], false);
+      // M-LOK slots on both sides of the chassis.
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 3; i++) R(dark, [side * 0.039, 0.03, -0.02 - i * 0.08], [0.006, 0.024, 0.042], undefined, false);
+      }
       // Folded bipod.
       cylX(f, group, dark, -0.036, -0.02, -0.44, 0.014, 0.27, false);
       cylX(f, group, dark, 0.036, -0.02, -0.44, 0.014, 0.27, false);
-      R(light, [-0.036, -0.022, -0.57], [0.03, 0.03, 0.03], undefined, false);
-      R(light, [0.036, -0.022, -0.57], [0.03, 0.03, 0.03], undefined, false);
-      // Scope.
+      R(steel, [-0.036, -0.022, -0.57], [0.03, 0.03, 0.03], undefined, false);
+      R(steel, [0.036, -0.022, -0.57], [0.03, 0.03, 0.03], undefined, false);
+      // Coated scope with steel turrets and olive ring clamps.
       cylX(f, group, dark, 0, 0.188, -0.12, 0.046, 0.42);
       cylX(f, group, gun, 0, 0.188, -0.36, 0.06, 0.1);
       cylX(f, group, glass, 0, 0.188, -0.414, 0.052, 0.014, false);
       cylX(f, group, gun, 0, 0.188, 0.11, 0.052, 0.075);
       cylX(f, group, dark, 0, 0.188, 0.15, 0.044, 0.016, false);
-      cylY(f, group, light, 0, 0.242, -0.12, 0.026, 0.05, false);
-      cylXAxis(f, group, light, 0.052, 0.188, -0.12, 0.028, 0.05, false);
+      cylY(f, group, steel, 0, 0.242, -0.12, 0.026, 0.05, false);
+      cylXAxis(f, group, steel, 0.052, 0.188, -0.12, 0.028, 0.05, false);
       R(gun, [0, 0.132, -0.26], [0.062, 0.075, 0.046]);
       R(gun, [0, 0.132, 0.02], [0.062, 0.075, 0.046]);
-      cylX(f, group, accent, 0, 0.188, -0.3, 0.048, 0.012, false);
+      R(olive, [0, 0.188, -0.3], [0.098, 0.098, 0.022], undefined, false);
+      R(olive, [0, 0.188, -0.04], [0.098, 0.098, 0.022], undefined, false);
       R(dark, [0, 0.1, -0.08], [0.048, 0.032, 0.44]);
-      R(accent, [0.039, 0.04, -0.06], [0.006, 0.022, 0.2], undefined, false);
-      R(accent, [-0.039, 0.04, -0.06], [0.006, 0.022, 0.2], undefined, false);
       muzzle.set(0, 0.06, -1.21);
       if (variant === 'view') addGlovedHands(f, group, accent, 0.155, -0.42);
       break;
     }
     case 'rocket': {
-      cylX(f, group, gun, 0, 0.085, -0.2, 0.08, 0.92);
+      // LAW Launcher: olive reusable tube with tan heat bands, steel venturi and caged warhead.
+      cylX(f, group, olive, 0, 0.085, -0.2, 0.08, 0.92);
       cylX(f, group, dark, 0, 0.085, 0.27, 0.096, 0.09);
-      cylX(f, group, light, 0, 0.085, -0.65, 0.094, 0.075);
+      cylX(f, group, steel, 0, 0.085, -0.65, 0.094, 0.075);
       cylX(f, group, dark, 0, 0.085, -0.08, 0.088, 0.06);
       cylX(f, group, nozzle, 0, 0.085, 0.22, 0.086, 0.04, false);
-      f.part(group, 'cone', accent, [0, 0.085, -0.735], [0.06, 0.16, 0.06], [-Math.PI / 2, 0, 0], false);
+      cylX(f, group, tan, 0, 0.085, -0.2, 0.084, 0.07, false);
+      cylX(f, group, tan, 0, 0.085, -0.44, 0.084, 0.07, false);
+      f.part(group, 'cone', tan, [0, 0.085, -0.735], [0.06, 0.16, 0.06], [-Math.PI / 2, 0, 0], false);
+      cylX(f, group, dark, 0, 0.085, -0.66, 0.066, 0.08, false);
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
         R(steel, [Math.cos(a) * 0.088, 0.085 + Math.sin(a) * 0.088, -0.36], [0.03, 0.018, 0.3], [0, 0, a], false);
       }
-      // Sight rail and optic.
+      // Sight rail and matte optic.
       R(dark, [0, 0.185, -0.2], [0.05, 0.05, 0.34]);
       R(gun, [0, 0.22, -0.1], [0.058, 0.075, 0.11]);
       R(glass, [0, 0.224, -0.158], [0.038, 0.04, 0.012], undefined, false);
-      R(accent, [0, 0.224, -0.166], [0.011, 0.011, 0.006], undefined, false);
+      R(steel, [0, 0.224, -0.166], [0.014, 0.014, 0.008], undefined, false);
       R(gun, [0, 0.212, -0.34], [0.04, 0.046, 0.03], undefined, false);
-      R(accent, [0, 0.238, -0.34], [0.014, 0.014, 0.008], undefined, false);
+      R(steel, [0, 0.238, -0.34], [0.014, 0.014, 0.008], undefined, false);
       // Grips and shoulder rest.
       R(dark, [0, -0.02, -0.38], [0.052, 0.14, 0.075], [0.2, 0, 0]);
       R(rubber, [0, -0.028, -0.38], [0.056, 0.05, 0.08], [0.2, 0, 0], false);
       R(dark, [0, -0.045, -0.03], [0.052, 0.14, 0.07], [-0.25, 0, 0]);
+      R(rubber, [0, -0.052, -0.028], [0.056, 0.04, 0.075], [-0.25, 0, 0], false);
       R(dark, [0, -0.06, -0.03], [0.03, 0.014, 0.09], undefined, false);
-      R(light, [0, -0.05, -0.026], [0.01, 0.034, 0.012], [0.3, 0, 0], false);
+      R(steel, [0, -0.05, -0.026], [0.01, 0.034, 0.012], [0.3, 0, 0], false);
       R(rubber, [0, 0.0, 0.355], [0.1, 0.14, 0.06], [0.12, 0, 0]);
-      // Side accents.
-      R(accent, [0.082, 0.085, -0.14], [0.007, 0.03, 0.2], undefined, false);
-      R(accent, [-0.082, 0.085, -0.14], [0.007, 0.03, 0.2], undefined, false);
-      cylX(f, group, accent, -0.082, 0.085, -0.36, 0.012, 0.07, false);
-      cylX(f, group, accent, 0.082, 0.085, -0.36, 0.012, 0.07, false);
+      // Side stencil plates and rail strips.
+      R(olive, [0.082, 0.085, -0.14], [0.007, 0.03, 0.2], undefined, false);
+      R(olive, [-0.082, 0.085, -0.14], [0.007, 0.03, 0.2], undefined, false);
+      cylX(f, group, dark, -0.082, 0.085, -0.36, 0.012, 0.07, false);
+      cylX(f, group, dark, 0.082, 0.085, -0.36, 0.012, 0.07, false);
+      R(accent, [0.089, 0.085, -0.02], [0.004, 0.014, 0.045], undefined, false);
       muzzle.set(0, 0.085, -0.84);
       if (variant === 'view') addGlovedHands(f, group, accent, -0.03, -0.38);
       break;
     }
     case 'voidblade': {
-      const bladeMat = f.accent(WEAPONS.voidblade.color, 2.6);
+      // Tactical Knife: matte steel blade, dark crossguard and tan wrapped grip (no energy glow).
       cylX(f, group, rubber, 0, 0, 0.05, 0.028, 0.24);
-      for (let i = 0; i < 5; i++) cylX(f, group, dark, 0, 0, -0.02 + i * 0.036, 0.034, 0.012, false);
-      f.part(group, 'sphere', light, [0, 0, 0.185], [0.034, 0.034, 0.034]);
+      for (let i = 0; i < 5; i++) cylX(f, group, tan, 0, 0, -0.02 + i * 0.036, 0.034, 0.014, false);
+      f.part(group, 'sphere', steel, [0, 0, 0.185], [0.034, 0.034, 0.034]);
       R(gun, [0, 0, -0.1], [0.17, 0.052, 0.075]);
       R(dark, [0, 0, -0.14], [0.085, 0.064, 0.06]);
-      R(accent, [0.062, 0, -0.125], [0.026, 0.04, 0.042], undefined, false);
-      R(accent, [-0.062, 0, -0.125], [0.026, 0.04, 0.042], undefined, false);
-      R(accent, [0, 0, -0.175], [0.05, 0.03, 0.025], undefined, false);
-      f.part(group, 'blade', bladeMat, [0, 0, 0], [1, 1, 1], undefined, false);
+      R(steel, [0.062, 0, -0.125], [0.026, 0.04, 0.042], undefined, false);
+      R(steel, [-0.062, 0, -0.125], [0.026, 0.04, 0.042], undefined, false);
+      R(accent, [0, 0.04, -0.11], [0.018, 0.01, 0.03], undefined, false);
+      f.part(group, 'blade', steel, [0, 0, 0], [1, 1, 1], undefined, false);
       // Mirror the blade with a 180-degree roll: a negative scale would bake inverted winding into the merge.
-      f.part(group, 'blade', bladeMat, [0, 0, 0], [1, 1, 1], [0, 0, Math.PI], false);
-      R(accent, [0, 0, -0.56], [0.014, 0.014, 0.82], undefined, false);
+      f.part(group, 'blade', steel, [0, 0, 0], [1, 1, 1], [0, 0, Math.PI], false);
+      R(light, [0, 0, -0.56], [0.008, 0.01, 0.82], undefined, false);
       R(dark, [0, 0.042, -0.24], [0.03, 0.02, 0.2], undefined, false);
-      R(light, [0, 0.058, -0.315], [0.018, 0.016, 0.04], undefined, false);
+      R(steel, [0, 0.058, -0.315], [0.018, 0.016, 0.04], undefined, false);
       muzzle.set(0, 0.02, -0.95);
       if (variant === 'view') addGlovedHands(f, group, accent, 0.055, null);
       break;
     }
     case 'turret': {
+      // Raider Twin Autocannon: matte steel barrels, olive armor cowl and tan heat shields.
       cylX(f, group, dark, -0.14, 0, -0.35, 0.055, 0.9);
       cylX(f, group, dark, 0.14, 0, -0.35, 0.055, 0.9);
+      cylX(f, group, steel, -0.14, 0, -0.62, 0.05, 0.22);
+      cylX(f, group, steel, 0.14, 0, -0.62, 0.05, 0.22);
       cylX(f, group, gun, -0.14, 0, -0.12, 0.08, 0.34);
       cylX(f, group, gun, 0.14, 0, -0.12, 0.08, 0.34);
-      cylX(f, group, light, -0.14, 0, -0.79, 0.07, 0.1);
-      cylX(f, group, light, 0.14, 0, -0.79, 0.07, 0.1);
+      cylX(f, group, steel, -0.14, 0, -0.79, 0.07, 0.1);
+      cylX(f, group, steel, 0.14, 0, -0.79, 0.07, 0.1);
       R(gun, [0, 0, -0.12], [0.36, 0.18, 0.3]);
       R(dark, [0, -0.02, 0.02], [0.3, 0.14, 0.12]);
-      R(accent, [0, 0.1, -0.28], [0.1, 0.022, 0.24], undefined, false);
+      R(olive, [0, 0.1, -0.28], [0.1, 0.022, 0.24], undefined, false);
+      R(tan, [0, 0.11, -0.12], [0.24, 0.03, 0.16], undefined, false);
       R(dark, [0, -0.15, 0.08], [0.08, 0.22, 0.08], [-0.2, 0, 0]);
       for (let i = 0; i < 3; i++) R(dark, [0.19, 0.06, -0.12 - i * 0.06], [0.03, 0.06, 0.03], undefined, false);
-      R(accent, [0.19, 0.06, -0.2], [0.02, 0.08, 0.2], undefined, false);
+      R(tan, [0.19, 0.06, -0.2], [0.02, 0.08, 0.2], undefined, false);
       muzzle.set(0, 0, -0.86);
       break;
     }
