@@ -21,7 +21,7 @@ Play the current build here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-
 
 This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. To run the new build on your own computer, use the local steps below.
 
-Do not use a `localhost` link to play online. A `localhost` link opens whatever runs on your own computer. If that copy shows the old game, stop the old local server, pull the latest code, run `npm run build`, and start `npm start` again.
+For local play, the new build uses http://localhost:3010. Port 3001 is the old port. If a localhost link shows the old game, an old local server is still running there. Stop it, pull the latest code, run `npm run build`, then `npm start` again. The Freebuff preview stays on its reserved port 3000. Local runs use port 3010, so they do not conflict with the old game on port 3001.
 
 ## Controls
 
@@ -53,7 +53,7 @@ God mode is for the developer and is locked by a server-side key. Set a private 
 DEVELOPER_GOD_KEY="your-private-key" npm start
 ```
 
-1. Open the new build link above, or the address printed when your local server starts.
+1. Open the new build link above, or open http://localhost:3010 when you run the new build on your own computer.
 2. Open **Settings → Developer**.
 3. Enter the same private key and turn on **God Mode (testing only)**.
 
@@ -75,7 +75,7 @@ npm install
 npm run dev
 ```
 
-This starts the game server on port 3001 and the Vite client on port 5173. Open the client address printed in the terminal in two browsers or tabs to play with a friend, or start a match with bots. A local server always serves the files on your computer, so rebuild and restart it to see new code.
+This starts the game server on port 3010 and the Vite client on port 5173. If port 5173 is busy, Vite picks the next free port. Open the client address printed in the terminal in two browsers or tabs to play with a friend, or start a match with bots. A local server always serves the files on your computer, so rebuild and restart it to see new code.
 
 ## Run (production build)
 
@@ -84,7 +84,7 @@ npm run build
 npm start
 ```
 
-`npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on port 3001 by default. Open the address printed in the terminal.
+`npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on port 3010 by default. Open http://localhost:3010.
 
 ## Test
 

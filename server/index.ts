@@ -80,7 +80,7 @@ export interface ServerHandle {
   close: () => Promise<void>;
 }
 
-export function startServer(port = Number(process.env.PORT || 3001), host = process.env.HOST || '127.0.0.1'): Promise<ServerHandle> {
+export function startServer(port = Number(process.env.PORT || 3010), host = process.env.HOST || '127.0.0.1'): Promise<ServerHandle> {
   const manager = new RoomManager();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16_384 });
   const aliveSockets = new WeakMap<WebSocket, boolean>();

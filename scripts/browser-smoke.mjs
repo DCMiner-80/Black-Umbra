@@ -1,5 +1,5 @@
 // Headless browser play test for BLACK UMBRA.
-// Run with the dev server on http://127.0.0.1:5173 and server on port 3001.
+// Run with the dev server on http://127.0.0.1:5173 and server on port 3010.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 
