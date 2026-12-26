@@ -37,18 +37,13 @@ import {
   BUBBLE_RADIUS,
   COUNTDOWN_MS,
   CROUCH_EYE,
-  CROUCH_SPEED,
   FLAG_PICKUP_RADIUS,
   FLAG_RETURN_MS,
-  GRAVITY,
   GRENADES,
   HILL_RADIUS,
   HILL_ROTATE_MS,
-  JUMP_SPEED,
-  MAX_GRENADES_PER_TYPE,
   MAX_HEALTH,
   MAX_SHIELD,
-  MOVE_SPEED,
   OVERSHIELD_DURATION,
   OVERSHIELD_EXTRA,
   PICKUP_RADIUS,
@@ -73,10 +68,21 @@ import {
   randomId,
   rayBoxDistance,
   raySphereDistance,
-  raycastColliders,
   resolveCircleVsColliders,
   segmentBlocked,
 } from '../shared/collision';
+import { TUNING_CONFIG } from '../shared/tuning';
+import { raycastColliders3D, resolveCircleAtHeight, segmentBlocked3D } from '../shared/combatCollision';
+import {
+  createMoveState,
+  resetMoveEvents,
+  resetMoveState,
+  stepMovement,
+  type MoveCommand,
+  type MoveContext,
+  type MoveEvents,
+  type MoveState,
+} from '../shared/movement';
 import { BotController } from './bots';
 import type { BotThinkContext } from './bots';
 
@@ -103,6 +109,8 @@ export interface InternalPlayer {
   vz: number;
   onGround: boolean;
   crouching: boolean;
+  /** Shared deterministic movement state; p.x/y/z/vx/vy/vz/onGround mirror it. */
+  move: MoveState;
   alive: boolean;
   health: number;
   shield: number;
@@ -135,6 +143,7 @@ export interface InternalPlayer {
   vehicleId: string | null;
   lastShotAt: number;
   lastMeleeAt: number;
+  nextGrenadeAt: number;
   lastDamageAt: number;
   lastDamageFrom: string | null;
   lastInputSeq: number;
@@ -197,7 +206,9 @@ interface VehicleInternal {
 
 interface ProjectileInternal {
   id: string;
-  kind: 'rocket' | 'frag' | 'plasma';
+  kind: 'rocket' | 'frag' | 'plasma' | 'bolt';
+  /** Weapon that fired a physical bolt (sniper). */
+  weapon?: WeaponId;
   ownerId: string;
   team: Team;
   x: number;
@@ -210,6 +221,10 @@ interface ProjectileInternal {
   createdAt: number;
   fuseAt: number;
   dead: boolean;
+  /** Bolt-only payload and remaining travel distance. */
+  damage?: number;
+  headshotMultiplier?: number;
+  rangeLeft?: number;
 }
 
 interface PickupInternal {
@@ -285,6 +300,18 @@ export class Match {
   summary: MatchSummary | null = null;
 
   private lastTickAt: number;
+  // Reused movement scratch objects (no per-tick allocations).
+  private readonly moveCmd: MoveCommand = { forward: 0, strafe: 0, yaw: 0, jump: false, crouch: false };
+  private readonly moveCtx: MoveContext = { colliders: [], halfSize: 44, speedMultiplier: 1 };
+  private readonly moveEvents: MoveEvents = {
+    jumped: false,
+    landed: false,
+    landingSpeed: 0,
+    slideStarted: false,
+    slideEnded: false,
+    mantleStarted: false,
+    mantleFinished: false,
+  };
   private initialAlphaCount = 0;
   private firstBloodAwarded = false;
   private ballMilestone: Record<Team, number> = { alpha: 0, bravo: 0 };
@@ -297,6 +324,8 @@ export class Match {
     this.roomId = opts.roomId;
     this.settings = opts.settings;
     this.map = opts.map;
+    this.moveCtx.colliders = this.map.colliders;
+    this.moveCtx.halfSize = this.map.halfSize;
     this.mode = opts.settings.mode;
     this.now = Date.now();
     this.lastTickAt = this.now;
@@ -344,6 +373,7 @@ export class Match {
       vz: 0,
       onGround: true,
       crouching: false,
+      move: createMoveState(),
       alive: false,
       health: MAX_HEALTH,
       shield: MAX_SHIELD,
@@ -357,8 +387,8 @@ export class Match {
       secondaryAmmo: WEAPONS.sidearm.magazine,
       reloading: false,
       reloadEnd: null,
-      frags: 1,
-      plasmas: 1,
+      frags: TUNING_CONFIG.grenades.startingFrags,
+      plasmas: TUNING_CONFIG.grenades.startingPlasmas,
       equipment: 'bubble',
       bubbleUntil: 0,
       bubbleCooldownUntil: 0,
@@ -376,6 +406,7 @@ export class Match {
       vehicleId: null,
       lastShotAt: 0,
       lastMeleeAt: 0,
+      nextGrenadeAt: 0,
       lastDamageAt: 0,
       lastDamageFrom: null,
       lastInputSeq: 0,
@@ -673,6 +704,7 @@ export class Match {
     p.vz = 0;
     p.onGround = true;
     p.crouching = false;
+    resetMoveState(p.move, p.x, p.y, p.z, true, 0);
     p.alive = true;
     p.respawnAt = null;
     p.respawnProtectUntil = now + SPAWN_PROTECTION_MS;
@@ -692,6 +724,7 @@ export class Match {
     p.lastDamageFrom = null;
     p.lastShotAt = 0;
     p.lastMeleeAt = 0;
+    p.nextGrenadeAt = 0;
 
     if (this.mode === 'infection' && p.team === 'bravo') {
       p.infected = true;
@@ -714,8 +747,8 @@ export class Match {
       p.maxShieldBase = MAX_SHIELD;
       p.shield = MAX_SHIELD;
       p.health = MAX_HEALTH;
-      p.frags = 1;
-      p.plasmas = 1;
+      p.frags = TUNING_CONFIG.grenades.startingFrags;
+      p.plasmas = TUNING_CONFIG.grenades.startingPlasmas;
       p.equipment = 'bubble';
     }
     p.input = { ...EMPTY_INPUT, yaw: p.yaw, pitch: 0, seq: p.lastInputSeq };
@@ -742,6 +775,7 @@ export class Match {
         flags: this.flags,
         hill: this.hill,
         lineBlocked: (ax, az, bx, bz) => segmentBlocked(ax, az, bx, bz, this.map.colliders),
+        lineBlockedAt: (ax, ay, az, bx, by, bz) => segmentBlocked3D(ax, ay, az, bx, by, bz, this.map.colliders),
       };
       const input = p.brain.think(ctx);
       this.applyIncoming(p, input, p.lastInputSeq + 1);
@@ -754,47 +788,44 @@ export class Match {
     return p.y + (p.crouching ? CROUCH_EYE : PLAYER_EYE);
   }
 
+  /** Copy authoritative player position fields into the shared movement state. */
+  private syncMoveFromPlayer(p: InternalPlayer, onGround = p.onGround): void {
+    resetMoveState(p.move, p.x, p.y, p.z, onGround, p.vy);
+  }
+
   private movePlayer(p: InternalPlayer, dt: number): void {
     const inp = p.input;
-    p.crouching = inp.crouch && p.onGround;
     p.yaw = normalizeAngle(inp.yaw);
     p.pitch = clamp(inp.pitch, -1.45, 1.45);
-    let fwd = inp.forward;
-    let str = inp.strafe;
-    const len = Math.hypot(fwd, str);
-    if (len > 1) {
-      fwd /= len;
-      str /= len;
-    }
-    let speed = p.crouching ? CROUCH_SPEED : MOVE_SPEED;
-    if (p.infected) speed *= 1.12;
-    if (p.hasBall) speed *= 0.95;
-    const sin = Math.sin(p.yaw);
-    const cos = Math.cos(p.yaw);
-    const wx = (-sin * fwd + cos * str) * speed;
-    const wz = (-cos * fwd - sin * str) * speed;
-    p.vx = wx;
-    p.vz = wz;
-    const res = resolveCircleVsColliders(p.x + wx * dt, p.z + wz * dt, PLAYER_RADIUS, this.map.colliders);
-    const lim = this.map.halfSize - PLAYER_RADIUS;
-    p.x = clamp(res.x, -lim, lim);
-    p.z = clamp(res.z, -lim, lim);
-    if (inp.jump && p.onGround) {
-      p.vy = JUMP_SPEED;
-      p.onGround = false;
-    }
-    if (!p.onGround) {
-      p.vy -= GRAVITY * dt;
-      p.y += p.vy * dt;
-      if (p.y <= 0) {
-        p.y = 0;
-        p.vy = 0;
-        p.onGround = true;
-      }
-    } else {
-      p.y = 0;
-      p.vy = 0;
-    }
+
+    const moveCfg = TUNING_CONFIG.movement;
+    let mult = 1;
+    if (p.infected) mult *= moveCfg.infectedSpeedMultiplier;
+    if (p.hasBall) mult *= moveCfg.ballSpeedMultiplier;
+    if (p.hasFlag) mult *= moveCfg.flagSpeedMultiplier;
+
+    const cmd = this.moveCmd;
+    cmd.forward = inp.forward;
+    cmd.strafe = inp.strafe;
+    cmd.yaw = p.yaw;
+    cmd.jump = inp.jump;
+    cmd.crouch = inp.crouch;
+    const ctx = this.moveCtx;
+    ctx.colliders = this.map.colliders;
+    ctx.halfSize = this.map.halfSize;
+    ctx.speedMultiplier = mult;
+
+    // Shared deterministic movement: floaty jump, air control, slides and clamber.
+    stepMovement(p.move, cmd, ctx, dt, this.moveEvents);
+
+    p.x = p.move.x;
+    p.y = p.move.y;
+    p.z = p.move.z;
+    p.vx = p.move.vx;
+    p.vy = p.move.vy;
+    p.vz = p.move.vz;
+    p.onGround = p.move.onGround;
+    p.crouching = p.move.crouching;
   }
 
   private updateReload(p: InternalPlayer, now: number): void {
@@ -877,6 +908,7 @@ export class Match {
 
   private throwGrenade(p: InternalPlayer, type: GrenadeId, now: number): void {
     if (p.hasFlag || p.hasBall || p.vehicleId || !p.alive) return;
+    if (now < p.nextGrenadeAt) return;
     if (type === 'frag') {
       if (p.frags <= 0) return;
       p.frags--;
@@ -884,6 +916,7 @@ export class Match {
       if (p.plasmas <= 0) return;
       p.plasmas--;
     }
+    p.nextGrenadeAt = now + Math.max(0, TUNING_CONFIG.grenades.throwCooldownMs);
     if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
     const g = GRENADES[type];
     const yaw = p.yaw;
@@ -934,6 +967,39 @@ export class Match {
 
     const baseDir = forwardFrom(p.yaw, p.pitch);
     const origin: Vec3 = [n3(p.x), n3(this.eyeHeight(p)), n3(p.z)];
+
+    // Hybrid ballistics: the sniper fires a high-velocity physical bolt. Close and
+    // mid-range weapons stay responsive server-authoritative hitscan.
+    const sniperTune = TUNING_CONFIG.weapons.sniper;
+    if (weapon === 'sniper' && sniperTune.delivery === 'projectile') {
+      const boltSpeed = sniperTune.projectileSpeed > 0 ? sniperTune.projectileSpeed : def.projectileSpeed || 300;
+      const spread = p.zoomed ? def.spreadZoom : def.spreadHip * (p.crouching ? 0.8 : 1);
+      const boltYaw = p.yaw + (spread > 0 ? (Math.random() + Math.random() - 1) * spread : 0);
+      const boltPitch = clamp(p.pitch + (spread > 0 ? (Math.random() + Math.random() - 1) * spread : 0), -1.45, 1.45);
+      const boltDir = forwardFrom(boltYaw, boltPitch);
+      this.pushEvent({ type: 'shot', playerId: p.id, weapon, origin, dir: baseDir, hit: false });
+      this.projectiles.push({
+        id: randomId('bl-'),
+        kind: 'bolt',
+        weapon: 'sniper',
+        ownerId: p.id,
+        team: p.team,
+        x: p.x + boltDir[0] * 0.5,
+        y: this.eyeHeight(p) + boltDir[1] * 0.5,
+        z: p.z + boltDir[2] * 0.5,
+        vx: boltDir[0] * boltSpeed,
+        vy: boltDir[1] * boltSpeed,
+        vz: boltDir[2] * boltSpeed,
+        stickyTarget: null,
+        createdAt: now,
+        fuseAt: now + 5000,
+        dead: false,
+        damage: def.damage,
+        headshotMultiplier: def.headshotMultiplier,
+        rangeLeft: def.range,
+      });
+      return;
+    }
 
     if (weapon === 'rocket') {
       this.pushEvent({ type: 'shot', playerId: p.id, weapon, origin, dir: baseDir, hit: false });
@@ -988,12 +1054,10 @@ export class Match {
   ): { connected: boolean; targetId?: string } {
     const [ox, oy, oz] = origin;
     const [dx, dy, dz] = dir;
-    const hx = Math.hypot(dx, dz);
     let limit = range;
-    if (hx > 1e-5) {
-      const wall2d = raycastColliders(ox, oz, dx, dz, hx * range, this.map.colliders);
-      limit = Math.min(limit, wall2d / hx);
-    }
+    // Height-aware ray: walkable crate tops never block a shot that clears them,
+    // while tall walls and boxes still stop rounds.
+    limit = Math.min(limit, raycastColliders3D(ox, oy, oz, dx, dy, dz, limit, this.map.colliders));
     const half = this.map.halfSize;
     if (dx > 1e-6) limit = Math.min(limit, (half - ox) / dx);
     else if (dx < -1e-6) limit = Math.min(limit, (-half - ox) / dx);
@@ -1206,6 +1270,7 @@ export class Match {
     const fx = -Math.sin(p.yaw);
     const fz = -Math.cos(p.yaw);
     const origin: Vec3 = [n3(p.x), n3(this.eyeHeight(p)), n3(p.z)];
+    const attackerEye = this.eyeHeight(p);
     let target: InternalPlayer | null = null;
     let bestDist = def.range + 0.9;
     for (const o of this.players.values()) {
@@ -1216,7 +1281,8 @@ export class Match {
       if (d > bestDist) continue;
       const dot = d > 1e-4 ? (fx * dx + fz * dz) / d : 1;
       if (dot < 0.3) continue;
-      if (segmentBlocked(p.x, p.z, o.x, o.z, this.map.colliders)) continue;
+      const chestY = o.y + (o.crouching ? 0.8 : 1.15);
+      if (segmentBlocked3D(p.x, attackerEye, p.z, o.x, chestY, o.z, this.map.colliders)) continue;
       bestDist = d;
       target = o;
     }
@@ -1231,10 +1297,12 @@ export class Match {
       const move = d - 1.25;
       const nx = p.x + (dx / d) * move;
       const nz = p.z + (dz / d) * move;
-      const res = resolveCircleVsColliders(nx, nz, PLAYER_RADIUS, this.map.colliders);
+      // Height-aware lunge: skip the platform the attacker is standing on.
+      const res = resolveCircleAtHeight(nx, nz, PLAYER_RADIUS, p.y, this.map.colliders);
       const lim = this.map.halfSize - PLAYER_RADIUS;
       p.x = clamp(res.x, -lim, lim);
       p.z = clamp(res.z, -lim, lim);
+      this.syncMoveFromPlayer(p);
     }
     const dir: Vec3 = d > 1e-4 ? [dx / d, 0, dz / d] : [fx, 0, fz];
     const res = this.applyDamage(target, def.damage, p, { kind: 'voidblade', headshot: false, multiplier: 1 }, now);
@@ -1248,6 +1316,7 @@ export class Match {
     if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
     const fx = -Math.sin(p.yaw);
     const fz = -Math.cos(p.yaw);
+    const attackerEye = this.eyeHeight(p);
     let target: InternalPlayer | null = null;
     let bestDist = WEAPONS.pulse.meleeRange + 0.15;
     for (const o of this.players.values()) {
@@ -1258,7 +1327,8 @@ export class Match {
       if (d > bestDist || d < 1e-4) continue;
       const dot = (fx * dx + fz * dz) / d;
       if (dot < 0.25) continue;
-      if (segmentBlocked(p.x, p.z, o.x, o.z, this.map.colliders)) continue;
+      const chestY = o.y + (o.crouching ? 0.8 : 1.15);
+      if (segmentBlocked3D(p.x, attackerEye, p.z, o.x, chestY, o.z, this.map.colliders)) continue;
       bestDist = d;
       target = o;
     }
@@ -1273,10 +1343,12 @@ export class Match {
     if (d > 1.15) {
       lunge = true;
       const move = d - 1.15;
-      const res = resolveCircleVsColliders(p.x + (dx / d) * move, p.z + (dz / d) * move, PLAYER_RADIUS, this.map.colliders);
+      // Height-aware lunge: skip the platform the attacker is standing on.
+      const res = resolveCircleAtHeight(p.x + (dx / d) * move, p.z + (dz / d) * move, PLAYER_RADIUS, p.y, this.map.colliders);
       const lim = this.map.halfSize - PLAYER_RADIUS;
       p.x = clamp(res.x, -lim, lim);
       p.z = clamp(res.z, -lim, lim);
+      this.syncMoveFromPlayer(p);
     }
     const tfx = -Math.sin(target.yaw);
     const tfz = -Math.cos(target.yaw);
@@ -1323,6 +1395,7 @@ export class Match {
     p.vz = 0;
     p.onGround = true;
     p.crouching = false;
+    this.syncMoveFromPlayer(p, true);
     p.reloading = false;
     p.reloadEnd = null;
     p.zoomed = false;
@@ -1367,6 +1440,7 @@ export class Match {
       p.vx = 0;
       p.vy = 0;
       p.vz = 0;
+      this.syncMoveFromPlayer(p, true);
       if (!silent) this.pushEvent({ type: 'vehicle', action: 'exit', playerId: p.id, vehicleId: v.id });
     }
     void now;
@@ -1556,10 +1630,229 @@ export class Match {
       const def = WEAPONS.rocket;
       this.pushEvent({ type: 'explosion', kind: 'rocket', x: n3(x), y: n3(y), z: n3(z), radius: def.explosionRadius, ownerId: proj.ownerId, team: proj.team });
       this.applyBlast(x, y, z, proj.ownerId, proj.team, def.explosionRadius, def.damage, 'rocket', now, false);
-    } else {
+    } else if (proj.kind === 'frag' || proj.kind === 'plasma') {
       const g = GRENADES[proj.kind];
       this.pushEvent({ type: 'explosion', kind: proj.kind, x: n3(x), y: n3(y), z: n3(z), radius: g.radius, ownerId: proj.ownerId, team: proj.team });
       this.applyBlast(x, y, z, proj.ownerId, proj.team, g.radius, g.damage, 'grenade', now, sticky);
+    }
+  }
+
+  /**
+   * Nearest world hit for a physical bolt travelling along a unit direction.
+   * Colliders are true 3D boxes (expanded by the bolt radius) so rounds can fly
+   * over low cover; floor and arena boundary planes are included.
+   */
+  private bulletWorldHit(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    maxDist: number,
+    radius: number,
+  ): number {
+    let best = maxDist;
+    const colliders = this.map.colliders;
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      const minX = c.pos[0] - c.size[0] / 2 - radius;
+      const maxX = c.pos[0] + c.size[0] / 2 + radius;
+      const minY = c.pos[1] - c.size[1] / 2 - radius;
+      const maxY = c.pos[1] + c.size[1] / 2 + radius;
+      const minZ = c.pos[2] - c.size[2] / 2 - radius;
+      const maxZ = c.pos[2] + c.size[2] / 2 + radius;
+      let tmin = 0;
+      let tmax = best;
+      // X slab
+      if (Math.abs(dx) < 1e-9) {
+        if (ox < minX || ox > maxX) continue;
+      } else {
+        let t1 = (minX - ox) / dx;
+        let t2 = (maxX - ox) / dx;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) continue;
+      }
+      // Y slab
+      if (Math.abs(dy) < 1e-9) {
+        if (oy < minY || oy > maxY) continue;
+      } else {
+        let t1 = (minY - oy) / dy;
+        let t2 = (maxY - oy) / dy;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) continue;
+      }
+      // Z slab
+      if (Math.abs(dz) < 1e-9) {
+        if (oz < minZ || oz > maxZ) continue;
+      } else {
+        let t1 = (minZ - oz) / dz;
+        let t2 = (maxZ - oz) / dz;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        if (tmin > tmax) continue;
+      }
+      if (tmin >= 0 && tmin < best) best = tmin;
+    }
+    // Floor plane.
+    if (dy < -1e-9) {
+      const t = (radius - oy) / dy;
+      if (t >= 0 && t < best) best = t;
+    }
+    // Arena boundary planes.
+    const half = this.map.halfSize;
+    if (dx > 1e-9) {
+      const t = (half - ox) / dx;
+      if (t >= 0 && t < best) best = t;
+    } else if (dx < -1e-9) {
+      const t = (-half - ox) / dx;
+      if (t >= 0 && t < best) best = t;
+    }
+    if (dz > 1e-9) {
+      const t = (half - oz) / dz;
+      if (t >= 0 && t < best) best = t;
+    } else if (dz < -1e-9) {
+      const t = (-half - oz) / dz;
+      if (t >= 0 && t < best) best = t;
+    }
+    return best;
+  }
+
+  /** Advance one physical sniper bolt by a swept segment (no tunnelling at 30 Hz). */
+  private updateBoltProjectile(proj: ProjectileInternal, now: number, dt: number): void {
+    const speed = Math.hypot(proj.vx, proj.vy, proj.vz);
+    if (speed < 1e-4) {
+      proj.dead = true;
+      return;
+    }
+    const rangeLeft = proj.rangeLeft ?? WEAPONS.sniper.range;
+    const stepDist = Math.min(speed * dt, Math.max(0, rangeLeft));
+    if (stepDist <= 1e-5) {
+      proj.dead = true;
+      return;
+    }
+    const ux = proj.vx / speed;
+    const uy = proj.vy / speed;
+    const uz = proj.vz / speed;
+    const ox = proj.x;
+    const oy = proj.y;
+    const oz = proj.z;
+    const radius = Math.max(0.01, TUNING_CONFIG.weapons.sniper.projectileRadius);
+    const def = WEAPONS.sniper;
+
+    // World geometry, floor and arena bounds.
+    let stopT = this.bulletWorldHit(ox, oy, oz, ux, uy, uz, stepDist, radius);
+
+    // Bubble shields block bolts from outside just like hitscan rounds.
+    for (const b of this.bubbles) {
+      if (b.expiresAt <= now) continue;
+      if (Math.hypot(ox - b.x, oy - b.y, oz - b.z) <= b.radius - 0.05) continue;
+      const t = raySphereDistance(ox, oy, oz, ux, uy, uz, b.x, b.y, b.z, b.radius + radius);
+      if (t !== null && t >= 0 && t < stopT) stopT = t;
+    }
+
+    // Swept tests against enemy players (head sphere included).
+    let bestT = stopT;
+    let hitPlayer: InternalPlayer | null = null;
+    let hitVehicle: VehicleInternal | null = null;
+    let headshot = false;
+    const shooter = this.players.get(proj.ownerId) ?? null;
+    for (const target of this.players.values()) {
+      if (!target.alive || target.id === proj.ownerId || target.team === proj.team || target.vehicleId) continue;
+      const height = target.crouching ? 1.25 : PLAYER_HEIGHT;
+      const bodyT = rayBoxDistance(
+        ox, oy, oz, ux, uy, uz,
+        target.x - PLAYER_RADIUS - radius, target.y - radius, target.z - PLAYER_RADIUS - radius,
+        target.x + PLAYER_RADIUS + radius, target.y + height + radius, target.z + PLAYER_RADIUS + radius,
+      );
+      const headY = target.y + (target.crouching ? 0.95 : PLAYER_EYE);
+      const headT = raySphereDistance(ox, oy, oz, ux, uy, uz, target.x, headY, target.z, 0.28 + radius);
+      let candT: number | null = null;
+      let candHead = false;
+      if (bodyT !== null && bodyT < bestT) {
+        candT = bodyT;
+        candHead = headT !== null && headT <= bodyT + 0.5;
+      } else if (headT !== null && headT < bestT) {
+        candT = headT;
+        candHead = true;
+      }
+      if (candT !== null && candT < bestT) {
+        bestT = candT;
+        hitPlayer = target;
+        hitVehicle = null;
+        headshot = candHead;
+      }
+    }
+    // Swept tests against enemy vehicles.
+    for (const v of this.vehicles.values()) {
+      if (v.destroyedAt !== null) continue;
+      const driver = v.driverId ? this.players.get(v.driverId) : null;
+      if (driver && driver.team === proj.team) continue;
+      const t = rayBoxDistance(
+        ox, oy, oz, ux, uy, uz,
+        v.x - 1.5 - radius, -radius, v.z - 1.5 - radius,
+        v.x + 1.5 + radius, 2.4 + radius, v.z + 1.5 + radius,
+      );
+      if (t !== null && t < bestT) {
+        bestT = t;
+        hitVehicle = v;
+        hitPlayer = null;
+        headshot = false;
+      }
+    }
+
+    if (hitPlayer) {
+      const dmg = proj.damage ?? def.damage;
+      const hsMult = proj.headshotMultiplier ?? def.headshotMultiplier;
+      const res = this.applyDamage(
+        hitPlayer,
+        dmg,
+        shooter,
+        { kind: 'sniper', headshot, multiplier: headshot ? hsMult : 1 },
+        now,
+      );
+      if (res.dealt > 0) {
+        this.pushEvent({
+          type: 'hit',
+          by: proj.ownerId,
+          target: hitPlayer.id,
+          damage: n1(res.dealt),
+          shieldBroken: res.shieldBroken,
+          headshot,
+          killed: res.killed,
+        });
+      }
+      proj.x = ox + ux * bestT;
+      proj.y = oy + uy * bestT;
+      proj.z = oz + uz * bestT;
+      proj.dead = true;
+      return;
+    }
+    if (hitVehicle) {
+      this.damageVehicle(hitVehicle, (proj.damage ?? def.damage) * 0.5, shooter, now);
+      proj.x = ox + ux * bestT;
+      proj.y = oy + uy * bestT;
+      proj.z = oz + uz * bestT;
+      proj.dead = true;
+      return;
+    }
+
+    // No body hit: stop at walls/bubbles/bounds, otherwise continue flying.
+    // bulletWorldHit returns the segment length when nothing blocks it, so a
+    // smaller value means a real world/bubble hit.
+    const blocked = stopT < stepDist - 1e-6;
+    const travel = blocked ? stopT : stepDist;
+    proj.x = ox + ux * travel;
+    proj.y = oy + uy * travel;
+    proj.z = oz + uz * travel;
+    proj.rangeLeft = rangeLeft - stepDist;
+    if (blocked || (proj.rangeLeft ?? 0) <= 1e-4) {
+      proj.dead = true;
     }
   }
 
@@ -1567,6 +1860,11 @@ export class Match {
     const half = this.map.halfSize;
     for (const proj of [...this.projectiles]) {
       if (proj.dead) continue;
+
+      if (proj.kind === 'bolt') {
+        this.updateBoltProjectile(proj, now, dt);
+        continue;
+      }
 
       if (proj.kind === 'rocket') {
         const speed = Math.hypot(proj.vx, proj.vy, proj.vz);
@@ -1585,13 +1883,13 @@ export class Match {
         let bestFrac = 1;
         let hit = false;
 
-        const hx = Math.hypot(proj.vx, proj.vz);
-        if (hx > 1e-5) {
-          const wall2d = raycastColliders(proj.x, proj.z, proj.vx, proj.vz, hx * dt, this.map.colliders);
-          if (wall2d < hx * dt - 1e-4) {
-            bestFrac = wall2d / (hx * dt);
-            hit = true;
-          }
+        // Height-aware swept world hit. A rocket fired while standing on a crate
+        // must leave the platform instead of detonating on the collider below.
+        const rocketRadius = TUNING_CONFIG.weapons.rocket.projectileRadius;
+        const worldT = raycastColliders3D(proj.x, proj.y, proj.z, ux, uy, uz, step, this.map.colliders, rocketRadius);
+        if (worldT < step - 1e-4) {
+          bestFrac = worldT / step;
+          hit = true;
         }
         if (proj.vx > 1e-6) {
           const f = (half - proj.x) / (proj.vx * dt);
@@ -1838,9 +2136,10 @@ export class Match {
         consumed = true;
       }
     } else if (item === 'grenades') {
-      if (p.frags >= MAX_GRENADES_PER_TYPE && p.plasmas >= MAX_GRENADES_PER_TYPE) return false;
-      p.frags = Math.min(MAX_GRENADES_PER_TYPE, p.frags + 1);
-      p.plasmas = Math.min(MAX_GRENADES_PER_TYPE, p.plasmas + 1);
+      const caps = TUNING_CONFIG.grenades;
+      if (p.frags >= caps.maxFrags && p.plasmas >= caps.maxPlasmas) return false;
+      p.frags = Math.min(caps.maxFrags, p.frags + 1);
+      p.plasmas = Math.min(caps.maxPlasmas, p.plasmas + 1);
       consumed = true;
     } else if (item === 'bubble') {
       if (p.equipment === 'bubble') return false;
@@ -2114,9 +2413,12 @@ export class Match {
         p.shield = Math.min(p.shield, p.maxShieldBase);
       }
       if (p.bubbleUntil > 0 && now >= p.bubbleUntil) p.bubbleUntil = 0;
-      const maxShield = p.maxShieldBase + (p.overshieldUntil > now ? OVERSHIELD_EXTRA : 0);
-      if (maxShield > 0 && now - p.lastDamageAt >= 4000 && p.shield < maxShield) {
-        p.shield = Math.min(maxShield, p.shield + 25 * dt);
+      const shieldCfg = TUNING_CONFIG.shields;
+      const maxShield = p.maxShieldBase + (p.overshieldUntil > now ? shieldCfg.overshieldExtra : 0);
+      // Crisp Halo shield recharge: a fixed quiet delay after the last damage,
+      // then a fast refill. Health never regenerates. Read live from tuning.
+      if (maxShield > 0 && now - p.lastDamageAt >= shieldCfg.rechargeDelayMs && p.shield < maxShield) {
+        p.shield = Math.min(maxShield, p.shield + shieldCfg.rechargeRate * dt);
       }
     }
   }
@@ -2225,6 +2527,9 @@ export class Match {
     this.countdownEndsAt = null;
     this.endsAt = now;
     this.winner = winner;
+    // Freeze a clean final snapshot: never leave in-flight rounds or domes behind.
+    this.projectiles = [];
+    this.bubbles = [];
     this.pushEvent({
       type: 'announce',
       text: winner === null ? 'DRAW' : `${TEAM_NAMES[winner]} WINS`,
@@ -2309,7 +2614,7 @@ export class Match {
   }
 
   private toPlayerSnapshot(p: InternalPlayer, now: number): PlayerSnapshot {
-    const maxShield = p.maxShieldBase + (p.overshieldUntil > now ? OVERSHIELD_EXTRA : 0);
+    const maxShield = p.maxShieldBase + (p.overshieldUntil > now ? TUNING_CONFIG.shields.overshieldExtra : 0);
     const snap: PlayerSnapshot = {
       id: p.id,
       name: p.name,
@@ -2326,6 +2631,8 @@ export class Match {
       vy: n3(p.vy),
       vz: n3(p.vz),
       onGround: p.onGround,
+      sliding: p.move.sliding,
+      mantling: p.move.mantling,
       alive: p.alive,
       health: n1(p.health),
       shield: n1(Math.min(p.shield, maxShield)),
@@ -2386,6 +2693,7 @@ export class Match {
       projectiles: this.projectiles.map((pj) => ({
         id: pj.id,
         kind: pj.kind,
+        ...(pj.weapon ? { weapon: pj.weapon } : {}),
         ownerId: pj.ownerId,
         team: pj.team,
         x: n3(pj.x),

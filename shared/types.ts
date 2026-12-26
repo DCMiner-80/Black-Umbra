@@ -218,6 +218,9 @@ export interface PlayerSnapshot {
   vy: number;
   vz: number;
   onGround: boolean;
+  /** Optional movement-polish state, present on authoritative snapshots. */
+  sliding?: boolean;
+  mantling?: boolean;
   alive: boolean;
   health: number;
   shield: number;
@@ -285,7 +288,10 @@ export interface HillState {
 
 export interface ProjectileSnapshot {
   id: string;
-  kind: 'rocket' | 'frag' | 'plasma';
+  /** 'bolt' is a high-velocity physical sniper round. */
+  kind: 'rocket' | 'frag' | 'plasma' | 'bolt';
+  /** Weapon that fired a 'bolt' projectile. */
+  weapon?: WeaponId;
   ownerId: string;
   team: Team;
   x: number;

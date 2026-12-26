@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import type { MapCollider, MapDef, MapTheme, Quality } from '../../shared/types';
 import { TextureKit } from './textures';
 import type { SurfaceKind } from './textures';
+import { TUNING_CONFIG, onTuningChange } from '../../shared/tuning';
+import { Volumetrics } from './pbr/volumetrics';
+import { ambientParticleBudget, resolveRenderProfile } from './pbr/renderQuality';
 import {
   SkyDome,
   angularDistance,
@@ -20,7 +23,9 @@ import {
 } from './worldKit';
 
 export function qualityShadowSize(q: Quality): number {
-  return q === 'high' ? 2048 : q === 'medium' ? 1024 : 512;
+  const pbr = TUNING_CONFIG.pbr;
+  const size = q === 'high' ? pbr.shadowMapSizeHigh : q === 'medium' ? pbr.shadowMapSizeMedium : pbr.shadowMapSizeLow;
+  return Math.max(256, Math.round(size));
 }
 
 // ---------------------------------------------------------------------------
@@ -158,7 +163,15 @@ export class World {
   private sky: SkyDome;
   private hemi!: THREE.HemisphereLight;
   private sun!: THREE.DirectionalLight;
+  private cascadeLight: THREE.DirectionalLight | null = null;
+  private bounceLight!: THREE.DirectionalLight;
   private fill!: THREE.DirectionalLight;
+  private scene: THREE.Scene;
+  private volumetrics: Volumetrics | null = null;
+  private unsubscribeTuning: (() => void) | null = null;
+  private baseSunIntensity = 1;
+  private baseCascadeIntensity = 0;
+  private baseBounceIntensity = 0;
   private pointLights: { light: THREE.PointLight; base: number; speed: number; phase: number }[] = [];
 
   private spins: { obj: THREE.Object3D; axis: 'x' | 'y' | 'z'; speed: number }[] = [];
@@ -200,6 +213,7 @@ export class World {
   private _shipTarget = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, map: MapDef, quality: Quality) {
+    this.scene = scene;
     this.map = map;
     this.quality = quality;
     this.theme = map.theme;
@@ -257,7 +271,14 @@ export class World {
     this.buildExterior();
     if (this.theme === 'canyon') this.buildShrine();
     this.buildAtmosphere();
+    this.volumetrics = new Volumetrics(this.root, this.theme, quality, this.map.halfSize);
     if (this.theme === 'citadel') this.buildDropships();
+    this.applyPbrTuning();
+    this.unsubscribeTuning = onTuningChange((path) => {
+      if (path.startsWith('pbr.') || path.startsWith('postfx.volumetricFog') || path.startsWith('postfx.volumetricFog.')) {
+        this.applyPbrTuning();
+      }
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -275,28 +296,80 @@ export class World {
   private texMat(key: string, kind: SurfaceKind, o: TexMatOpts = {}): THREE.MeshStandardMaterial {
     return this.cached(key, () => {
       const set = this.kit.surface(kind, this.theme);
-      const roughness = o.roughness ?? 0.8;
+      const concrete = kind === 'rock' || kind === 'stone' || kind === 'ground' || kind === 'crate';
+      const roughness = concrete && o.roughness === undefined ? TUNING_CONFIG.pbr.concreteRoughness : (o.roughness ?? 0.8);
       const metalness = o.metalness ?? 0.1;
+      const pbr = TUNING_CONFIG.pbr;
+      const envScale = o.envMapIntensity ?? 0.8;
       const m = new THREE.MeshStandardMaterial({
         map: set.map,
-        bumpMap: set.bumpMap,
-        bumpScale: o.bumpScale ?? 0.8,
         roughness,
         metalness,
         color: o.color ?? '#ffffff',
         flatShading: o.flatShading ?? false,
         vertexColors: o.vertexColors ?? false,
-        envMapIntensity: o.envMapIntensity ?? 0.8,
+        envMapIntensity: envScale * (metalness >= 0.4 ? pbr.metalEnvIntensity : pbr.envIntensity),
       });
+      // Full PBR signal set: normal + roughness + metalness (when authored) + AO approximation.
+      if (set.normalMap) {
+        m.normalMap = set.normalMap;
+        const ns = Math.max(0.25, Math.min(1.8, (o.bumpScale ?? 0.8) * 0.62));
+        m.normalScale.set(ns, ns);
+      } else {
+        m.bumpMap = set.bumpMap;
+        m.bumpScale = o.bumpScale ?? 0.8;
+      }
       if (set.roughnessMap) {
         m.roughnessMap = set.roughnessMap;
-        m.roughness = Math.min(1, roughness * 1.3);
+        m.roughness = Math.min(1, roughness * 1.12);
       }
       if (set.metalnessMap && metalness >= 0.4) {
         m.metalnessMap = set.metalnessMap;
       }
+      // Reuse the roughness map as an AO-style micro-occlusion map on rough dielectrics.
+      if (concrete && set.roughnessMap) m.aoMap = set.roughnessMap;
+      m.aoMapIntensity = 0.45;
+      m.userData.pbrBaseEnv = envScale;
+      m.userData.pbrMetal = metalness >= 0.4;
       return m;
     });
+  }
+
+  /** Apply live PBR and atmosphere tuning to existing world resources. */
+  private applyPbrTuning(): void {
+    const pbr = TUNING_CONFIG.pbr;
+    const fogCfg = TUNING_CONFIG.postfx.volumetricFog;
+    const profile = resolveRenderProfile(this.quality);
+    for (const mat of this.matCache.values()) {
+      const m = mat as THREE.MeshStandardMaterial;
+      if (m.isMeshStandardMaterial) {
+        const ud = m.userData as { pbrBaseEnv?: number; pbrMetal?: boolean };
+        if (ud.pbrBaseEnv === undefined) {
+          ud.pbrBaseEnv = m.envMapIntensity ?? 1;
+          ud.pbrMetal = (m.metalness ?? 0) >= 0.45;
+        }
+        m.envMapIntensity = ud.pbrBaseEnv * (ud.pbrMetal ? pbr.metalEnvIntensity : pbr.envIntensity);
+      }
+    }
+    this.aoMat.opacity = Math.max(0, Math.min(1, pbr.contactShadowOpacity));
+    const fog = this.scene.fog;
+    if (fog && (fog as THREE.FogExp2).isFogExp2) {
+      const density = fog as THREE.FogExp2;
+      density.density = this.cfg.fogDensity * Math.max(0, fogCfg.densityScale) * (profile.direct ? 0.65 : 1);
+    }
+    this.fill.intensity = this.cfg.fill.intensity;
+    this.hemi.intensity = this.cfg.hemi.intensity;
+    this.bounceLight.intensity = this.baseBounceIntensity;
+    this.sun.intensity = this.baseSunIntensity;
+    if (this.cascadeLight) this.cascadeLight.intensity = this.baseCascadeIntensity;
+    if (this.sun.shadow) {
+      this.sun.shadow.bias = pbr.shadowBias;
+      this.sun.shadow.normalBias = pbr.shadowNormalBias;
+    }
+    if (this.cascadeLight?.shadow) {
+      this.cascadeLight.shadow.bias = pbr.shadowBias * 0.8;
+      this.cascadeLight.shadow.normalBias = pbr.shadowNormalBias * 0.8;
+    }
   }
 
   private get groundMat(): THREE.MeshStandardMaterial {
@@ -661,10 +734,18 @@ export class World {
 
   private buildLights(): void {
     const c = this.cfg;
+    const pbr = TUNING_CONFIG.pbr;
+    const profile = resolveRenderProfile(this.quality);
     this.hemi = new THREE.HemisphereLight(new THREE.Color(c.hemi.sky), new THREE.Color(c.hemi.ground), c.hemi.intensity);
     this.root.add(this.hemi);
 
-    this.sun = new THREE.DirectionalLight(new THREE.Color(c.sunLight.color), c.sunLight.intensity);
+    // Key sunlight. On high quality a second, tighter soft-shadow light acts as a
+    // near-field cascade: both lights share the sun direction, so the near map
+    // sharpens contact shadows while the wide cascade keeps long arena shadows.
+    const split = profile.cascadeShadows ? 0.6 : 1;
+    this.baseSunIntensity = c.sunLight.intensity * split;
+    this.baseCascadeIntensity = c.sunLight.intensity * (1 - split);
+    this.sun = new THREE.DirectionalLight(new THREE.Color(c.sunLight.color), this.baseSunIntensity);
     this.sun.position.set(c.sunLight.pos[0], c.sunLight.pos[1], c.sunLight.pos[2]);
     this.sun.target.position.set(0, 0, 0);
     if (!this.isLow) {
@@ -672,17 +753,50 @@ export class World {
       const size = qualityShadowSize(this.quality);
       this.sun.shadow.mapSize.set(size, size);
       const cam = this.sun.shadow.camera;
-      cam.near = 18;
+      const ext = this.map.halfSize + 16;
+      cam.near = 12;
       cam.far = 260;
-      cam.left = -64;
-      cam.right = 64;
-      cam.top = 64;
-      cam.bottom = -64;
+      cam.left = -ext;
+      cam.right = ext;
+      cam.top = ext;
+      cam.bottom = -ext;
       cam.updateProjectionMatrix();
-      this.sun.shadow.bias = -0.0006;
-      this.sun.shadow.normalBias = 0.045;
+      this.sun.shadow.bias = pbr.shadowBias;
+      this.sun.shadow.normalBias = pbr.shadowNormalBias;
     }
     this.root.add(this.sun, this.sun.target);
+
+    if (profile.cascadeShadows) {
+      const near = new THREE.DirectionalLight(new THREE.Color(c.sunLight.color), this.baseCascadeIntensity);
+      near.position.set(c.sunLight.pos[0] * 0.8, c.sunLight.pos[1] * 0.9, c.sunLight.pos[2] * 0.8);
+      near.target.position.set(0, 0, 0);
+      near.castShadow = true;
+      const nearSize = Math.max(512, Math.round(qualityShadowSize('high') * 0.5));
+      near.shadow.mapSize.set(nearSize, nearSize);
+      const ncam = near.shadow.camera;
+      const nExt = Math.min(34, this.map.halfSize * 0.72);
+      ncam.near = 6;
+      ncam.far = 200;
+      ncam.left = -nExt;
+      ncam.right = nExt;
+      ncam.top = nExt;
+      ncam.bottom = -nExt;
+      ncam.updateProjectionMatrix();
+      near.shadow.bias = pbr.shadowBias * 0.8;
+      near.shadow.normalBias = pbr.shadowNormalBias * 0.8;
+      this.root.add(near, near.target);
+      this.cascadeLight = near;
+    }
+
+    // Warm/cool bounce fill from the ground palette, tied to hemisphere energy.
+    this.baseBounceIntensity = c.hemi.intensity * Math.max(0, pbr.bounceLightIntensity);
+    this.bounceLight = new THREE.DirectionalLight(
+      new THREE.Color(this.theme === 'frost' ? '#bfe3ff' : this.palette.groundAlt),
+      this.baseBounceIntensity,
+    );
+    this.bounceLight.position.set(-c.sunLight.pos[0] * 0.55, -14, -c.sunLight.pos[2] * 0.45);
+    this.bounceLight.target.position.set(0, 2, 0);
+    this.root.add(this.bounceLight, this.bounceLight.target);
 
     this.fill = new THREE.DirectionalLight(new THREE.Color(c.fill.color), c.fill.intensity);
     this.fill.position.set(c.fill.pos[0], c.fill.pos[1], c.fill.pos[2]);
@@ -2190,7 +2304,8 @@ export class World {
 
     // Ambient particles.
     const kind: 'embers' | 'snow' | 'dust' = theme === 'canyon' ? 'embers' : theme === 'frost' ? 'snow' : 'dust';
-    const count = low ? 80 : this.quality === 'medium' ? 140 : 220;
+    const profile = resolveRenderProfile(this.quality);
+    const count = ambientParticleBudget(this.quality, profile.dustMotes);
     const hs = this.map.halfSize + 4;
     const pos = new Float32Array(count * 3);
     const vel = new Float32Array(count * 3);
@@ -2243,6 +2358,7 @@ export class World {
   update(dt: number, time: number): void {
     const flash = this.sky.update(dt, time);
     this.lightningFlash = flash;
+    this.volumetrics?.update(dt, time);
     if (this.energyMat) this.energyMat.uniforms.time.value = time;
     if (this.portalMat) this.portalMat.uniforms.time.value = time;
 
@@ -2278,6 +2394,7 @@ export class World {
     // Lightning briefly lifts the cool fill and sky bounce.
     this.fill.intensity = this.cfg.fill.intensity + flash * 2.4;
     this.hemi.intensity = this.cfg.hemi.intensity + flash * 0.4;
+    this.bounceLight.intensity = this.baseBounceIntensity + flash * 0.25;
     for (const pl of this.pointLights) {
       pl.light.intensity = pl.base * (1 + Math.sin(time * pl.speed + pl.phase) * 0.07);
     }
@@ -2314,6 +2431,10 @@ export class World {
   }
 
   dispose(): void {
+    this.unsubscribeTuning?.();
+    this.unsubscribeTuning = null;
+    this.volumetrics?.dispose();
+    this.volumetrics = null;
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
     const texs = new Set<THREE.Texture>();

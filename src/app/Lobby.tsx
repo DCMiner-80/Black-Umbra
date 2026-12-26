@@ -655,7 +655,8 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot }: L
             <div className="lobby-info-keys">
               <span><kbd>WASD</kbd> Move</span>
               <span><kbd>LMB</kbd> Fire</span>
-              <span><kbd>Q</kbd> Frag</span>
+              <span><kbd>RMB</kbd> Frag</span>
+              <span><kbd>Shift</kbd> Zoom</span>
               <span><kbd>G</kbd> Plasma</span>
               <span><kbd>F</kbd> Melee</span>
               <span><kbd>E</kbd> Vehicle</span>

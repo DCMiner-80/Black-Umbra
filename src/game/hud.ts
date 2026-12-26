@@ -103,7 +103,7 @@ const HUD_HTML = /* html */ `
       <div class="bu-bar-row"><span class="bu-bar-label">SHIELD</span><div class="bu-bar shield"><i data-ref="shieldFill"></i></div><span class="bu-bar-num" data-ref="shieldNum">70</span></div>
       <div class="bu-bar-row"><span class="bu-bar-label">HEALTH</span><div class="bu-bar health"><i data-ref="healthFill"></i></div><span class="bu-bar-num" data-ref="healthNum">70</span></div>
       <div class="bu-gear-row">
-        <span class="bu-gear-item"><kbd>Q</kbd> FRAG <b data-ref="fragCount">1</b></span>
+        <span class="bu-gear-item"><kbd>RMB</kbd> FRAG <b data-ref="fragCount">5</b></span>
         <span class="bu-gear-item"><kbd>G</kbd> PLASMA <b data-ref="plasmaCount">1</b></span>
         <span class="bu-gear-item"><kbd>X</kbd> BUBBLE <b data-ref="bubbleCount">1</b></span>
       </div>
@@ -146,7 +146,7 @@ const HUD_HTML = /* html */ `
 
   <div class="bu-scoreboard" data-ref="scoreboard"></div>
   <div class="bu-controls-hint" data-ref="controlsHint">
-    <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span><span><kbd>Q</kbd>/<kbd>G</kbd> GRENADE</span><span><kbd>F</kbd> MELEE</span><span><kbd>E</kbd> VEHICLE</span><span><kbd>X</kbd> BUBBLE</span><span><kbd>TAB</kbd> SCORES</span>
+    <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG</span><span><kbd>SHIFT</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span><span><kbd>G</kbd> PLASMA</span><span><kbd>F</kbd> MELEE</span><span><kbd>E</kbd> VEHICLE</span><span><kbd>X</kbd> BUBBLE</span><span><kbd>TAB</kbd> SCORES</span>
   </div>
   <div class="bu-fps" data-ref="fps"></div>
   <div class="bu-muted-tag" data-ref="mutedTag">AUDIO MUTED · [M]</div>
@@ -182,11 +182,12 @@ const HUD_HTML = /* html */ `
         <div class="bu-ctl"><kbd>W A S D</kbd><span>Move</span></div>
         <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim</span></div>
         <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon</span></div>
-        <div class="bu-ctl"><kbd>RMB</kbd><span>Zoom / smart-link</span></div>
+        <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade</span></div>
+        <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / smart-link</span></div>
         <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / vehicle boost</span></div>
         <div class="bu-ctl"><kbd>C</kbd><span>Crouch</span></div>
         <div class="bu-ctl"><kbd>R</kbd><span>Reload</span></div>
-        <div class="bu-ctl"><kbd>Q / G</kbd><span>Frag / plasma grenade</span></div>
+        <div class="bu-ctl"><kbd>G / Q</kbd><span>Plasma / frag grenade</span></div>
         <div class="bu-ctl"><kbd>F</kbd><span>Melee strike</span></div>
         <div class="bu-ctl"><kbd>E</kbd><span>Enter / exit Raider</span></div>
         <div class="bu-ctl"><kbd>X</kbd><span>Deploy bubble shield</span></div>
@@ -210,7 +211,7 @@ const HUD_HTML = /* html */ `
     <div class="bu-pause-title">PAUSED</div>
     <div class="bu-pause-sub">Your controls are released. The battle continues without your input.</div>
     <div class="bu-pause-controls">
-      <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span>
+      <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG</span><span><kbd>SHIFT</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span>
       <span><kbd>Q</kbd> FRAG</span><span><kbd>G</kbd> PLASMA</span><span><kbd>F</kbd> MELEE</span><span><kbd>E</kbd> VEHICLE</span>
       <span><kbd>X</kbd> BUBBLE</span><span><kbd>1</kbd>/<kbd>2</kbd> SWAP</span><span><kbd>Z</kbd> DROP</span><span><kbd>M</kbd> MUTE</span>
     </div>
@@ -958,9 +959,10 @@ export class Hud {
 
       // Damage indicators, objective icon visibility, low health, vehicle mode.
       root.classList.toggle('low-health', Boolean(local && local.alive && local.health <= 28));
-      const scoped = Boolean(local && local.alive && info.zoomed && local.weapon === 'sniper' && !local.vehicleId && snap.phase === 'playing' && !this.resultsActive && info.inVehicle === false);
+      const canZoomView = Boolean(local && local.alive && info.zoomed && snap.phase === 'playing' && !this.resultsActive && info.inVehicle === false);
+      const scoped = Boolean(canZoomView && local && local.weapon === 'sniper' && !local.vehicleId);
       root.classList.toggle('scoped', scoped);
-      root.classList.toggle('ads', Boolean(local?.zoomed && local.weapon !== 'sniper' && local.alive && !local.vehicleId));
+      root.classList.toggle('ads', Boolean(canZoomView && local && local.weapon !== 'sniper' && !local.vehicleId));
       root.classList.toggle('dead-local', Boolean(local && !local.alive));
       root.classList.toggle('ball-carrier', Boolean(local?.hasBall));
       root.classList.toggle('flag-carrier', Boolean(local?.hasFlag));

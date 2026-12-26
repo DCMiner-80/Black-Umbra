@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Team, WeaponId } from '../../shared/types';
 import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS } from '../../shared/weapons';
+import { TUNING_CONFIG, onTuningChange } from '../../shared/tuning';
 import { TextureKit } from './textures';
 
 export type GeoKey =
@@ -29,7 +30,11 @@ export type MatKey =
   | 'alpha'
   | 'bravo'
   | 'gunAlpha'
-  | 'gunBravo';
+  | 'gunBravo'
+  | 'apparel'
+  | 'camo'
+  | 'olive'
+  | 'tan';
 
 export interface PlayerLook {
   id: string;
@@ -42,6 +47,120 @@ export interface PlayerLook {
 
 type V3 = [number, number, number];
 
+/** Small deterministic PRNG so operator cloth patterns are stable across runs. */
+function seededRandom(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Generic multi-terrain camo colour map for operator trousers, helmets and packs.
+ * Soft brown/olive/tan blotches tile seamlessly; no real-world pattern or logo is copied.
+ */
+function makeOperatorCamoTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const size = 96;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const rand = seededRandom(0x5f0a11);
+    ctx.fillStyle = '#75684f';
+    ctx.fillRect(0, 0, size, size);
+    const palette = ['#4b5540', '#3b4637', '#887455', '#644f3b', '#9b8765', '#5c5942', '#7b6c50'];
+    // Large soft-edged blotches, repeated across edges so the 2x2 tiling has no hard seam.
+    for (let i = 0; i < 64; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const rx = 9 + rand() * 21;
+      const ry = 5 + rand() * 11;
+      const rot = rand() * Math.PI;
+      ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
+      ctx.globalAlpha = 0.5 + rand() * 0.32;
+      for (const ox of [-size, 0, size]) {
+        for (const oy of [-size, 0, size]) {
+          if (x + ox < -34 || x + ox > size + 34 || y + oy < -24 || y + oy > size + 24) continue;
+          ctx.beginPath();
+          ctx.ellipse(x + ox, y + oy, rx, ry, rot, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    // Fine mottling breaks up the flat shapes under direct light.
+    for (let i = 0; i < 320; i++) {
+      const x = Math.floor(rand() * size);
+      const y = Math.floor(rand() * size);
+      ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
+      ctx.globalAlpha = 0.22 + rand() * 0.28;
+      ctx.fillRect(x, y, 1 + rand() * 2.2, 1 + rand() * 1.4);
+    }
+    ctx.globalAlpha = 1;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.name = 'operator-camo';
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
+/** Faint ripstop weave map; multiplies the ranger-green shirt colour. */
+function makeRipstopTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const rand = seededRandom(0x1c1a7e);
+    ctx.fillStyle = '#d2d2d0';
+    ctx.fillRect(0, 0, size, size);
+    // 8 px ripstop grid with a thin reinforcement thread.
+    ctx.strokeStyle = 'rgba(110, 112, 106, 0.55)';
+    ctx.lineWidth = 1;
+    for (let p = 4; p < size; p += 8) {
+      ctx.beginPath();
+      ctx.moveTo(p + 0.5, 0);
+      ctx.lineTo(p + 0.5, size);
+      ctx.moveTo(0, p + 0.5);
+      ctx.lineTo(size, p + 0.5);
+      ctx.stroke();
+    }
+    // Subtle weave grain.
+    for (let i = 0; i < 420; i++) {
+      const x = Math.floor(rand() * size);
+      const y = Math.floor(rand() * size);
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(60,64,58,0.14)';
+      ctx.fillRect(x, y, 1, 1);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.name = 'operator-ripstop';
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 3);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
 /** Shared geometry + PBR material library for all characters, weapons and vehicles. */
 export class ModelFactory {
   geos = new Map<GeoKey, THREE.BufferGeometry>();
@@ -49,10 +168,13 @@ export class ModelFactory {
   basicMats = new Map<string, THREE.MeshBasicMaterial>();
   extraGeos: THREE.BufferGeometry[] = [];
   extraMats: THREE.Material[] = [];
+  /** Procedural operator cloth maps owned by the factory (disposed with it). */
+  textures: THREE.Texture[] = [];
   readonly kit: TextureKit;
 
   private armorBump?: THREE.Texture;
   private armorRough?: THREE.Texture;
+  private unsubscribeTuning: (() => void) | null = null;
 
   constructor() {
     this.geos.set('box', new THREE.BoxGeometry(1, 1, 1));
@@ -82,6 +204,22 @@ export class ModelFactory {
       this.armorRough = armor.roughnessMap;
     } catch {
       // Generated textures are optional; plain PBR materials still render.
+    }
+    let camoMap: THREE.Texture | undefined;
+    let ripstopMap: THREE.Texture | undefined;
+    try {
+      const ripstop = makeRipstopTexture();
+      if (ripstop) {
+        ripstopMap = ripstop;
+        this.textures.push(ripstop);
+      }
+      const camo = makeOperatorCamoTexture();
+      if (camo) {
+        camoMap = camo;
+        this.textures.push(camo);
+      }
+    } catch {
+      // Cloth maps are optional; the matte cloth colours still read correctly without them.
     }
 
     const detail = (map?: THREE.Texture, bump?: THREE.Texture, rough?: THREE.Texture, bumpScale = 0.02): Partial<THREE.MeshStandardMaterialParameters> => {
@@ -113,6 +251,13 @@ export class ModelFactory {
     std('nozzle', '#333945', 0.72, 0.48, detail(armorMap, this.armorBump, this.armorRough, 0.02));
     std('glass', '#8fd8ff', 0.16, 0.05, { emissive: '#5bd7ff', emissiveIntensity: 0.6 });
 
+    // Modern SOF fabrics and nylon gear: cloth tones stay matte so metal kit reads separately.
+    // Ripstop weave tints the ranger-green shirt; the camo map carries its own colours.
+    std('apparel', '#6a7a5c', 0.02, 0.92, detail(ripstopMap, this.armorBump, undefined, 0.022));
+    std('camo', camoMap ? '#ece6da' : '#7a6a4e', 0.02, 0.9, detail(camoMap, this.armorBump, undefined, 0.02));
+    std('olive', '#3f4939', 0.04, 0.84, detail(undefined, this.armorBump, undefined, 0.024));
+    std('tan', '#9a7f5b', 0.04, 0.82, detail(undefined, this.armorBump, undefined, 0.022));
+
     // Team colour armour panels (painted plates with a soft glow so teams read at range).
     std('alpha', '#1f8db8', 0.55, 0.36, {
       emissive: TEAM_COLORS.alpha,
@@ -134,6 +279,47 @@ export class ModelFactory {
       emissiveIntensity: 0.28,
       ...detail(undefined, this.armorBump, this.armorRough, 0.018),
     });
+
+    // PBR response for metals, armor and visors is live-tunable through TUNING_CONFIG.pbr.
+    this.applyPbrTuning();
+    this.unsubscribeTuning = onTuningChange((path) => {
+      if (path.startsWith('pbr.')) this.applyPbrTuning();
+    });
+  }
+
+  /** Apply live PBR tuning to every standard material in the factory library. */
+  applyPbrTuning(): void {
+    const p = TUNING_CONFIG.pbr;
+    const metalEnv = Math.max(0, p.metalEnvIntensity);
+    const set = (key: MatKey, metalness: number, roughness: number, env: number) => {
+      const m = this.mats.get(key);
+      if (!m) return;
+      m.metalness = Math.max(0, Math.min(1, metalness));
+      m.roughness = Math.max(0.04, Math.min(1, roughness));
+      m.envMapIntensity = Math.max(0, env);
+    };
+    set('gun', p.armorMetalness, p.armorRoughness, metalEnv);
+    set('dark', Math.max(0.1, p.armorMetalness - 0.12), Math.min(1, p.armorRoughness + 0.18), metalEnv * 0.9);
+    set('light', Math.min(1, p.armorMetalness + 0.1), Math.max(0.06, p.armorRoughness - 0.06), metalEnv * 1.1);
+    set('steel', Math.min(1, p.armorMetalness + 0.14), Math.max(0.06, p.armorRoughness - 0.08), metalEnv * 1.15);
+    set('nozzle', p.armorMetalness, Math.min(1, p.armorRoughness + 0.12), metalEnv);
+    set('glass', p.visorMetalness, p.visorRoughness, metalEnv * 1.25);
+    set('alpha', Math.max(0.2, p.armorMetalness - 0.18), Math.min(1, p.armorRoughness + 0.04), metalEnv);
+    set('bravo', Math.max(0.2, p.armorMetalness - 0.18), Math.min(1, p.armorRoughness + 0.04), metalEnv);
+    set('gunAlpha', p.armorMetalness, p.armorRoughness, metalEnv);
+    set('gunBravo', p.armorMetalness, p.armorRoughness, metalEnv);
+    set('rubber', 0.04, 0.9, 0.35);
+    set('undersuit', 0.2, 0.68, 0.5);
+    // Matte tactical cloth and nylon webbing do not pick up sharp metal reflections.
+    set('apparel', 0.02, 0.94, metalEnv * 0.3);
+    set('camo', 0.02, 0.92, metalEnv * 0.28);
+    set('olive', 0.04, 0.86, metalEnv * 0.34);
+    set('tan', 0.04, 0.84, metalEnv * 0.32);
+    // White-hot energy accents read better with a tiny environment lift.
+    for (const [key, m] of this.mats) {
+      if (key.startsWith('accent:')) m.envMapIntensity = metalEnv * 0.8;
+      else if (key.startsWith('infect:')) m.envMapIntensity = metalEnv * 0.8;
+    }
   }
 
   /** Theme-neutral vehicle/armour detail surface (lazy, optional). */
@@ -163,6 +349,7 @@ export class ModelFactory {
         emissiveIntensity: intensity,
         metalness: 0.25,
         roughness: 0.28,
+        envMapIntensity: TUNING_CONFIG.pbr.metalEnvIntensity * 0.8,
       });
       this.mats.set(key, m);
     }
@@ -195,10 +382,11 @@ export class ModelFactory {
         color: c,
         emissive: c,
         emissiveIntensity: gun ? 0.22 : 0.36,
-        metalness: 0.45,
-        roughness: gun ? 0.4 : 0.45,
+        metalness: TUNING_CONFIG.pbr.armorMetalness * 0.8,
+        roughness: gun ? TUNING_CONFIG.pbr.armorRoughness + 0.06 : TUNING_CONFIG.pbr.armorRoughness + 0.11,
         bumpMap: this.armorBump ?? null,
         bumpScale: 0.02,
+        envMapIntensity: TUNING_CONFIG.pbr.metalEnvIntensity * 0.8,
       });
       this.mats.set(key, m);
     }
@@ -226,17 +414,21 @@ export class ModelFactory {
   }
 
   dispose(): void {
+    this.unsubscribeTuning?.();
+    this.unsubscribeTuning = null;
     for (const g of this.geos.values()) g.dispose();
     for (const g of this.extraGeos) g.dispose();
     for (const m of this.mats.values()) m.dispose();
     for (const m of this.basicMats.values()) m.dispose();
     for (const m of this.extraMats) m.dispose();
+    for (const t of this.textures) t.dispose();
     this.kit.dispose();
     this.geos.clear();
     this.mats.clear();
     this.basicMats.clear();
     this.extraGeos = [];
     this.extraMats = [];
+    this.textures = [];
   }
 }
 
@@ -743,14 +935,14 @@ export class PlayerModel {
     this.root.name = `player-${look.id}`;
     this.root.add(this.body);
 
-    const dark = f.mat('dark');
-    const gun = f.mat('gun');
-    const light = f.mat('light');
+    const camo = f.mat('camo');
+    const apparel = f.mat('apparel');
+    const olive = f.mat('olive');
+    const tan = f.mat('tan');
     const steel = f.mat('steel');
     const rubber = f.mat('rubber');
     const undersuit = f.mat('undersuit');
-    const nozzle = f.mat('nozzle');
-    const accent = this.accentMat;
+    const polymer = f.mat('nozzle');
     const team = this.teamMat;
     const teamGun = this.teamGunMat;
 
@@ -760,88 +952,119 @@ export class PlayerModel {
     this.legL.position.set(-0.148, 0.98, 0);
     this.legR.position.set(0.148, 0.98, 0);
     for (const [leg, side] of [[this.legL, -1], [this.legR, 1]] as [THREE.Group, number][]) {
-      f.part(leg, 'sphere', undersuit, [0, -0.01, 0], [0.092, 0.09, 0.1], undefined, false);
-      cp(f, leg, undersuit, [0, -0.24, 0.006], 0.17, 0.5);
-      rb(f, leg, dark, [0, -0.24, -0.05], [0.19, 0.37, 0.135], [-0.03, 0, 0]);
-      rb(f, leg, gun, [0, -0.115, -0.075], [0.17, 0.1, 0.095], [0.12, 0, 0]);
-      // Team stripe down the outer thigh.
-      rb(f, leg, team, [side * 0.099, -0.25, -0.015], [0.02, 0.25, 0.135], undefined, false);
-      // Utility pouch.
-      rb(f, leg, gun, [side * 0.095, -0.3, 0.045], [0.06, 0.14, 0.115]);
-      rb(f, leg, dark, [side * 0.099, -0.3, 0.045], [0.018, 0.07, 0.07], undefined, false);
-      // Knee.
-      rb(f, leg, gun, [0, -0.46, -0.07], [0.11, 0.115, 0.1], [-0.12, 0, 0]);
-      rb(f, leg, light, [0, -0.45, -0.117], [0.07, 0.07, 0.035], [-0.12, 0, 0], false);
-      // Shin.
-      cp(f, leg, undersuit, [0, -0.66, 0.005], 0.145, 0.4);
-      rb(f, leg, dark, [0, -0.66, -0.055], [0.155, 0.33, 0.105], [0.03, 0, 0]);
-      rb(f, leg, gun, [0, -0.64, -0.105], [0.062, 0.25, 0.045], [0.03, 0, 0]);
-      rb(f, leg, gun, [0, -0.69, 0.075], [0.135, 0.23, 0.075], [0.05, 0, 0]);
-      rb(f, leg, teamGun, [side * 0.079, -0.64, -0.04], [0.014, 0.18, 0.05], undefined, false);
-      rb(f, leg, accent, [side * 0.068, -0.845, -0.035], [0.024, 0.03, 0.024], undefined, false);
-      // Ankle and heavy boot.
-      rb(f, leg, undersuit, [0, -0.82, 0.0], [0.14, 0.12, 0.15], undefined, false);
-      rb(f, leg, dark, [0, -0.895, -0.045], [0.175, 0.11, 0.3]);
-      rb(f, leg, gun, [0, -0.905, -0.165], [0.17, 0.085, 0.105]);
-      rb(f, leg, gun, [0, -0.89, 0.095], [0.16, 0.115, 0.075]);
-      rb(f, leg, gun, [0, -0.922, -0.05], [0.12, 0.045, 0.22], undefined, false);
-      rb(f, leg, rubber, [0, -0.958, -0.05], [0.187, 0.04, 0.335], undefined, false);
+      // Combat trousers with a cargo pocket and bloused cuff.
+      f.part(leg, 'sphere', camo, [0, -0.01, 0], [0.096, 0.09, 0.102], undefined, false);
+      cp(f, leg, camo, [0, -0.24, 0.006], 0.18, 0.52);
+      rb(f, leg, camo, [side * 0.092, -0.275, 0.012], [0.055, 0.16, 0.135]);
+      rb(f, leg, olive, [side * 0.118, -0.24, 0.012], [0.016, 0.055, 0.14], undefined, false);
+      rb(f, leg, tan, [side * 0.098, -0.335, 0.012], [0.03, 0.022, 0.09], undefined, false);
+      rb(f, leg, teamGun, [side * 0.121, -0.37, 0.012], [0.012, 0.045, 0.058], undefined, false);
+      // Coyote knee pad with a suede hard face.
+      rb(f, leg, olive, [0, -0.455, -0.078], [0.15, 0.17, 0.11], [-0.08, 0, 0]);
+      rb(f, leg, tan, [0, -0.45, -0.14], [0.105, 0.105, 0.034], [-0.08, 0, 0], false);
+      rb(f, leg, rubber, [0, -0.455, -0.16], [0.075, 0.06, 0.012], [-0.08, 0, 0], false);
+      // Lower leg, calf and bloused trouser cuff.
+      cp(f, leg, camo, [0, -0.665, 0.005], 0.15, 0.4);
+      rb(f, leg, camo, [0, -0.675, 0.05], [0.14, 0.25, 0.08], [0.04, 0, 0]);
+      rb(f, leg, camo, [0, -0.795, 0.005], [0.16, 0.085, 0.165], undefined, false);
+      rb(f, leg, olive, [0, -0.79, 0.005], [0.168, 0.026, 0.172], undefined, false);
+      // Coyote combat boot: suede upper, rubber toe rand and sole, laces.
+      rb(f, leg, tan, [0, -0.875, -0.015], [0.155, 0.12, 0.235]);
+      rb(f, leg, tan, [0, -0.895, -0.135], [0.15, 0.09, 0.115]);
+      rb(f, leg, rubber, [0, -0.925, -0.14], [0.158, 0.055, 0.12]);
+      rb(f, leg, tan, [0, -0.9, 0.075], [0.145, 0.12, 0.075]);
+      rb(f, leg, rubber, [0, -0.958, -0.045], [0.17, 0.04, 0.30], undefined, false);
+      rb(f, leg, olive, [0, -0.832, -0.115], [0.075, 0.012, 0.018], undefined, false);
+      rb(f, leg, olive, [0, -0.855, -0.14], [0.075, 0.012, 0.018], undefined, false);
+      rb(f, leg, rubber, [0, -0.812, 0.04], [0.15, 0.04, 0.12], undefined, false);
+      if (side > 0) {
+        // Right-thigh drop-leg holster and pistol grip.
+        rb(f, leg, olive, [0.136, -0.385, 0.0], [0.045, 0.18, 0.12]);
+        rb(f, leg, tan, [0.105, -0.315, 0.0], [0.04, 0.035, 0.15], undefined, false);
+        rb(f, leg, polymer, [0.16, -0.36, -0.015], [0.024, 0.075, 0.05]);
+        rb(f, leg, polymer, [0.164, -0.425, -0.02], [0.022, 0.11, 0.04], undefined, false);
+      } else {
+        // Left-calf tourniquet pouch.
+        rb(f, leg, tan, [-0.086, -0.70, 0.02], [0.035, 0.09, 0.07]);
+        rb(f, leg, olive, [-0.085, -0.66, 0.02], [0.04, 0.022, 0.075], undefined, false);
+      }
       this.body.add(leg);
     }
 
     // ------------------------------------------------------------------
-    // Torso: pelvis, belt, abdomen, sculpted chest cuirass, back pack
+    // Torso: combat shirt, rigger belt, plate carrier, magazines, radio, pack
     // ------------------------------------------------------------------
-    rb(f, this.body, dark, [0, 1.0, 0], [0.4, 0.2, 0.27]);
-    rb(f, this.body, gun, [0, 1.0, -0.115], [0.17, 0.16, 0.07], [0.06, 0, 0]);
-    rb(f, this.body, accent, [0, 1.035, -0.152], [0.05, 0.022, 0.014], undefined, false);
+    // Pelvis, belt, dump pouch and utility pouch.
+    rb(f, this.body, camo, [0, 1.0, 0], [0.4, 0.19, 0.26]);
+    rb(f, this.body, apparel, [0, 1.085, 0.005], [0.405, 0.09, 0.265]);
+    rb(f, this.body, olive, [0, 1.065, 0], [0.448, 0.06, 0.292]);
+    rb(f, this.body, steel, [0, 1.065, -0.158], [0.065, 0.045, 0.025]);
+    rb(f, this.body, tan, [-0.155, 1.025, 0.14], [0.115, 0.13, 0.08]);
+    rb(f, this.body, olive, [-0.155, 1.075, 0.182], [0.12, 0.028, 0.035], undefined, false);
+    rb(f, this.body, olive, [0.155, 1.025, 0.135], [0.105, 0.12, 0.075]);
+    rb(f, this.body, tan, [0.155, 1.07, 0.176], [0.11, 0.026, 0.03], undefined, false);
+    rb(f, this.body, teamGun, [0, 1.065, 0.15], [0.07, 0.03, 0.02], undefined, false);
 
-    rb(f, this.body, gun, [0, 1.082, 0], [0.445, 0.07, 0.3]);
-    rb(f, this.body, team, [0, 1.082, -0.152], [0.11, 0.04, 0.018], undefined, false);
-    rb(f, this.body, dark, [-0.16, 1.07, -0.125], [0.095, 0.115, 0.075], [0.05, 0.2, 0]);
-    rb(f, this.body, dark, [0.16, 1.07, -0.125], [0.095, 0.115, 0.075], [0.05, -0.2, 0]);
-    rb(f, this.body, gun, [-0.16, 1.118, -0.146], [0.07, 0.026, 0.05], [0.05, 0.2, 0], false);
-    rb(f, this.body, gun, [0.16, 1.118, -0.146], [0.07, 0.026, 0.05], [0.05, -0.2, 0], false);
-    rb(f, this.body, dark, [0.228, 1.05, 0.01], [0.065, 0.13, 0.12]);
-    rb(f, this.body, dark, [-0.228, 1.05, 0.01], [0.065, 0.13, 0.12]);
+    // Ranger-green combat shirt torso and shoulder yoke.
+    cp(f, this.body, apparel, [0, 1.22, 0.01], 0.34, 0.28, undefined, false);
+    rb(f, this.body, apparel, [0, 1.38, 0.01], [0.43, 0.35, 0.25]);
+    rb(f, this.body, apparel, [0, 1.52, 0.01], [0.49, 0.11, 0.22]);
 
-    cp(f, this.body, undersuit, [0, 1.19, 0.006], 0.33, 0.24, undefined, false);
-    rb(f, this.body, gun, [0, 1.155, -0.105], [0.23, 0.05, 0.046], undefined, false);
-    rb(f, this.body, gun, [0, 1.215, -0.11], [0.25, 0.05, 0.046], undefined, false);
-    rb(f, this.body, dark, [-0.192, 1.19, -0.01], [0.075, 0.2, 0.22]);
-    rb(f, this.body, dark, [0.192, 1.19, -0.01], [0.075, 0.2, 0.22]);
-
-    // Chest.
-    rb(f, this.body, dark, [0, 1.38, 0], [0.46, 0.37, 0.31]);
-    rb(f, this.body, gun, [0, 1.392, -0.13], [0.36, 0.29, 0.105], [0.04, 0, 0]);
-    rb(f, this.body, gun, [-0.118, 1.465, -0.165], [0.185, 0.125, 0.06], [0.12, 0.06, 0]);
-    rb(f, this.body, gun, [0.118, 1.465, -0.165], [0.185, 0.125, 0.06], [0.12, -0.06, 0]);
-    rb(f, this.body, steel, [-0.118, 1.53, -0.136], [0.17, 0.02, 0.045], [0.2, 0.06, 0], false);
-    rb(f, this.body, steel, [0.118, 1.53, -0.136], [0.17, 0.02, 0.045], [0.2, -0.06, 0], false);
-    rb(f, this.body, accent, [0, 1.425, -0.196], [0.058, 0.032, 0.02], [0.04, 0, 0], false);
-    rb(f, this.body, team, [-0.165, 1.345, -0.172], [0.028, 0.16, 0.02], [0.04, 0, -0.1], false);
-    rb(f, this.body, team, [0.165, 1.345, -0.172], [0.028, 0.16, 0.02], [0.04, 0, 0.1], false);
-    rb(f, this.body, dark, [-0.23, 1.33, 0], [0.055, 0.25, 0.24]);
-    rb(f, this.body, dark, [0.23, 1.33, 0], [0.055, 0.25, 0.24]);
-    rb(f, this.body, teamGun, [-0.262, 1.36, -0.03], [0.018, 0.12, 0.1], undefined, false);
-    rb(f, this.body, teamGun, [0.262, 1.36, -0.03], [0.018, 0.12, 0.1], undefined, false);
-
-    // Back and collar.
-    rb(f, this.body, gun, [0, 1.42, 0.148], [0.4, 0.3, 0.1], [-0.05, 0, 0]);
-    rb(f, this.body, dark, [0, 1.555, 0.0], [0.33, 0.085, 0.29]);
-    cp(f, this.body, undersuit, [0, 1.6, 0], 0.17, 0.16, undefined, false);
-
-    // Compact thruster pack.
-    rb(f, this.body, gun, [0, 1.4, 0.265], [0.3, 0.34, 0.15]);
-    rb(f, this.body, dark, [0, 1.41, 0.328], [0.22, 0.23, 0.07]);
-    rb(f, this.body, teamGun, [0, 1.48, 0.362], [0.14, 0.03, 0.022], undefined, false);
-    for (const side of [-1, 1]) {
-      cylY(f, this.body, gun, side * 0.092, 1.575, 0.3, 0.045, 0.22);
-      cylY(f, this.body, nozzle, side * 0.092, 1.695, 0.3, 0.055, 0.06);
-      rb(f, this.body, accent, [side * 0.092, 1.727, 0.3], [0.056, 0.014, 0.056], undefined, false);
-      cylY(f, this.body, dark, side * 0.16, 1.34, 0.275, 0.038, 0.2);
+    // Plate carrier cummerbund, MOLLE webbing and front/back plate bags.
+    rb(f, this.body, olive, [-0.205, 1.31, 0.0], [0.078, 0.26, 0.27], [0, 0, 0.02]);
+    rb(f, this.body, olive, [0.205, 1.31, 0.0], [0.078, 0.26, 0.27], [0, 0, -0.02]);
+    for (const yy of [1.225, 1.295, 1.365]) {
+      rb(f, this.body, olive, [-0.246, yy, 0.0], [0.014, 0.022, 0.235], undefined, false);
+      rb(f, this.body, olive, [0.246, yy, 0.0], [0.014, 0.022, 0.235], undefined, false);
     }
-    rb(f, this.body, accent, [0.1, 1.305, 0.366], [0.02, 0.05, 0.014], undefined, false);
+    rb(f, this.body, olive, [0, 1.385, -0.135], [0.335, 0.345, 0.085]);
+    rb(f, this.body, olive, [0, 1.405, 0.14], [0.34, 0.355, 0.085]);
+    // Padded shoulder straps with front yoke tabs.
+    for (const side of [-1, 1]) {
+      rb(f, this.body, olive, [side * 0.135, 1.555, -0.01], [0.075, 0.055, 0.31], [0.02, 0, -side * 0.08]);
+      rb(f, this.body, olive, [side * 0.14, 1.53, -0.118], [0.07, 0.06, 0.08], [0.35, 0, 0]);
+    }
+    // Left shoulder PTT with a matte dark switch.
+    rb(f, this.body, polymer, [-0.145, 1.585, -0.085], [0.04, 0.026, 0.06]);
+    rb(f, this.body, rubber, [-0.145, 1.602, -0.09], [0.013, 0.008, 0.013], undefined, false);
+
+    // Admin pouch, team IR patch and three front magazine pouches.
+    rb(f, this.body, tan, [0, 1.455, -0.188], [0.18, 0.095, 0.035]);
+    rb(f, this.body, olive, [0, 1.487, -0.201], [0.185, 0.028, 0.025], undefined, false);
+    rb(f, this.body, team, [-0.095, 1.455, -0.21], [0.075, 0.045, 0.014], undefined, false);
+    rb(f, this.body, team, [-0.095, 1.455, -0.219], [0.014, 0.014, 0.008], undefined, false);
+    for (const x of [-0.105, 0, 0.105]) {
+      rb(f, this.body, tan, [x, 1.245, -0.196], [0.09, 0.165, 0.065]);
+      rb(f, this.body, olive, [x, 1.317, -0.224], [0.088, 0.036, 0.026], undefined, false);
+      rb(f, this.body, polymer, [x, 1.332, -0.197], [0.06, 0.036, 0.04], undefined, false);
+    }
+
+    // Right-waist tourniquet pouch.
+    rb(f, this.body, tan, [0.165, 1.2, -0.158], [0.06, 0.115, 0.05]);
+    rb(f, this.body, olive, [0.165, 1.25, -0.175], [0.065, 0.028, 0.035], undefined, false);
+    // Left-cummerbund radio with whip antenna.
+    rb(f, this.body, polymer, [-0.238, 1.33, 0.02], [0.055, 0.14, 0.095]);
+    rb(f, this.body, olive, [-0.241, 1.391, 0.02], [0.062, 0.035, 0.10], undefined, false);
+    cylY(f, this.body, polymer, -0.241, 1.54, 0.075, 0.008, 0.24, false);
+    rb(f, this.body, rubber, [-0.241, 1.416, -0.03], [0.022, 0.018, 0.012], undefined, false);
+
+    // Assault pack with outer pocket, compression straps, team patch and hydration tube.
+    rb(f, this.body, olive, [0, 1.37, 0.26], [0.29, 0.36, 0.16]);
+    rb(f, this.body, camo, [0, 1.535, 0.26], [0.28, 0.10, 0.17]);
+    rb(f, this.body, tan, [0, 1.37, 0.345], [0.23, 0.13, 0.045]);
+    rb(f, this.body, olive, [0, 1.452, 0.35], [0.235, 0.03, 0.04], undefined, false);
+    rb(f, this.body, polymer, [0, 1.385, 0.372], [0.12, 0.012, 0.012], undefined, false);
+    rb(f, this.body, rubber, [-0.09, 1.39, 0.372], [0.02, 0.25, 0.012], undefined, false);
+    rb(f, this.body, rubber, [0.09, 1.39, 0.372], [0.02, 0.25, 0.012], undefined, false);
+    rb(f, this.body, team, [0, 1.505, 0.348], [0.085, 0.048, 0.012], undefined, false);
+    // Over-the-shoulder hydration tube bridge: joins the pack outlet to the chest bite valve.
+    rb(f, this.body, polymer, [0.135, 1.588, -0.005], [0.016, 0.016, 0.36], undefined, false);
+    rb(f, this.body, polymer, [0.135, 1.56, 0.15], [0.016, 0.11, 0.016], undefined, false);
+    rb(f, this.body, polymer, [0.135, 1.48, -0.16], [0.016, 0.21, 0.016], [-0.18, 0, 0], false);
+
+    // Collar and neck gaiter.
+    cp(f, this.body, undersuit, [0, 1.615, 0], 0.155, 0.15, undefined, false);
+    rb(f, this.body, apparel, [0, 1.575, 0.01], [0.235, 0.07, 0.21]);
 
     // ------------------------------------------------------------------
     // Head / helmet (built at a 0.6 scale for human proportions)
@@ -850,32 +1073,40 @@ export class PlayerModel {
     const hg = new THREE.Group();
     hg.scale.setScalar(0.6);
     this.head.add(hg);
-    f.part(hg, 'sphere', dark, [0, 0.035, 0.005], [0.23, 0.24, 0.255]);
-    // Angular brow and top crest.
-    rb(f, hg, gun, [0, 0.108, -0.165], [0.25, 0.075, 0.17], [0.32, 0, 0]);
-    rb(f, hg, gun, [0, 0.25, 0.012], [0.088, 0.055, 0.28]);
-    rb(f, hg, teamGun, [0, 0.282, 0.0], [0.05, 0.018, 0.24], undefined, false);
-    // Glowing visor strip with angled wings.
-    rb(f, hg, accent, [0, 0.042, -0.222], [0.165, 0.052, 0.06], [0.1, 0, 0], false);
-    rb(f, hg, accent, [-0.095, 0.038, -0.186], [0.058, 0.044, 0.075], [0.1, 0.66, 0], false);
-    rb(f, hg, accent, [0.095, 0.038, -0.186], [0.058, 0.044, 0.075], [0.1, -0.66, 0], false);
-    // Cheek guards, jaw and breathers.
-    rb(f, hg, gun, [-0.1, -0.05, -0.14], [0.082, 0.115, 0.19], [0, 0.32, 0]);
-    rb(f, hg, gun, [0.1, -0.05, -0.14], [0.082, 0.115, 0.19], [0, -0.32, 0]);
-    rb(f, hg, gun, [0, -0.095, -0.176], [0.135, 0.075, 0.15]);
-    cylX(f, hg, nozzle, -0.042, -0.112, -0.238, 0.016, 0.06, false);
-    cylX(f, hg, nozzle, 0.042, -0.112, -0.238, 0.016, 0.06, false);
-    rb(f, hg, steel, [0, -0.06, -0.25], [0.07, 0.014, 0.02], undefined, false);
-    // Ear modules + comm light.
-    rb(f, hg, gun, [-0.2, 0.01, 0.015], [0.075, 0.115, 0.125]);
-    rb(f, hg, gun, [0.2, 0.01, 0.015], [0.075, 0.115, 0.125]);
-    rb(f, hg, accent, [-0.24, 0.02, 0.0], [0.014, 0.036, 0.05], undefined, false);
-    rb(f, hg, steel, [-0.2, 0.02, 0.08], [0.05, 0.05, 0.02], undefined, false);
-    // Back plate and antenna.
-    rb(f, hg, gun, [0, 0.02, 0.225], [0.195, 0.175, 0.12]);
-    rb(f, hg, team, [0, 0.16, 0.19], [0.07, 0.035, 0.04], undefined, false);
-    cylY(f, hg, nozzle, 0.212, 0.2, 0.07, 0.009, 0.26, false);
-    f.part(hg, 'sphere', accent, [0.212, 0.335, 0.07], [0.018, 0.018, 0.018], undefined, false);
+    // Balaclava head and neck gaiter.
+    f.part(hg, 'sphere', undersuit, [0, 0.035, 0.005], [0.215, 0.235, 0.24]);
+    rb(f, hg, undersuit, [0, -0.055, -0.13], [0.15, 0.13, 0.14]);
+    rb(f, hg, undersuit, [0, -0.125, 0.0], [0.15, 0.10, 0.15], undefined, false);
+    // High-cut ballistic helmet with cover, rails, NVG shroud and team band.
+    f.part(hg, 'sphere', camo, [0, 0.105, 0.02], [0.25, 0.185, 0.265]);
+    rb(f, hg, camo, [0, 0.17, -0.185], [0.205, 0.072, 0.125], [0.3, 0, 0]);
+    rb(f, hg, olive, [-0.225, 0.075, 0.015], [0.042, 0.075, 0.22], [0, 0, -0.06]);
+    rb(f, hg, olive, [0.225, 0.075, 0.015], [0.042, 0.075, 0.22], [0, 0, 0.06]);
+    rb(f, hg, polymer, [0, 0.18, -0.245], [0.085, 0.08, 0.05], [0.16, 0, 0]);
+    rb(f, hg, tan, [0, 0.207, -0.274], [0.055, 0.042, 0.036], [0.3, 0, 0], false);
+    rb(f, hg, team, [0, 0.062, 0.278], [0.15, 0.033, 0.022], undefined, false);
+    rb(f, hg, team, [-0.237, 0.06, 0.145], [0.02, 0.033, 0.105], undefined, false);
+    rb(f, hg, team, [0.237, 0.06, 0.145], [0.02, 0.033, 0.105], undefined, false);
+    // Rear counterweight pouch and battery box.
+    rb(f, hg, olive, [0, 0.105, 0.272], [0.13, 0.11, 0.045], undefined, false);
+    rb(f, hg, polymer, [0, 0.11, 0.30], [0.065, 0.05, 0.018], undefined, false);
+    rb(f, hg, rubber, [0.075, 0.105, 0.335], [0.014, 0.014, 0.012], undefined, false);
+    // Ballistic goggles: dark wrap lens, polymer brow/nose frame and retention strap.
+    rb(f, hg, rubber, [0, 0.047, -0.222], [0.175, 0.05, 0.05], [0.06, 0, 0], false);
+    rb(f, hg, rubber, [-0.098, 0.045, -0.185], [0.062, 0.046, 0.072], [0.06, 0, -0.62], false);
+    rb(f, hg, rubber, [0.098, 0.045, -0.185], [0.062, 0.046, 0.072], [0.06, 0, 0.62], false);
+    rb(f, hg, polymer, [0, 0.079, -0.226], [0.18, 0.016, 0.04], [0.06, 0, 0], false);
+    rb(f, hg, polymer, [0, -0.008, -0.228], [0.125, 0.022, 0.036], [0.06, 0, 0], false);
+    rb(f, hg, rubber, [-0.2, 0.055, 0.03], [0.022, 0.034, 0.14], undefined, false);
+    rb(f, hg, rubber, [0.2, 0.055, 0.03], [0.022, 0.034, 0.14], undefined, false);
+    rb(f, hg, rubber, [0, 0.05, 0.22], [0.19, 0.03, 0.022], undefined, false);
+    // Electronic ear protection and boom microphone.
+    rb(f, hg, olive, [-0.205, -0.035, 0.005], [0.075, 0.115, 0.115]);
+    rb(f, hg, olive, [0.205, -0.035, 0.005], [0.075, 0.115, 0.115]);
+    rb(f, hg, rubber, [-0.242, -0.035, 0.005], [0.02, 0.078, 0.078], undefined, false);
+    rb(f, hg, rubber, [0.242, -0.035, 0.005], [0.02, 0.078, 0.078], undefined, false);
+    rb(f, hg, rubber, [0.145, -0.06, -0.11], [0.016, 0.016, 0.15], [0, 0.55, 0.12], false);
+    f.part(hg, 'sphere', rubber, [0.085, -0.085, -0.195], [0.024, 0.026, 0.03], undefined, false);
     mergeGroup(hg);
     this.body.add(this.head);
 
@@ -884,28 +1115,39 @@ export class PlayerModel {
     // ------------------------------------------------------------------
     for (const [arm, side] of [[this.armL, -1], [this.armR, 1]] as [THREE.Group, number][]) {
       arm.position.set(side * 0.355, 1.5, 0);
-      // Pauldron: compact pad with an angular top plate.
-      f.part(arm, 'sphere', dark, [side * 0.035, 0.012, 0], [0.112, 0.1, 0.128]);
-      rb(f, arm, gun, [side * 0.045, 0.082, 0], [0.2, 0.065, 0.25], [0, 0, -side * 0.2]);
-      rb(f, arm, steel, [side * 0.05, 0.118, -0.015], [0.12, 0.018, 0.2], [0, 0, -side * 0.2], false);
-      rb(f, arm, team, [side * 0.142, 0.018, -0.012], [0.026, 0.082, 0.17], [0, 0, -side * 0.14], false);
-      // Upper arm.
-      cp(f, arm, undersuit, [0, -0.17, 0], 0.135, 0.32);
-      rb(f, arm, dark, [side * 0.018, -0.175, 0], [0.145, 0.21, 0.16]);
-      rb(f, arm, team, [side * 0.092, -0.17, 0], [0.02, 0.16, 0.1], undefined, false);
-      // Elbow.
-      f.part(arm, 'sphere', gun, [0, -0.325, 0.012], [0.055, 0.052, 0.06]);
-      rb(f, arm, dark, [0, -0.33, 0.055], [0.105, 0.11, 0.065]);
-      // Forearm and gauntlet.
-      cp(f, arm, undersuit, [0, -0.49, 0], 0.13, 0.33);
-      rb(f, arm, dark, [0, -0.49, -0.01], [0.15, 0.25, 0.17]);
-      rb(f, arm, gun, [side * 0.062, -0.48, -0.012], [0.04, 0.2, 0.12]);
-      rb(f, arm, gun, [side * 0.078, -0.515, -0.02], [0.026, 0.09, 0.07], undefined, false);
-      rb(f, arm, accent, [side * 0.093, -0.5, -0.03], [0.01, 0.04, 0.035], undefined, false);
-      // Gloved hand.
-      f.part(arm, 'sphere', rubber, [0, -0.648, -0.012], [0.058, 0.064, 0.074]);
-      rb(f, arm, gun, [0, -0.63, -0.055], [0.08, 0.055, 0.055], undefined, false);
-      rb(f, arm, rubber, [side * -0.03, -0.66, -0.04], [0.038, 0.052, 0.055], undefined, false);
+      // Combat-shirt shoulder and upper sleeve with a team armband.
+      f.part(arm, 'sphere', apparel, [side * 0.012, 0.005, 0], [0.115, 0.108, 0.128]);
+      cp(f, arm, apparel, [0, -0.17, 0.0], 0.138, 0.33);
+      cylY(f, arm, team, 0, -0.105, 0, 0.072, 0.055, false);
+      if (side > 0) {
+        // Subdued US flag patch on the right shoulder (stars toward the front).
+        rb(f, arm, tan, [0.076, -0.175, 0.0], [0.014, 0.085, 0.065], undefined, false);
+        for (const yy of [-0.153, -0.176, -0.199]) {
+          rb(f, arm, olive, [0.085, yy, 0.002], [0.006, 0.013, 0.061], undefined, false);
+        }
+        rb(f, arm, undersuit, [0.09, -0.146, -0.017], [0.005, 0.028, 0.03], undefined, false);
+      } else {
+        // Team IR patch on the left shoulder with a subdued matte IR tab.
+        rb(f, arm, team, [-0.076, -0.175, 0.0], [0.014, 0.07, 0.06], undefined, false);
+        rb(f, arm, olive, [-0.085, -0.175, 0.0], [0.006, 0.018, 0.018], undefined, false);
+      }
+      // Sleeve elbow with a soft elbow pad.
+      f.part(arm, 'sphere', apparel, [0, -0.325, 0.01], [0.058, 0.055, 0.062]);
+      rb(f, arm, olive, [0, -0.325, 0.054], [0.10, 0.10, 0.06]);
+      // Forearm sleeve and glove cuff.
+      cp(f, arm, apparel, [0, -0.49, 0.0], 0.132, 0.33);
+      rb(f, arm, tan, [0, -0.61, -0.005], [0.108, 0.075, 0.115], undefined, false);
+      rb(f, arm, olive, [0, -0.635, -0.005], [0.115, 0.024, 0.12], undefined, false);
+      if (side < 0) {
+        // Left-wrist watch.
+        rb(f, arm, polymer, [-0.068, -0.565, 0.0], [0.022, 0.045, 0.07], undefined, false);
+        rb(f, arm, rubber, [-0.08, -0.565, -0.012], [0.01, 0.038, 0.04], undefined, false);
+      }
+      // Coyote tactical glove with padded back and rubber grip fingers.
+      f.part(arm, 'sphere', tan, [0, -0.655, -0.012], [0.06, 0.066, 0.076]);
+      rb(f, arm, olive, [0, -0.638, -0.055], [0.078, 0.05, 0.05]);
+      rb(f, arm, rubber, [0, -0.66, -0.074], [0.072, 0.028, 0.022], undefined, false);
+      rb(f, arm, rubber, [side * -0.028, -0.67, -0.04], [0.036, 0.052, 0.055], undefined, false);
       this.body.add(arm);
     }
     this.armL.rotation.set(this.armBaseL[0], this.armBaseL[1], this.armBaseL[2]);

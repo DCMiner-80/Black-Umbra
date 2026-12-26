@@ -1,10 +1,47 @@
-import type { GameSettings, MapTheme, WeaponId } from '../../shared/types';
+import type { GameSettings, MapCollider, MapTheme, Vec3, WeaponId } from '../../shared/types';
+import { TUNING_CONFIG } from '../../shared/tuning';
+import {
+  EnvironmentSampler,
+  OcclusionCache,
+  createEnvironmentResult,
+  createOcclusionResult,
+  createSpatialVoicePlan,
+  createWhizPlan,
+  isEnergyWeapon,
+  planSpatialVoice,
+  planWhiz,
+  type EnvironmentResult,
+  type OcclusionResult,
+  type SpatialVoicePlan,
+  type WhizPlan,
+} from './acoustics';
 
 type Bus = 'sfx' | 'music';
+
+interface SpatialChain {
+  input: GainNode;
+  filter: BiquadFilterNode;
+  gain: GainNode;
+  panner: StereoPannerNode;
+}
+
+const SPATIAL_CHAIN_COUNT = 16;
+const WHIZ_MIN_ALONG = 0.75;
+
+function clampNumber(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
 
 /**
  * Fully procedural WebAudio soundscape. No audio files are loaded.
  * AudioContext creation is delayed until the first user gesture.
+ *
+ * Spatial layer:
+ * - Throttled/cached raycast occlusion between emitters and the listener camera.
+ * - Pooled spatial voice chains: synth -> low-pass -> panner -> sfx bus (+ reverb send).
+ * - Procedural convolver reverb crossfaded between open canyon slapback and tight
+ *   metallic corridor tails by a throttled enclosure sampler.
+ * - Ballistic / plasma near-miss whiz cues driven by closest-approach geometry.
  */
 export class SoundSystem {
   private ctx: AudioContext | null = null;
@@ -12,6 +49,15 @@ export class SoundSystem {
   private sfxBus: GainNode | null = null;
   private musicBus: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
+  private reverbSend: GainNode | null = null;
+  private convOpen: ConvolverNode | null = null;
+  private convCorridor: ConvolverNode | null = null;
+  private wetOpenGain: GainNode | null = null;
+  private wetCorridorGain: GainNode | null = null;
+  private impulseOpen: AudioBuffer | null = null;
+  private impulseCorridor: AudioBuffer | null = null;
+  private spatialChains: SpatialChain[] = [];
+  private spatialCursor = 0;
   private noiseBuf: AudioBuffer | null = null;
   private settings: GameSettings;
   private muted = false;
@@ -21,6 +67,24 @@ export class SoundSystem {
   private urgent = false;
   private engine: { osc1: OscillatorNode; osc2: OscillatorNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
   private stepFlip = false;
+
+  // Spatial state (number fields only, updated every frame with zero allocations).
+  private colliders: MapCollider[] = [];
+  private halfSize = 40;
+  private worldReady = false;
+  private listenerReady = false;
+  private listenerX = 0;
+  private listenerY = 0;
+  private listenerZ = 0;
+  private listenerYaw = 0;
+  private lastWhizAt = -Infinity;
+  private lastEnvTargetAt = -Infinity;
+  private readonly occlusionCache = new OcclusionCache(64);
+  private readonly envSampler = new EnvironmentSampler();
+  private readonly occOut: OcclusionResult = createOcclusionResult();
+  private readonly envOut: EnvironmentResult = createEnvironmentResult();
+  private readonly voicePlan: SpatialVoicePlan = createSpatialVoicePlan();
+  private readonly whizPlan: WhizPlan = createWhizPlan();
 
   constructor(settings: GameSettings) {
     this.settings = { ...settings };
@@ -34,6 +98,30 @@ export class SoundSystem {
     return this.ctx !== null;
   }
 
+  // -------------------------------------------------------------------------
+  // Spatial world / listener API
+  // -------------------------------------------------------------------------
+
+  /** Store map colliders/bounds for occlusion and reverb rays. Called after world init. */
+  setAcousticWorld(colliders: MapCollider[], halfSize: number): void {
+    this.colliders = colliders;
+    this.halfSize = Number.isFinite(halfSize) && halfSize > 0 ? halfSize : 40;
+    this.worldReady = true;
+    this.occlusionCache.reset();
+    this.envSampler.reset();
+    this.lastEnvTargetAt = -Infinity;
+  }
+
+  /** Update listener (camera) pose. Stores plain numbers only. */
+  setListener(x: number, y: number, z: number, yaw: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(yaw)) return;
+    this.listenerX = x;
+    this.listenerY = y;
+    this.listenerZ = z;
+    this.listenerYaw = yaw;
+    this.listenerReady = true;
+  }
+
   /** Must be called from a click/keydown gesture. */
   ensure(): void {
     if (this.ctx) {
@@ -45,10 +133,12 @@ export class SoundSystem {
     try {
       const ctx = new Ctor();
       this.ctx = ctx;
+
+      const audioTune = TUNING_CONFIG.audio;
       const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -16;
+      comp.threshold.value = audioTune.compressorThresholdDb;
       comp.knee.value = 20;
-      comp.ratio.value = 5;
+      comp.ratio.value = Math.max(1, audioTune.compressorRatio);
       comp.attack.value = 0.004;
       comp.release.value = 0.18;
       comp.connect(ctx.destination);
@@ -73,11 +163,157 @@ export class SoundSystem {
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuf = buf;
 
+      this.buildSpatialGraph(ctx, sfx, master);
       this.applyGains();
       if (ctx.state === 'suspended') void ctx.resume();
+      // Sample the acoustic space right away so reverb settles before the first shot.
+      this.lastEnvTargetAt = -Infinity;
     } catch {
       this.ctx = null;
     }
+  }
+
+  private buildSpatialGraph(ctx: AudioContext, sfx: GainNode, master: GainNode): void {
+    // Pooled spatial voice chains.
+    this.spatialChains = [];
+    this.spatialCursor = 0;
+    for (let i = 0; i < SPATIAL_CHAIN_COUNT; i++) {
+      const input = ctx.createGain();
+      input.gain.value = 1;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = TUNING_CONFIG.audio.occlusion.openCutoffHz;
+      filter.Q.value = TUNING_CONFIG.audio.occlusion.filterQ;
+      const gain = ctx.createGain();
+      gain.gain.value = 1;
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = 0;
+      input.connect(filter);
+      filter.connect(gain);
+      gain.connect(panner);
+      panner.connect(sfx);
+      this.spatialChains.push({ input, filter, gain, panner });
+    }
+
+    // Procedural reverb: sfx send -> open/corridor convolvers -> crossfaded wet gains -> master.
+    try {
+      const send = ctx.createGain();
+      send.gain.value = 0.5;
+      sfx.connect(send);
+      this.reverbSend = send;
+
+      const bufOpen = this.buildImpulse(ctx, 'open');
+      const bufCorr = this.buildImpulse(ctx, 'corridor');
+      this.impulseOpen = bufOpen;
+      this.impulseCorridor = bufCorr;
+      if (!bufOpen || !bufCorr) return;
+
+      const convOpen = ctx.createConvolver();
+      convOpen.normalize = true;
+      convOpen.buffer = bufOpen;
+      const convCorr = ctx.createConvolver();
+      convCorr.normalize = true;
+      convCorr.buffer = bufCorr;
+      const wetOpen = ctx.createGain();
+      wetOpen.gain.value = 0.02;
+      const wetCorr = ctx.createGain();
+      wetCorr.gain.value = 0.0001;
+
+      send.connect(convOpen);
+      send.connect(convCorr);
+      convOpen.connect(wetOpen);
+      convCorr.connect(wetCorr);
+      wetOpen.connect(master);
+      wetCorr.connect(master);
+
+      this.convOpen = convOpen;
+      this.convCorridor = convCorr;
+      this.wetOpenGain = wetOpen;
+      this.wetCorridorGain = wetCorr;
+    } catch {
+      // Reverb is optional. Spatial dry voices continue to work without it.
+      this.convOpen = null;
+      this.convCorridor = null;
+      this.wetOpenGain = null;
+      this.wetCorridorGain = null;
+    }
+  }
+
+  /**
+   * Build a procedural stereo impulse response. Both buffers are allocated once
+   * on ensure(); updateAcoustics only crossfades their wet gains.
+   */
+  private buildImpulse(ctx: AudioContext, kind: 'open' | 'corridor'): AudioBuffer | null {
+    const rev = TUNING_CONFIG.audio.reverb;
+    const sr = ctx.sampleRate;
+    const seconds = kind === 'corridor'
+      ? clampNumber(rev.corridorDecay, 0.35, 3.5)
+      : clampNumber(rev.openDecay, 0.25, 2.5);
+    const cutoff = kind === 'corridor'
+      ? clampNumber(rev.corridorCutoffHz, 250, sr * 0.42)
+      : clampNumber(rev.openCutoffHz, 400, sr * 0.42);
+    const length = Math.max(1, Math.floor(sr * seconds));
+    const buffer = ctx.createBuffer(2, length, sr);
+    const lpCoeff = Math.exp((-2 * Math.PI * cutoff) / sr);
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      if (kind === 'corridor') {
+        // Dense, dark tail with metallic flutter taps.
+        let lp = 0;
+        for (let i = 0; i < length; i++) {
+          const p = i / length;
+          const n = Math.random() * 2 - 1;
+          lp = n * (1 - lpCoeff) + lp * lpCoeff;
+          const env = Math.pow(1 - p, 1.9) * Math.exp(-p * 2.2);
+          data[i] = lp * env * 0.72;
+        }
+        const flutter = [0.011, 0.023, 0.037, 0.055, 0.079, 0.113];
+        for (let k = 0; k < flutter.length; k++) {
+          const start = Math.floor((flutter[k] + ch * 0.0017) * sr);
+          const width = Math.max(4, Math.floor(sr * 0.004));
+          const amp = 0.55 / (1 + k * 0.85);
+          for (let j = 0; j < width && start + j < length; j++) {
+            const e = 1 - j / width;
+            data[start + j] += (Math.random() * 2 - 1) * amp * e * e;
+          }
+        }
+      } else {
+        // Open canyon: mostly dry, a few distinct slapback echoes plus a faint tail.
+        let lp = 0;
+        for (let i = 0; i < length; i++) {
+          const p = i / length;
+          const n = Math.random() * 2 - 1;
+          lp = n * (1 - lpCoeff) + lp * lpCoeff;
+          data[i] = lp * Math.pow(1 - p, 2.6) * 0.11;
+        }
+        const echoes = [0.095, 0.19, 0.31, 0.47, 0.68];
+        for (let k = 0; k < echoes.length; k++) {
+          const start = Math.floor((echoes[k] + ch * 0.017 + k * 0.004) * sr);
+          if (start >= length) continue;
+          const width = Math.max(8, Math.floor(sr * (0.035 + k * 0.01)));
+          const amp = 0.52 / (1 + k * 0.9);
+          let slapLp = 0;
+          for (let j = 0; j < width && start + j < length; j++) {
+            const e = Math.pow(1 - j / width, 2.2);
+            const n = (Math.random() * 2 - 1) * 0.7 + (Math.random() < 0.12 ? 0.4 : 0);
+            slapLp = n * (1 - lpCoeff * 3) + slapLp * (lpCoeff * 3);
+            data[start + j] += slapLp * amp * e;
+          }
+        }
+      }
+      // Normalise peaks conservatively so wet crossfades never clip the compressor.
+      let peak = 0;
+      for (let i = 0; i < length; i++) {
+        const a = Math.abs(data[i]);
+        if (a > peak) peak = a;
+      }
+      if (peak > 0.98) {
+        const scale = 0.98 / peak;
+        for (let i = 0; i < length; i++) data[i] *= scale;
+      }
+    }
+    return buffer;
   }
 
   resume(): void {
@@ -115,7 +351,11 @@ export class SoundSystem {
   private canPlay(priority = false): boolean {
     if (!this.ctx || this.muted) return false;
     if (this.ctx.state === 'suspended') void this.ctx.resume();
-    if (!priority && this.voices > 34) return false;
+    const audioTune = TUNING_CONFIG.audio;
+    const maxVoices = Math.max(4, Math.round(audioTune.maxVoices));
+    const priorityLimit = Math.max(maxVoices, Math.round(audioTune.priorityVoiceLimit));
+    if (!priority && this.voices >= maxVoices) return false;
+    if (priority && this.voices >= priorityLimit) return false;
     return true;
   }
 
@@ -127,7 +367,7 @@ export class SoundSystem {
   }
 
   // -------------------------------------------------------------------------
-  // Low level synth helpers
+  // Low level synth helpers. `dest` optionally routes into a spatial voice chain.
   // -------------------------------------------------------------------------
 
   private tone(
@@ -139,9 +379,10 @@ export class SoundSystem {
     delay = 0,
     bus: Bus = 'sfx',
     lp?: number,
+    dest?: AudioNode,
   ): void {
     const ctx = this.ctx;
-    const out = this.bus(bus);
+    const out: AudioNode | null = dest ?? this.bus(bus);
     if (!ctx || !out) return;
     const t0 = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
@@ -176,9 +417,10 @@ export class SoundSystem {
     q = 1,
     delay = 0,
     bus: Bus = 'sfx',
+    dest?: AudioNode,
   ): void {
     const ctx = this.ctx;
-    const out = this.bus(bus);
+    const out: AudioNode | null = dest ?? this.bus(bus);
     if (!ctx || !out || !this.noiseBuf) return;
     const t0 = ctx.currentTime + delay;
     const src = ctx.createBufferSource();
@@ -204,60 +446,158 @@ export class SoundSystem {
     this.noteEnded(dur + delay);
   }
 
+  private routeNoise(dest: AudioNode | null, dur: number, gainVal: number, filterType: BiquadFilterType, f0: number, f1: number, q = 1, delay = 0): void {
+    this.noise(dur, gainVal, filterType, f0, f1, q, delay, 'sfx', dest ?? undefined);
+  }
+
+  private routeTone(dest: AudioNode | null, type: OscillatorType, f0: number, f1: number, dur: number, gainVal: number, delay = 0, lp?: number): void {
+    this.tone(type, f0, f1, dur, gainVal, delay, 'sfx', lp, dest ?? undefined);
+  }
+
+  // -------------------------------------------------------------------------
+  // Spatial routing
+  // -------------------------------------------------------------------------
+
+  /**
+   * Borrow the next pooled spatial chain and configure its filter, gain and pan.
+   * Returns null when audio has not been unlocked yet.
+   */
+  private acquireSpatialChain(cutoffHz: number, pan: number, cutoffSmooth = 0.018): SpatialChain | null {
+    const ctx = this.ctx;
+    if (!ctx || this.spatialChains.length === 0) return null;
+    const chain = this.spatialChains[this.spatialCursor];
+    this.spatialCursor = (this.spatialCursor + 1) % this.spatialChains.length;
+    const t = ctx.currentTime;
+    const occ = TUNING_CONFIG.audio.occlusion;
+    const cutoff = clampNumber(Number.isFinite(cutoffHz) ? cutoffHz : occ.openCutoffHz, occ.minCutoffHz, occ.maxCutoffHz);
+    chain.filter.Q.setTargetAtTime(Math.max(0.1, occ.filterQ), t, 0.02);
+    chain.filter.frequency.cancelScheduledValues(t);
+    chain.filter.frequency.setTargetAtTime(cutoff, t, Math.max(0.004, cutoffSmooth));
+    chain.gain.gain.cancelScheduledValues(t);
+    chain.gain.gain.setTargetAtTime(1, t, 0.01);
+    chain.panner.pan.cancelScheduledValues(t);
+    chain.panner.pan.setTargetAtTime(clampNumber(pan, -1, 1), t, 0.014);
+    return chain;
+  }
+
+  /** Cached occlusion for an emitter -> listener path. Zero allocations. */
+  private occlude(ox: number, oy: number, oz: number, nowMs: number): OcclusionResult {
+    const now = Number.isFinite(nowMs) ? nowMs : 0;
+    return this.occlusionCache.query(
+      ox, oy, oz,
+      this.listenerX, this.listenerY, this.listenerZ,
+      this.colliders, this.halfSize, now, this.occOut,
+    );
+  }
+
+  /**
+   * Called once per frame. Only samples the enclosure (bounded ray fan) when
+   * reverb.rayIntervalMs has elapsed, then smoothly re-targets the two wet gains.
+   * Allocation-free hot path.
+   */
+  updateAcoustics(dt: number, nowMs: number): void {
+    void dt;
+    const ctx = this.ctx;
+    if (!ctx || !this.worldReady || !this.listenerReady) return;
+    const now = Number.isFinite(nowMs) ? nowMs : 0;
+    const sampled = this.envSampler.update(
+      this.listenerX, this.listenerY, this.listenerZ,
+      this.colliders, this.halfSize, now, this.envOut,
+    );
+    if (!sampled) return;
+    const rev = TUNING_CONFIG.audio.reverb;
+    const tau = 1 / Math.max(0.25, rev.blendSpeed);
+    const t = ctx.currentTime;
+    if (this.wetOpenGain) this.wetOpenGain.gain.setTargetAtTime(clampNumber(this.envOut.wetOpen, 0, 1.5), t, tau);
+    if (this.wetCorridorGain) this.wetCorridorGain.gain.setTargetAtTime(clampNumber(this.envOut.wetCorridor, 0, 1.5), t, tau);
+    this.lastEnvTargetAt = now;
+  }
+
   // -------------------------------------------------------------------------
   // Game sounds
   // -------------------------------------------------------------------------
 
+  /** Direct gunfire (compatibility path + local shots). */
   shot(weapon: WeaponId, local: boolean, volume = 1): void {
     if (!this.canPlay()) return;
-    const v = (local ? 1 : 0.62) * volume;
+    const v = Math.max(0.0002, (local ? 1 : 0.62) * volume);
+    this.synthShot(weapon, v, null);
+  }
+
+  /**
+   * Spatialized gunfire. Local shots bypass occlusion and stay centered at full
+   * level. Remote shots use cached occlusion rays, distance rolloff and stereo pan.
+   */
+  shotAt(weapon: WeaponId, local: boolean, origin: Vec3, nowMs: number): void {
+    if (local) {
+      this.shot(weapon, true, 1);
+      return;
+    }
+    if (!this.ctx || !this.canPlay()) return;
+    if (!this.worldReady || !this.listenerReady) {
+      this.shot(weapon, false, 1);
+      return;
+    }
+    if (!origin || origin.length < 3) return;
+    const ox = origin[0];
+    const oy = origin[1];
+    const oz = origin[2];
+    const occ = this.occlude(ox, oy, oz, nowMs);
+    const plan = planSpatialVoice(ox, oy, oz, this.listenerX, this.listenerY, this.listenerZ, this.listenerYaw, occ, this.voicePlan);
+    if (plan.gain < 0.012) return;
+    const chain = this.acquireSpatialChain(plan.cutoffHz, plan.pan, occ.occluded ? 0.012 : 0.02);
+    const v = clampNumber(plan.gain * 0.92, 0.04, 0.95);
+    this.synthShot(weapon, v, chain ? chain.input : null);
+  }
+
+  private synthShot(weapon: WeaponId, v: number, dest: AudioNode | null): void {
     switch (weapon) {
       case 'pulse': {
         for (let i = 0; i < 3; i++) {
           const d = i * 0.058;
-          this.noise(0.075, 0.34 * v, 'bandpass', 1900 - i * 160, 900, 1.1, d);
-          this.tone('triangle', 210 - i * 18, 72, 0.085, 0.2 * v, d);
-          this.tone('square', 1350, 640, 0.024, 0.045 * v, d);
+          this.routeNoise(dest, 0.075, 0.34 * v, 'bandpass', 1900 - i * 160, 900, 1.1, d);
+          this.routeTone(dest, 'triangle', 210 - i * 18, 72, 0.085, 0.2 * v, d);
+          this.routeTone(dest, 'square', 1350, 640, 0.024, 0.045 * v, d);
         }
-        this.tone('sine', 90, 48, 0.14, 0.22 * v);
+        this.routeTone(dest, 'sine', 90, 48, 0.14, 0.22 * v);
         break;
       }
       case 'sidearm': {
-        this.noise(0.07, 0.36 * v, 'bandpass', 2500, 1100, 1.3);
-        this.tone('square', 320, 95, 0.065, 0.16 * v);
-        this.tone('sine', 120, 55, 0.12, 0.2 * v);
+        this.routeNoise(dest, 0.07, 0.36 * v, 'bandpass', 2500, 1100, 1.3);
+        this.routeTone(dest, 'square', 320, 95, 0.065, 0.16 * v);
+        this.routeTone(dest, 'sine', 120, 55, 0.12, 0.2 * v);
         break;
       }
       case 'shotgun': {
-        this.noise(0.24, 0.6 * v, 'lowpass', 1700, 260, 0.8);
-        this.noise(0.06, 0.35 * v, 'highpass', 1600, 900, 0.8);
-        this.tone('sine', 120, 36, 0.24, 0.5 * v);
+        this.routeNoise(dest, 0.24, 0.6 * v, 'lowpass', 1700, 260, 0.8);
+        this.routeNoise(dest, 0.06, 0.35 * v, 'highpass', 1600, 900, 0.8);
+        this.routeTone(dest, 'sine', 120, 36, 0.24, 0.5 * v);
         break;
       }
       case 'sniper': {
-        this.noise(0.32, 0.55 * v, 'highpass', 700, 500, 0.7);
-        this.noise(0.18, 0.35 * v, 'bandpass', 2800, 600, 0.9);
-        this.tone('sawtooth', 560, 62, 0.17, 0.28 * v);
-        this.tone('sine', 95, 40, 0.3, 0.4 * v);
-        this.noise(0.25, 0.15 * v, 'bandpass', 1200, 400, 0.6, 0.13);
+        this.routeNoise(dest, 0.32, 0.55 * v, 'highpass', 700, 500, 0.7);
+        this.routeNoise(dest, 0.18, 0.35 * v, 'bandpass', 2800, 600, 0.9);
+        this.routeTone(dest, 'sawtooth', 560, 62, 0.17, 0.28 * v);
+        this.routeTone(dest, 'sine', 95, 40, 0.3, 0.4 * v);
+        this.routeNoise(dest, 0.25, 0.15 * v, 'bandpass', 1200, 400, 0.6, 0.13);
         break;
       }
       case 'rocket': {
-        this.noise(0.55, 0.42 * v, 'bandpass', 280, 1400, 0.8);
-        this.tone('sawtooth', 74, 240, 0.36, 0.24 * v);
-        this.noise(0.35, 0.25 * v, 'lowpass', 500, 130, 0.7, 0.06);
+        this.routeNoise(dest, 0.55, 0.42 * v, 'bandpass', 280, 1400, 0.8);
+        this.routeTone(dest, 'sawtooth', 74, 240, 0.36, 0.24 * v);
+        this.routeNoise(dest, 0.35, 0.25 * v, 'lowpass', 500, 130, 0.7, 0.06);
         break;
       }
       case 'voidblade': {
-        this.tone('sawtooth', 170, 680, 0.13, 0.13 * v);
-        this.tone('sine', 520, 240, 0.16, 0.08 * v);
-        this.noise(0.11, 0.18 * v, 'highpass', 2200, 3400, 0.9);
+        this.routeTone(dest, 'sawtooth', 170, 680, 0.13, 0.13 * v);
+        this.routeTone(dest, 'sine', 520, 240, 0.16, 0.08 * v);
+        this.routeNoise(dest, 0.11, 0.18 * v, 'highpass', 2200, 3400, 0.9);
         break;
       }
       case 'turret': {
-        this.noise(0.055, 0.3 * v, 'bandpass', 950, 520, 1.2);
-        this.tone('square', 150, 70, 0.065, 0.15 * v);
-        this.tone('sine', 88, 44, 0.1, 0.18 * v);
+        this.routeNoise(dest, 0.055, 0.3 * v, 'bandpass', 950, 520, 1.2);
+        this.routeTone(dest, 'square', 150, 70, 0.065, 0.15 * v);
+        this.routeTone(dest, 'sine', 88, 44, 0.1, 0.18 * v);
         break;
       }
     }
@@ -317,13 +657,85 @@ export class SoundSystem {
     this.noise(0.1, 0.22, 'lowpass', 520, 180, 1);
   }
 
+  /** Direct explosion (compatibility path). */
   explosion(volume = 1): void {
     if (!this.canPlay(true)) return;
     const v = Math.max(0.12, Math.min(1, volume));
-    this.noise(0.7, 0.72 * v, 'lowpass', 1000, 70, 0.6);
-    this.noise(0.14, 0.4 * v, 'bandpass', 2400, 700, 0.7);
-    this.tone('sine', 92, 26, 0.6, 0.6 * v);
-    this.tone('sawtooth', 140, 42, 0.24, 0.18 * v);
+    this.synthExplosion(v, null);
+  }
+
+  /** Spatialized explosion with cached occlusion and distance rolloff (priority voice). */
+  explosionAt(x: number, y: number, z: number, nowMs: number): void {
+    if (!this.ctx) return;
+    if (!this.worldReady || !this.listenerReady) {
+      this.explosion(1);
+      return;
+    }
+    if (!this.canPlay(true)) return;
+    const occ = this.occlude(x, y, z, nowMs);
+    const plan = planSpatialVoice(x, y, z, this.listenerX, this.listenerY, this.listenerZ, this.listenerYaw, occ, this.voicePlan);
+    const chain = this.acquireSpatialChain(plan.cutoffHz, plan.pan, occ.occluded ? 0.015 : 0.03);
+    const v = clampNumber(plan.gain * 1.25, 0.08, 1.15);
+    this.synthExplosion(v, chain ? chain.input : null);
+  }
+
+  private synthExplosion(v: number, dest: AudioNode | null): void {
+    this.routeNoise(dest, 0.7, 0.72 * v, 'lowpass', 1000, 70, 0.6);
+    this.routeNoise(dest, 0.14, 0.4 * v, 'bandpass', 2400, 700, 0.7);
+    this.routeTone(dest, 'sine', 92, 26, 0.6, 0.6 * v);
+    this.routeTone(dest, 'sawtooth', 140, 42, 0.24, 0.18 * v);
+  }
+
+  /**
+   * Supersonic bullet crack / plasma sizzle when an enemy round passes close to
+   * the listener. Closest-approach test is pure; panned to the miss side. Whiz
+   * cues bypass wall occlusion but run through a low-pass set by whiz.lowpassHz.
+   */
+  bulletWhiz(origin: Vec3, dir: Vec3, weapon: WeaponId, local: boolean, nowMs: number): void {
+    if (local || weapon === 'rocket' || weapon === 'voidblade') return;
+    const ctx = this.ctx;
+    if (!ctx || this.muted) return;
+    if (!this.listenerReady) return;
+    const whiz = TUNING_CONFIG.audio.whiz;
+    if (!whiz.enabled) return;
+    const now = Number.isFinite(nowMs) ? nowMs : 0;
+    if (now - this.lastWhizAt < Math.max(0, whiz.cooldownMs)) return;
+    if (!origin || origin.length < 3 || !dir || dir.length < 3) return;
+
+    const energy = isEnergyWeapon(weapon);
+    const wt = TUNING_CONFIG.weapons[weapon];
+    const speed = wt && wt.tracerSpeed > 0 ? wt.tracerSpeed : 300;
+    if (speed < whiz.minSpeed) return;
+    const radius = Math.max(0.5, whiz.radius * (energy ? Math.max(0.25, whiz.plasmaRadiusMultiplier) : 1));
+
+    const plan = planWhiz(
+      origin[0], origin[1], origin[2],
+      dir[0], dir[1], dir[2],
+      this.listenerX, this.listenerY, this.listenerZ,
+      this.listenerYaw, radius, this.whizPlan,
+    );
+    if (!plan.hit || plan.along < WHIZ_MIN_ALONG) return;
+    if (this.voices >= Math.round(TUNING_CONFIG.audio.maxVoices)) return;
+    if (ctx.state === 'suspended') void ctx.resume();
+
+    this.lastWhizAt = now;
+    const chain = this.acquireSpatialChain(whiz.lowpassHz, plan.pan, 0.004);
+    const dest = chain ? chain.input : null;
+    if (energy) {
+      const g = Math.max(0.02, whiz.sizzleGain);
+      // Plasma sizzle: fast crack + sweeping band-passed energy burn + short whine.
+      this.routeNoise(dest, 0.042, 0.34 * g, 'highpass', 3200, 4200, 0.9);
+      this.routeNoise(dest, 0.15, 0.5 * g, 'bandpass', 1800, 4300, 2.4, 0.012);
+      this.routeTone(dest, 'sawtooth', 2600, 880, 0.13, 0.16 * g, 0.012);
+      this.routeNoise(dest, 0.06, 0.22 * g, 'bandpass', 2400, 1500, 2.8, 0.085);
+    } else {
+      const g = Math.max(0.02, whiz.crackGain);
+      // Supersonic crack: very short transient, pitch-dropping snap and a small thump.
+      this.routeNoise(dest, 0.03, 0.52 * g, 'highpass', 3600, 2800, 0.8);
+      this.routeNoise(dest, 0.055, 0.34 * g, 'bandpass', 1900, 700, 1.1, 0.006);
+      this.routeTone(dest, 'triangle', 1900, 520, 0.052, 0.28 * g, 0.004);
+      this.routeNoise(dest, 0.085, 0.2 * g, 'lowpass', 420, 160, 0.9, 0.012);
+    }
   }
 
   pickup(): void {
@@ -610,6 +1022,30 @@ export class SoundSystem {
     this.stopMusic();
     this.engine = null;
     try {
+      for (const chain of this.spatialChains) {
+        chain.input.disconnect();
+        chain.filter.disconnect();
+        chain.gain.disconnect();
+        chain.panner.disconnect();
+      }
+      this.spatialChains.length = 0;
+      this.reverbSend?.disconnect();
+      this.convOpen?.disconnect();
+      this.convCorridor?.disconnect();
+      this.wetOpenGain?.disconnect();
+      this.wetCorridorGain?.disconnect();
+    } catch {
+      // Ignore.
+    }
+    this.spatialChains = [];
+    this.reverbSend = null;
+    this.convOpen = null;
+    this.convCorridor = null;
+    this.wetOpenGain = null;
+    this.wetCorridorGain = null;
+    this.impulseOpen = null;
+    this.impulseCorridor = null;
+    try {
       this.compressor?.disconnect();
       this.sfxBus?.disconnect();
       this.musicBus?.disconnect();
@@ -619,5 +1055,10 @@ export class SoundSystem {
     }
     this.ctx = null;
     this.noiseBuf = null;
+    this.worldReady = false;
+    this.listenerReady = false;
+    this.occlusionCache.reset();
+    this.envSampler.reset();
+    this.lastWhizAt = -Infinity;
   }
 }

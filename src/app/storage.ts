@@ -1,6 +1,7 @@
 import type { ForgeDesign, GameSettings, PlayerProfile, Quality } from '../../shared/types';
 import { DEFAULT_SETTINGS } from '../../shared/types';
 import { ARMOR_COLORS, EMBLEMS } from '../../shared/weapons';
+import { TUNING_CONFIG } from '../../shared/tuning';
 import type { CareerData } from './progression';
 import { EMPTY_CAREER } from './progression';
 
@@ -89,7 +90,7 @@ export function loadSettings(): GameSettings {
   const bool = (value: unknown, fallback: boolean) => (typeof value === 'boolean' ? value : fallback);
   return {
     sensitivity: clampNumber(raw.sensitivity, 0.3, 2.5, DEFAULT_SETTINGS.sensitivity),
-    fov: Math.round(clampNumber(raw.fov, 75, 110, DEFAULT_SETTINGS.fov)),
+    fov: Math.round(clampNumber(raw.fov, TUNING_CONFIG.player.minFov, TUNING_CONFIG.player.maxFov, TUNING_CONFIG.player.defaultFov)),
     masterVolume: clampNumber(raw.masterVolume, 0, 1, DEFAULT_SETTINGS.masterVolume),
     sfxVolume: clampNumber(raw.sfxVolume, 0, 1, DEFAULT_SETTINGS.sfxVolume),
     musicVolume: clampNumber(raw.musicVolume, 0, 1, DEFAULT_SETTINGS.musicVolume),

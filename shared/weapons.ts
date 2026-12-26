@@ -9,25 +9,30 @@ import type {
   WeaponDef,
   WeaponId,
 } from './types';
+import { TUNING_CONFIG } from './tuning';
 
-export const PLAYER_RADIUS = 0.42;
-export const PLAYER_HEIGHT = 1.8;
-export const PLAYER_EYE = 1.62;
-export const CROUCH_EYE = 1.05;
-export const MAX_SHIELD = 70;
-export const MAX_HEALTH = 70;
-export const OVERSHIELD_EXTRA = 70;
-export const OVERSHIELD_DURATION = 25_000;
-export const MOVE_SPEED = 7.0;
-export const CROUCH_SPEED = 4.2;
-export const GRAVITY = 23;
-export const JUMP_SPEED = 8.2;
-export const RESPAWN_TIME = 5_000;
-export const SPAWN_PROTECTION_MS = 2_200;
+// Legacy named exports stay for existing imports. They are seeded from the
+// central tuning module, which is the single source of truth for live tuning.
+const MOVE = TUNING_CONFIG.movement;
+const SHIELD = TUNING_CONFIG.shields;
+
+export const PLAYER_RADIUS = MOVE.playerRadius;
+export const PLAYER_HEIGHT = MOVE.playerHeight;
+export const PLAYER_EYE = MOVE.playerEye;
+export const CROUCH_EYE = MOVE.crouchEye;
+export const MAX_SHIELD = SHIELD.maxShield;
+export const MAX_HEALTH = SHIELD.maxHealth;
+export const OVERSHIELD_EXTRA = SHIELD.overshieldExtra;
+export const OVERSHIELD_DURATION = SHIELD.overshieldDurationMs;
+export const MOVE_SPEED = MOVE.walkSpeed;
+export const CROUCH_SPEED = MOVE.crouchSpeed;
+export const GRAVITY = MOVE.gravity;
+export const JUMP_SPEED = MOVE.jumpSpeed;
+export const RESPAWN_TIME = SHIELD.respawnMs;
+export const SPAWN_PROTECTION_MS = SHIELD.spawnProtectionMs;
 export const COUNTDOWN_MS = 4_000;
 export const TICK_RATE = 30;
 export const SNAPSHOT_RATE = 20;
-export const MAX_GRENADES_PER_TYPE = 2;
 export const INTERACT_RANGE = 3.2;
 export const PICKUP_RADIUS = 1.6;
 export const FLAG_PICKUP_RADIUS = 1.6;
@@ -67,7 +72,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     shortName: 'PULSE',
     role: 'Burst rifle',
     description: 'Three-round burst rifle. Accurate at mid range. Land a headshot after the shield breaks.',
-    damage: 12,
+    damage: 11,
     headshotMultiplier: 2.25,
     pellets: 1,
     fireRate: 2.7,
@@ -77,7 +82,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     range: 85,
     spreadHip: 0.012,
     spreadZoom: 0.003,
-    zoomFov: 52,
+    zoomFov: TUNING_CONFIG.weapons.pulse.zoomFov,
     projectileSpeed: 0,
     explosionRadius: 0,
     meleeRange: 2.7,
@@ -103,7 +108,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     range: 60,
     spreadHip: 0.018,
     spreadZoom: 0.006,
-    zoomFov: 58,
+    zoomFov: TUNING_CONFIG.weapons.sidearm.zoomFov,
     projectileSpeed: 0,
     explosionRadius: 0,
     meleeRange: 2.7,
@@ -129,7 +134,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     range: 18,
     spreadHip: 0.07,
     spreadZoom: 0.05,
-    zoomFov: 70,
+    zoomFov: TUNING_CONFIG.weapons.shotgun.zoomFov,
     projectileSpeed: 0,
     explosionRadius: 0,
     meleeRange: 2.7,
@@ -155,7 +160,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     range: 160,
     spreadHip: 0.05,
     spreadZoom: 0.0,
-    zoomFov: 22,
+    zoomFov: TUNING_CONFIG.weapons.sniper.zoomFov,
     projectileSpeed: 0,
     explosionRadius: 0,
     meleeRange: 2.7,
@@ -181,7 +186,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     range: 120,
     spreadHip: 0.005,
     spreadZoom: 0.0,
-    zoomFov: 55,
+    zoomFov: TUNING_CONFIG.weapons.rocket.zoomFov,
     projectileSpeed: 36,
     explosionRadius: 5.6,
     meleeRange: 2.7,
@@ -207,7 +212,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     range: 4.2,
     spreadHip: 0,
     spreadZoom: 0,
-    zoomFov: 92,
+    zoomFov: TUNING_CONFIG.weapons.voidblade.zoomFov,
     projectileSpeed: 0,
     explosionRadius: 0,
     meleeRange: 4.2,
@@ -233,7 +238,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     range: 90,
     spreadHip: 0.018,
     spreadZoom: 0.006,
-    zoomFov: 60,
+    zoomFov: TUNING_CONFIG.weapons.turret.zoomFov,
     projectileSpeed: 0,
     explosionRadius: 0,
     meleeRange: 0,

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { GameSnapshot, ProjectileSnapshot, Team } from '../../shared/types';
 import { TEAM_COLORS, WEAPONS } from '../../shared/weapons';
 import type { ModelFactory } from './models';
+import { TUNING_CONFIG } from '../../shared/tuning';
 
 // ===========================================================================
 // Temp objects (module-scoped to keep hot paths allocation free)
@@ -565,9 +566,10 @@ class LightPool {
     this.cursor = (this.cursor + 1) % this.slots.length;
     slot.light.position.set(x, y, z);
     slot.light.color.set(color);
+    const scale = Math.max(0, TUNING_CONFIG.pbr.dynamicLightScale);
     slot.light.distance = distance;
-    slot.light.intensity = intensity;
-    slot.base = intensity;
+    slot.light.intensity = intensity * scale;
+    slot.base = intensity * scale;
     slot.until = performance.now() + dur * 1000;
     slot.dur = Math.max(0.01, dur);
   }
@@ -661,7 +663,9 @@ interface BubbleView {
 
 interface ProjectileView {
   group: THREE.Group;
-  kind: 'rocket' | 'frag' | 'plasma';
+  kind: 'rocket' | 'frag' | 'plasma' | 'bolt';
+  /** True for high-velocity sniper rounds: elongated slug, no gravity. */
+  isBolt: boolean;
   serverX: number;
   serverY: number;
   serverZ: number;
@@ -1518,7 +1522,12 @@ export class FxSystem {
       group.add(sprite);
     };
 
-    if (p.kind === 'rocket') {
+    if (p.kind === 'bolt') {
+      // High-velocity sniper slug: a white-hot core with a cyan plasma sheath.
+      f.part(group, 'cylinder', f.accent('#9fefff', 3.0), [0, 0, 0.1], [0.028, 1.05, 0.028], [Math.PI / 2, 0, 0], false);
+      f.part(group, 'cone', f.accent('#e8fbff', 3.4), [0, 0, -0.62], [0.055, 0.26, 0.055], [-Math.PI / 2, 0, 0], false);
+      addGlow('#b7f2ff', 2.8, 0.72, [0, 0, 0.12]);
+    } else if (p.kind === 'rocket') {
       const dark = f.mat('dark');
       const light = f.mat('light');
       f.part(group, 'cylinder', light, [0, 0, 0], [0.07, 0.5, 0.07], [Math.PI / 2, 0, 0], false);
@@ -1540,6 +1549,7 @@ export class FxSystem {
     return {
       group,
       kind: p.kind,
+      isBolt: p.kind === 'bolt',
       serverX: p.x,
       serverY: p.y,
       serverZ: p.z,
@@ -1729,12 +1739,32 @@ export class FxSystem {
     for (const v of this.projectiles.values()) {
       const t = Math.min(0.28, (nowPerf - v.recvPerf) / 1000);
       let ty = v.serverY + v.vy * t;
-      if (v.kind !== 'rocket') ty -= 0.5 * 23 * t * t;
+      // Rockets and sniper bolts fly flat; grenades arc under gravity.
+      if (v.kind !== 'rocket' && !v.isBolt) ty -= 0.5 * 23 * t * t;
       _v1.set(v.serverX + v.vx * t, ty, v.serverZ + v.vz * t);
       v.smooth.lerp(_v1, 1 - Math.exp(-28 * step));
       v.group.position.copy(v.smooth);
 
-      if (v.kind === 'rocket') {
+      if (v.isBolt) {
+        // Orient the slug along its velocity, stretch the glow and pulse dynamic light.
+        _v2.set(v.vx, v.vy, v.vz);
+        const speedSq = _v2.lengthSq();
+        if (speedSq > 1) {
+          _v2.multiplyScalar(1 / Math.sqrt(speedSq));
+          _q.setFromUnitVectors(_fwd, _v2);
+          v.group.quaternion.slerp(_q, 0.62);
+          v.group.scale.set(1, 1, Math.min(2.4, 0.75 + Math.sqrt(speedSq) / 420));
+        }
+        if (v.sprite) {
+          const pulse = 1 + 0.14 * Math.sin(this.time * 34 + v.spin);
+          v.sprite.scale.set(0.72 * pulse, 0.72 * pulse, 1);
+        }
+        v.lightTimer -= step;
+        if (v.lightTimer <= 0 && this.projectiles.size <= 24) {
+          v.lightTimer = 0.055;
+          this.lightPool.flash(v.smooth.x, v.smooth.y, v.smooth.z, '#9fefff', 10, 8, 0.09);
+        }
+      } else if (v.kind === 'rocket') {
         _v2.set(v.vx, v.vy, v.vz);
         if (_v2.lengthSq() > 0.01) {
           _v2.normalize();

@@ -5,7 +5,10 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { TUNING_CONFIG, onTuningChange } from '../../shared/tuning';
 import type { MapTheme, Quality } from '../../shared/types';
+import { resolveRenderProfile } from './pbr/renderQuality';
 
 export interface PostFXOptions {
   quality: Quality;
@@ -22,44 +25,19 @@ export interface PostFXFrame {
   damage?: number;
   /** 0..1 speed / boost feel. */
   speed?: number;
+  /** 0..1 impulse from energy-shield impacts on the local player. */
+  shieldHit?: number;
+  /** 0..1 impulse from a shield break on the local player. */
+  shieldBreak?: number;
+  /** 0..1 EMP / explosion distortion impulse. */
+  emp?: number;
+  /** -1..1 directional camera punch along screen X / Y. */
+  hitPunchX?: number;
+  hitPunchY?: number;
 }
 
-interface GradeTuning {
-  bloomStrength: number;
-  bloomRadius: number;
-  bloomThreshold: number;
-  grain: number;
-  vignette: number;
-  chroma: number;
-  contrast: number;
-  saturation: number;
-  grade: number;
-}
-
-const TUNING: Record<Exclude<Quality, 'low'>, GradeTuning> = {
-  medium: {
-    bloomStrength: 0.3,
-    bloomRadius: 0.55,
-    bloomThreshold: 0.86,
-    grain: 0.026,
-    vignette: 0.36,
-    chroma: 0.0022,
-    contrast: 1.055,
-    saturation: 1.07,
-    grade: 0.9,
-  },
-  high: {
-    bloomStrength: 0.38,
-    bloomRadius: 0.6,
-    bloomThreshold: 0.84,
-    grain: 0.022,
-    vignette: 0.38,
-    chroma: 0.0028,
-    contrast: 1.065,
-    saturation: 1.09,
-    grade: 0.95,
-  },
-};
+/** Medium quality softens bloom and grain. High reads TUNING_CONFIG.postfx live. */
+const MEDIUM_SCALE = { bloom: 0.82, grain: 1.15, vignette: 0.94, grade: 0.94 } as const;
 
 const THEME_SATURATION: Record<MapTheme, number> = {
   canyon: 1.06,
@@ -83,6 +61,17 @@ const GRADE_SHADER = {
     contrast: { value: 1.06 },
     saturation: { value: 1.07 },
     gradeAmount: { value: 0.92 },
+    shieldHit: { value: 0 },
+    shieldBreak: { value: 0 },
+    emp: { value: 0 },
+    hitPunch: { value: new THREE.Vector2(0, 0) },
+    ssrStrength: { value: 0 },
+    empDistortion: { value: 0.018 },
+    empChroma: { value: 0.014 },
+    empContrast: { value: 0.22 },
+    shieldIntensity: { value: 0.85 },
+    shieldBreakFlash: { value: 1 },
+    punchMax: { value: 1.25 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -104,12 +93,32 @@ const GRADE_SHADER = {
     uniform float contrast;
     uniform float saturation;
     uniform float gradeAmount;
+    uniform float shieldHit;
+    uniform float shieldBreak;
+    uniform float emp;
+    uniform vec2 hitPunch;
+    uniform float ssrStrength;
+    uniform float empDistortion;
+    uniform float empChroma;
+    uniform float empContrast;
+    uniform float shieldIntensity;
+    uniform float shieldBreakFlash;
+    uniform float punchMax;
     varying vec2 vUv;
 
     float hash12(vec2 p) {
       vec3 p3 = fract(vec3(p.xyx) * 0.1031);
       p3 += dot(p3, p3.yzx + 33.33);
       return fract((p3.x + p3.y) * p3.z);
+    }
+
+    // Hexagonal cell distance for the energy-shield flare pattern.
+    float hexEdge(vec2 p) {
+      p.x *= 1.1547;
+      p.y += mod(floor(p.x), 2.0) * 0.5;
+      vec2 f = abs(fract(p) - 0.5);
+      float d = max(f.x * 0.866 + f.y * 0.5, f.y);
+      return smoothstep(0.43, 0.5, d);
     }
 
     vec3 toDisplay(vec3 c) {
@@ -121,12 +130,23 @@ const GRADE_SHADER = {
     }
 
     void main() {
-      vec2 uv = vUv;
-      vec2 center = uv - 0.5;
-      float r2 = dot(center, center);
+      vec2 baseUv = vUv;
+      vec2 center = baseUv - 0.5;
+      float r = length(center);
 
-      // Very light lateral chromatic aberration toward the frame edges.
-      vec2 ca = center * r2 * chroma;
+      // Directional camera punch (shifts the scene opposite to the incoming hit).
+      float punchMag = min(1.0, length(hitPunch));
+      vec2 punch = -hitPunch * 0.014 * punchMax;
+
+      // EMP / blast radial shock: ringed UV refraction, strongest mid-frame.
+      float empWave = sin(r * 34.0 - time * 30.0) * exp(-r * 2.2);
+      vec2 radial = center / max(r, 0.0001);
+      vec2 empOffset = radial * empWave * empDistortion * emp;
+      vec2 uv = baseUv + punch * (0.55 + r * 1.4) + empOffset;
+
+      // Very light lateral chromatic aberration toward the frame edges, widened by hits.
+      float chromaBoost = 1.0 + emp * empChroma * 90.0 + punchMag * 0.9;
+      vec2 ca = center * (0.06 + r * 0.9) * chroma * chromaBoost;
       vec3 hdr;
       hdr.r = texture2D(tDiffuse, uv + ca).r;
       hdr.g = texture2D(tDiffuse, uv).g;
@@ -140,23 +160,46 @@ const GRADE_SHADER = {
       vec3 c = toDisplay(hdr);
       float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
 
+      // Lightweight screen-space glossy reflections: mirror the upper frame into
+      // the darker, rougher lower frame with a soft horizontal blur and ripple.
+      // This is composited before grading so bloom/contrast keep it grounded.
+      if (ssrStrength > 0.001) {
+        float ripple = sin(baseUv.x * 19.0 + time * 0.7) * 0.004 + sin(baseUv.y * 27.0 - time * 0.5) * 0.003;
+        vec2 mUv = vec2(baseUv.x + ripple + center.x * 0.035, clamp(0.97 - baseUv.y * 0.86, 0.02, 0.98));
+        vec3 refl = vec3(0.0);
+        float wsum = 0.0;
+        for (int i = -2; i <= 2; i++) {
+          float fi = float(i);
+          float w = 1.0 - abs(fi) * 0.32;
+          vec2 suv = clamp(mUv + vec2(fi * 0.0045, 0.0), vec2(0.001), vec2(0.999));
+          refl += toDisplay(texture2D(tDiffuse, suv).rgb) * w;
+          wsum += w;
+        }
+        refl /= max(wsum, 0.001);
+        float reflLuma = dot(refl, vec3(0.2126, 0.7152, 0.0722));
+        float floorMask = smoothstep(0.52, 0.94, baseUv.y) * (1.0 - smoothstep(0.22, 0.6, luma));
+        float mirrorMask = smoothstep(0.06, 0.36, reflLuma);
+        c += refl * floorMask * mirrorMask * ssrStrength * 0.75;
+      }
+
       // Split tone: teal shadows, warm highlights.
       float shadowW = 1.0 - smoothstep(0.02, 0.44, luma);
       float highW = smoothstep(0.42, 1.0, luma);
       c += vec3(-0.012, 0.008, 0.032) * shadowW * gradeAmount;
       c *= mix(vec3(1.0), vec3(1.055, 1.0, 0.925), highW * gradeAmount);
 
-      // Contrast around perceptual mid grey, then saturation.
-      c = (c - 0.42) * contrast + 0.42;
+      // Contrast around perceptual mid grey, then saturation. EMP briefly flattens contrast.
+      float liveContrast = mix(contrast, 1.0, clamp(emp * empContrast, 0.0, 0.85));
+      c = (c - 0.42) * liveContrast + 0.42;
       float graded = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c = mix(vec3(graded), c, saturation);
 
       // Soft cinematic vignette.
-      float vig = smoothstep(0.16, 0.82, r2 * 1.9);
+      float vig = smoothstep(0.16, 0.82, r * r * 1.9);
       c *= 1.0 - vig * vignette;
 
       // Low-health damage pulse hugging the frame edges.
-      float edge = smoothstep(0.6, 1.0, sqrt(r2) * 1.42);
+      float edge = smoothstep(0.6, 1.0, r * 1.42);
       float pulse = 0.82 + 0.18 * sin(time * 7.0);
       c.r += edge * damage * 0.34 * pulse;
       c.g *= 1.0 - edge * damage * 0.18;
@@ -164,6 +207,41 @@ const GRADE_SHADER = {
 
       // Subtle speed/boost edge tint.
       c += edge * speed * vec3(0.03, 0.06, 0.075);
+
+      // Energy shield impact flare: cyan/white edge energy with a scrolling hex lattice.
+      if (shieldHit > 0.001) {
+        float lattice = hexEdge(baseUv * vec2(resolution.x / max(resolution.y, 1.0), 1.0) * 22.0 + vec2(0.0, time * 0.35));
+        float rim = smoothstep(0.18, 0.7, r) * (0.55 + 0.45 * smoothstep(0.35, 0.9, r));
+        float hitCore = exp(-r * r * 5.0) * 0.3;
+        vec3 shieldCol = vec3(0.34, 0.82, 1.0);
+        float flare = (rim * 0.55 + lattice * (0.3 + rim * 0.85) + hitCore) * shieldHit * shieldIntensity;
+        c += shieldCol * flare;
+        c += vec3(0.55, 0.92, 1.0) * lattice * rim * shieldHit * 0.35;
+      }
+
+      // Shield break pop: bright white-cyan burst and radial shard streaks.
+      if (shieldBreak > 0.001) {
+        float ang = atan(center.y, center.x);
+        float shards = smoothstep(0.5, 0.95, abs(sin(ang * 9.0 + 0.6))) * smoothstep(0.08, 0.3, r) * (1.0 - smoothstep(0.35, 0.72, r));
+        float ring = exp(-pow((r - 0.42) * 6.5, 2.0));
+        float burst = (edge * 0.9 + shards * 0.95 + ring * 0.7 + exp(-r * r * 9.0) * 0.8) * shieldBreak * shieldBreakFlash;
+        c += vec3(0.62, 0.94, 1.0) * burst;
+        c.r += edge * shieldBreak * 0.2;
+        c.b += ring * shieldBreak * 0.25;
+      }
+
+      // EMP scanline + cool pulse at peak distortion.
+      if (emp > 0.001) {
+        float scan = sin(baseUv.y * resolution.y * 1.35 + time * 48.0) * 0.5 + 0.5;
+        c *= 1.0 - emp * 0.08 * scan;
+        c += vec3(0.2, 0.45, 0.65) * emp * 0.06 * edge;
+      }
+
+      // Subtle directional hit punch edge stretch (after punch impulse).
+      if (punchMag > 0.001) {
+        float along = dot(center, normalize(hitPunch + vec2(0.0001))) * 0.5 + 0.5;
+        c *= 1.0 - punchMag * 0.12 * smoothstep(0.55, 1.0, along);
+      }
 
       // Animated film grain, stronger in the shadows. Grain cells stay a
       // consistent visual size across resolutions.
@@ -198,7 +276,13 @@ export class PostFX {
   private gradePass: ShaderPass | null = null;
   private outputPass: OutputPass | null = null;
   private fxaaPass: FXAAPass | null = null;
+  private gtaoPass: GTAOPass | null = null;
   private gradeUniforms: GradeUniforms | null = null;
+  private quality: Exclude<Quality, 'low'>;
+  private themeSat: number;
+  private ssrStrength = 0;
+  private ssrEnabledHigh = false;
+  private unsubscribeTuning: (() => void) | null = null;
 
   private width: number;
   private height: number;
@@ -207,6 +291,11 @@ export class PostFX {
   private flash = 0;
   private damage = 0;
   private speed = 0;
+  private shieldHit = 0;
+  private shieldBreak = 0;
+  private emp = 0;
+  private punchX = 0;
+  private punchY = 0;
   private disposed = false;
 
   constructor(
@@ -217,15 +306,23 @@ export class PostFX {
   ) {
     this.renderer = renderer;
     this.enabled = false;
+    this.quality = opts.quality === 'high' ? 'high' : 'medium';
+    this.themeSat = THEME_SATURATION[opts.theme] ?? 1;
     this.width = Math.max(1, opts.width);
     this.height = Math.max(1, opts.height);
     this.pixelRatio = Math.max(0.5, opts.pixelRatio);
+    this.unsubscribeTuning = onTuningChange((path) => {
+      if (path.startsWith('postfx.') || path.startsWith('pbr.')) this.applyTuning();
+    });
 
-    if (opts.quality === 'low') return;
+    // Low quality never builds a composer, bloom target, AO buffers or FXAA.
+    const profile = resolveRenderProfile(opts.quality);
+    if (profile.direct) {
+      renderer.toneMappingExposure = TUNING_CONFIG.postfx.exposure;
+      return;
+    }
 
     try {
-      const quality = opts.quality === 'high' ? 'high' : 'medium';
-      const tune = TUNING[quality];
       const effectiveW = Math.max(1, Math.round(this.width * this.pixelRatio));
       const effectiveH = Math.max(1, Math.round(this.height * this.pixelRatio));
 
@@ -236,22 +333,43 @@ export class PostFX {
       const renderPass = new RenderPass(scene, camera);
       composer.addPass(renderPass);
 
+      // GTAO runs before bloom so the occlusion darkens direct lighting first.
+      let gtaoPass: GTAOPass | null = null;
+      if (profile.gtao) {
+        try {
+          const pass = new GTAOPass(scene, camera, effectiveW, effectiveH);
+          pass.output = GTAOPass.OUTPUT.Default;
+          pass.blendIntensity = TUNING_CONFIG.postfx.ssao.intensity;
+          pass.updateGtaoMaterial({
+            radius: TUNING_CONFIG.postfx.ssao.radius,
+            thickness: TUNING_CONFIG.postfx.ssao.thickness,
+            samples: profile.gtaoSamples,
+            scale: 1,
+          });
+          pass.updatePdMaterial({ samples: Math.max(4, Math.min(16, profile.gtaoSamples)), rings: 2 });
+          // Keep AO buffers below full resolution on high to protect frame time.
+          const aoScale = Math.max(0.5, Math.min(1, profile.gtaoScale));
+          const baseSetSize = pass.setSize.bind(pass);
+          pass.setSize = (w: number, h: number) => {
+            baseSetSize(Math.max(1, Math.round(w * aoScale)), Math.max(1, Math.round(h * aoScale)));
+          };
+          composer.addPass(pass);
+          gtaoPass = pass;
+        } catch {
+          gtaoPass = null;
+        }
+      }
+
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(effectiveW, effectiveH),
-        tune.bloomStrength,
-        tune.bloomRadius,
-        tune.bloomThreshold,
+        TUNING_CONFIG.postfx.bloom.strength,
+        TUNING_CONFIG.postfx.bloom.radius,
+        TUNING_CONFIG.postfx.bloom.threshold,
       );
       composer.addPass(bloomPass);
 
       const gradePass = new ShaderPass(GRADE_SHADER);
       const uniforms = gradePass.uniforms as GradeUniforms;
-      uniforms.grain.value = tune.grain;
-      uniforms.vignette.value = tune.vignette;
-      uniforms.chroma.value = tune.chroma;
-      uniforms.contrast.value = tune.contrast;
-      uniforms.saturation.value = tune.saturation * (THEME_SATURATION[opts.theme] ?? 1);
-      uniforms.gradeAmount.value = tune.grade;
       uniforms.resolution.value.set(effectiveW, effectiveH);
       composer.addPass(gradePass);
 
@@ -259,7 +377,7 @@ export class PostFX {
       composer.addPass(outputPass);
 
       let fxaaPass: FXAAPass | null = null;
-      if (quality === 'high') {
+      if (profile.fxaa) {
         try {
           // FXAA runs after the tone-mapped sRGB output.
           fxaaPass = new FXAAPass();
@@ -271,19 +389,59 @@ export class PostFX {
 
       this.composer = composer;
       this.renderPass = renderPass;
+      this.gtaoPass = gtaoPass;
       this.bloomPass = bloomPass;
       this.gradePass = gradePass;
       this.gradeUniforms = uniforms;
       this.outputPass = outputPass;
       this.fxaaPass = fxaaPass;
+      this.ssrEnabledHigh = Boolean(TUNING_CONFIG.postfx.ssr.enabledHigh);
+      this.ssrStrength = profile.ssr ? profile.ssrStrength : 0;
       this.enabled = true;
 
+      this.applyTuning();
       this.setSize(this.width, this.height, this.pixelRatio);
     } catch {
       this.enabled = false;
       this.gradeUniforms = null;
       this.safeDisposeChain();
     }
+  }
+
+  /** Push live tuning values onto uniforms, bloom, AO and renderer exposure. */
+  private applyTuning(): void {
+    const cfg = TUNING_CONFIG.postfx;
+    const med = this.quality === 'medium';
+    this.renderer.toneMappingExposure = Math.max(0.2, Math.min(3, cfg.exposure));
+    if (this.bloomPass) {
+      this.bloomPass.strength = cfg.bloom.strength * (med ? MEDIUM_SCALE.bloom : 1);
+      this.bloomPass.radius = cfg.bloom.radius;
+      this.bloomPass.threshold = cfg.bloom.threshold;
+    }
+    if (this.gtaoPass) {
+      this.gtaoPass.blendIntensity = cfg.ssao.intensity;
+      // Direct uniform writes avoid allocating a parameter object every frame.
+      const aoU = this.gtaoPass.gtaoMaterial.uniforms as Record<string, THREE.IUniform>;
+      if (aoU.radius) aoU.radius.value = cfg.ssao.radius;
+      if (aoU.thickness) aoU.thickness.value = cfg.ssao.thickness;
+    }
+    this.ssrEnabledHigh = Boolean(cfg.ssr.enabledHigh);
+    this.ssrStrength = this.quality === 'high' && this.ssrEnabledHigh ? clamp01(cfg.ssr.opacity) : 0;
+    const u = this.gradeUniforms;
+    if (!u) return;
+    u.grain.value = cfg.grade.grain * (med ? MEDIUM_SCALE.grain : 1);
+    u.vignette.value = cfg.grade.vignette * (med ? MEDIUM_SCALE.vignette : 1);
+    u.chroma.value = cfg.grade.chroma;
+    u.contrast.value = cfg.grade.contrast;
+    u.saturation.value = cfg.grade.saturation * this.themeSat;
+    u.gradeAmount.value = cfg.grade.gradeAmount * (med ? MEDIUM_SCALE.grade : 1);
+    u.ssrStrength.value = this.ssrStrength;
+    u.empDistortion.value = cfg.emp.distortion;
+    u.empChroma.value = cfg.emp.chroma;
+    u.empContrast.value = cfg.emp.contrast;
+    u.shieldIntensity.value = cfg.shieldFlare.intensity;
+    u.shieldBreakFlash.value = cfg.shieldFlare.breakFlash;
+    u.punchMax.value = cfg.cameraPunch.enabled ? cfg.cameraPunch.maxStrength : 0;
   }
 
   setSize(width: number, height: number, pixelRatio: number): void {
@@ -313,23 +471,49 @@ export class PostFX {
     if (!this.enabled || !this.gradeUniforms) return;
     this.time = time;
     const step = Math.min(0.1, Math.max(0, dt));
+    const cfg = TUNING_CONFIG.postfx;
     const targetFlash = clamp01(frame?.flash ?? 0);
     const targetDamage = clamp01(frame?.damage ?? 0);
     const targetSpeed = clamp01(frame?.speed ?? 0);
+    const targetShieldHit = clamp01(frame?.shieldHit ?? 0);
+    const targetShieldBreak = clamp01(frame?.shieldBreak ?? 0);
+    const targetEmp = clamp01(frame?.emp ?? 0);
+    const targetPunchX = cfg.cameraPunch.enabled ? Math.max(-1, Math.min(1, frame?.hitPunchX ?? 0)) : 0;
+    const targetPunchY = cfg.cameraPunch.enabled ? Math.max(-1, Math.min(1, frame?.hitPunchY ?? 0)) : 0;
     if (step <= 0) {
       this.flash = targetFlash;
       this.damage = targetDamage;
       this.speed = targetSpeed;
+      this.shieldHit = targetShieldHit;
+      this.shieldBreak = targetShieldBreak;
+      this.emp = targetEmp;
+      this.punchX = targetPunchX;
+      this.punchY = targetPunchY;
     } else {
+      // Impulses decay smoothly. The engine sends a fresh impulse value; even if it
+      // holds a value, this low-pass keeps the screen effect from popping.
+      const hitDecay = 1 - Math.exp(-(cfg.cameraPunch.decay || 9) * step);
       this.flash += (targetFlash - this.flash) * Math.min(1, step * 16);
       this.damage += (targetDamage - this.damage) * Math.min(1, step * 10);
       this.speed += (targetSpeed - this.speed) * Math.min(1, step * 6);
+      this.shieldHit += (targetShieldHit - this.shieldHit) * Math.min(1, step * 20);
+      this.shieldBreak += (targetShieldBreak - this.shieldBreak) * Math.min(1, step * 18);
+      this.emp += (targetEmp - this.emp) * Math.min(1, step * 14);
+      this.punchX += (targetPunchX - this.punchX) * Math.min(1, hitDecay * 2.2);
+      this.punchY += (targetPunchY - this.punchY) * Math.min(1, hitDecay * 2.2);
     }
+    // Pick up live tuning edits without any subscription bookkeeping here.
+    this.applyTuning();
     const u = this.gradeUniforms;
     u.time.value = time;
     u.flash.value = this.flash;
     u.damage.value = this.damage;
     u.speed.value = this.speed;
+    u.shieldHit.value = this.shieldHit;
+    u.shieldBreak.value = this.shieldBreak;
+    u.emp.value = this.emp;
+    u.hitPunch.value.set(this.punchX, this.punchY);
+    u.ssrStrength.value = this.ssrStrength;
   }
 
   render(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
@@ -355,6 +539,8 @@ export class PostFX {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.unsubscribeTuning?.();
+    this.unsubscribeTuning = null;
     this.safeDisposeChain();
   }
 
@@ -371,7 +557,7 @@ export class PostFX {
       // Composer.dispose() destroys the render targets and the internal copy pass.
       safe(() => composer.dispose());
     }
-    const passes = [this.fxaaPass, this.outputPass, this.gradePass, this.bloomPass, this.renderPass];
+    const passes = [this.fxaaPass, this.outputPass, this.gradePass, this.bloomPass, this.gtaoPass, this.renderPass];
     for (const p of passes) {
       if (!p) continue;
       safe(() => p.dispose());
@@ -379,6 +565,7 @@ export class PostFX {
     this.composer = null;
     this.renderPass = null;
     this.bloomPass = null;
+    this.gtaoPass = null;
     this.gradePass = null;
     this.outputPass = null;
     this.fxaaPass = null;

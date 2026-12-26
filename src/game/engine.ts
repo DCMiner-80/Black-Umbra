@@ -4,33 +4,48 @@ import type {
   GameMode,
   GameSettings,
   GameSnapshot,
+  MapCollider,
   MapDef,
   PlayerInput,
   PlayerProfile,
   PlayerSnapshot,
   Team,
-  Vec3,
   VehicleSnapshot,
   WeaponId,
 } from '../../shared/types';
+import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS, EQUIPMENT } from '../../shared/weapons';
+import { TUNING_CONFIG } from '../../shared/tuning';
 import {
-  CROUCH_SPEED,
-  GRAVITY,
-  INFECTION_TEAM_COLORS,
-  JUMP_SPEED,
-  MOVE_SPEED,
-  PLAYER_RADIUS,
-  TEAM_COLORS,
-  WEAPONS,
-  EQUIPMENT,
-} from '../../shared/weapons';
+  createMoveState,
+  resetMoveEvents,
+  resetMoveState,
+  stepMovement,
+  type MoveCommand,
+  type MoveContext,
+  type MoveEvents,
+  type MoveState,
+} from '../../shared/movement';
 import { resolveMap } from '../../shared/maps';
-import { clamp, lerpAngle, raycastColliders, resolveCircleVsColliders } from '../../shared/collision';
+import { clamp, lerpAngle, raycastColliders as raycastColliders2D, resolveCircleVsColliders } from '../../shared/collision';
 import { World } from './world';
 import { FxSystem } from './effects';
 import { PickupManager, ObjectiveViews } from './entities';
 import { Hud, type HudLiveInfo } from './hud';
 import { SoundSystem } from './audio';
+import { ShieldFeedback } from './shieldFeedback';
+import { Spring, criticalDamping, impulsePeakFactor } from './springs';
+import {
+  WeaponRig,
+  createRigFrameInput,
+  createRigPose,
+  createWallClipPose,
+  computeWallClipBlock,
+  resolveWallClipTuck,
+  wallClipProbeMax,
+  type RigPose,
+  type WallClipPose,
+} from './weaponRig';
+import { BallisticSystem } from './ballistics';
 import {
   ModelFactory,
   PlayerModel,
@@ -40,7 +55,7 @@ import {
   type RaiderModel,
   type WeaponModelInfo,
 } from './models';
-import { PostFX, createEnvironmentMap } from './postfx';
+import { PostFX, createEnvironmentMap, type PostFXFrame } from './postfx';
 import { makeSoftSprite } from './textures';
 
 export interface EngineCallbacks {
@@ -112,6 +127,66 @@ const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _v = new THREE.Vector3();
 
+/** Nearest wall ahead at weapon height. Colliders below the muzzle or under the player's feet are skipped. */
+function raycastColliders(
+  ox: number,
+  oz: number,
+  dx: number,
+  dz: number,
+  maxDist: number,
+  colliders: MapCollider[],
+  probeY: number,
+): number {
+  let best = maxDist;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-6) return best;
+  const rdx = dx / len;
+  const rdz = dz / len;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    const top = c.pos[1] + c.size[1] / 2;
+    const bottom = c.pos[1] - c.size[1] / 2;
+    // Low cover below the muzzle and the platform under the player's feet never block the gun.
+    if (top <= probeY + 0.06 || bottom >= probeY + 0.45) continue;
+    const minX = c.pos[0] - c.size[0] / 2;
+    const maxX = c.pos[0] + c.size[0] / 2;
+    const minZ = c.pos[2] - c.size[2] / 2;
+    const maxZ = c.pos[2] + c.size[2] / 2;
+    let tmin = 0;
+    let tmax = best;
+    if (Math.abs(rdx) < 1e-8) {
+      if (ox < minX || ox > maxX) continue;
+    } else {
+      let t1 = (minX - ox) / rdx;
+      let t2 = (maxX - ox) / rdx;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+    if (Math.abs(rdz) < 1e-8) {
+      if (oz < minZ || oz > maxZ) continue;
+    } else {
+      let t1 = (minZ - oz) / rdz;
+      let t2 = (maxZ - oz) / rdz;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+    if (tmin >= 0 && tmin < best) best = tmin;
+  }
+  return best;
+}
+
 export class GameEngine {
   private container: HTMLElement;
   private settings: GameSettings;
@@ -129,6 +204,8 @@ export class GameEngine {
   private objectives: ObjectiveViews | null = null;
   private hud: Hud;
   private audio: SoundSystem;
+  private shieldFx: ShieldFeedback;
+  private ballistics: BallisticSystem | null = null;
   private raf = 0;
   private lastFrameMs = 0;
   private disposed = false;
@@ -154,7 +231,18 @@ export class GameEngine {
   private localYaw = 0;
   private localPitch = 0;
   private vehiclePitch = 0.04;
-  private pred = { x: 0, y: 0, z: 0, vy: 0, onGround: true };
+  private pred: MoveState = createMoveState();
+  private readonly moveCmd: MoveCommand = { forward: 0, strafe: 0, yaw: 0, jump: false, crouch: false };
+  private readonly moveCtx: MoveContext = { colliders: [], halfSize: 0, speedMultiplier: 1 };
+  private readonly moveEvents: MoveEvents = {
+    jumped: false,
+    landed: false,
+    landingSpeed: 0,
+    slideStarted: false,
+    slideEnded: false,
+    mantleStarted: false,
+    mantleFinished: false,
+  };
   private keys = new Set<string>();
   private fireHeld = false;
   private zoomHeld = false;
@@ -179,19 +267,36 @@ export class GameEngine {
   private muzzleFlashMats: THREE.MeshBasicMaterial[] = [];
   private muzzleLight!: THREE.PointLight;
   private activeViewModel: WeaponId | null = null;
-  private swayX = 0;
-  private swayY = 0;
-  private recoil = 0;
-  private adsAmt = 0;
-  private reloadAmt = 0;
-  private bobPhase = 0;
-  private bobAmt = 0;
+  private readonly rig = new WeaponRig();
+  private readonly rigPose: RigPose = createRigPose();
+  private readonly rigInput = createRigFrameInput();
+  private readonly cameraDip = new Spring(190, 22);
+  private readonly fovSpring = new Spring(144, criticalDamping(144), 92);
   private crouchAmt = 0;
-  private landPos = 0;
-  private landVel = 0;
   private roll = 0;
   private shake = 0;
   private stepAccum = 0;
+  private stepPhase = 0;
+  private wallProbeTimer = 0;
+  private wallProbeBlock = 0;
+  private wallProbeTarget = 0;
+  private readonly wallClipPose: WallClipPose = createWallClipPose();
+  // Decaying post-processing feedback impulses.
+  private shieldHitPulse = 0;
+  private shieldBreakPulse = 0;
+  private empPulse = 0;
+  private punchX = 0;
+  private punchY = 0;
+  private readonly postFrame: PostFXFrame = {
+    flash: 0,
+    damage: 0,
+    speed: 0,
+    shieldHit: 0,
+    shieldBreak: 0,
+    emp: 0,
+    hitPunchX: 0,
+    hitPunchY: 0,
+  };
   private controlsShown = false;
   private prevLocalAlive = true;
   private prevReloading = false;
@@ -229,10 +334,12 @@ export class GameEngine {
 
   constructor(container: HTMLElement, settings: GameSettings, profile: PlayerProfile, callbacks: EngineCallbacks) {
     this.container = container;
-    this.settings = { ...settings };
+    const playerCfg = TUNING_CONFIG.player;
+    const baseFov = clamp(settings.fov > 0 ? settings.fov : playerCfg.defaultFov, playerCfg.minFov, playerCfg.maxFov);
+    this.settings = { ...settings, fov: baseFov };
     this.profile = { ...profile };
     this.callbacks = callbacks;
-    this.camera = new THREE.PerspectiveCamera(settings.fov, 16 / 9, 0.07, 520);
+    this.camera = new THREE.PerspectiveCamera(baseFov, 16 / 9, 0.07, 520);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
     this.camera.add(this.viewGroup);
@@ -245,6 +352,8 @@ export class GameEngine {
       onLeave: () => this.leaveMatch(),
     });
     this.hud.setFpsVisible(settings.showFps);
+    this.shieldFx = new ShieldFeedback(container);
+    this.fovSpring.snap(baseFov);
 
     // Muzzle flash and light (soft sprite planes, so the flash glows instead of showing a hard quad).
     const flashColor = '#ffe4a8';
@@ -424,8 +533,12 @@ export class GameEngine {
     this.fx?.dispose();
     this.pickups?.dispose();
     this.objectives?.dispose();
+    this.ballistics?.dispose();
+    this.ballistics = null;
+    this.rig.dispose();
     this.teardownPostFX();
     this.world?.dispose();
+    this.shieldFx.dispose();
     this.hud.dispose();
     for (const vm of this.viewModels.values()) {
       disposeModelGeometry(vm.group);
@@ -468,6 +581,11 @@ export class GameEngine {
     this.hud.setBases(this.map.bases);
     this.fx = new FxSystem(this.scene, this.factory);
     this.fx.setServerOffset(this.serverOffset ?? 0);
+    this.ballistics = new BallisticSystem(this.scene);
+    this.moveCtx.colliders = this.map.colliders;
+    this.moveCtx.halfSize = this.map.halfSize;
+    this.moveCtx.speedMultiplier = 1;
+    this.audio.setAcousticWorld(this.map.colliders, this.map.halfSize);
     this.pickups = new PickupManager(this.scene, this.factory);
     this.objectives = new ObjectiveViews(this.scene, this.factory, this.map.halfSize);
     for (const id of Object.keys(WEAPONS) as WeaponId[]) {
@@ -476,13 +594,20 @@ export class GameEngine {
       this.viewModels.set(id, model);
       this.viewGroup.add(model.group);
     }
-    this.viewGroup.position.set(0.28, -0.26, -0.55);
-    this.viewGroup.rotation.set(0, 0.07, 0);
+    const rig = TUNING_CONFIG.weaponRig;
+    this.viewGroup.position.set(rig.baseX, rig.baseY, rig.baseZ);
+    this.viewGroup.rotation.set(0, rig.baseYaw, 0);
+    this.rig.reset();
+    this.cameraDip.reset();
+    this.fovSpring.snap(this.baseFov());
+    this.wallProbeTimer = 0;
+    this.wallProbeBlock = 0;
+    this.wallProbeTarget = 0;
     const local = snapshot.players.find((p) => p.id === snapshot.youId);
     if (local) {
       this.localYaw = local.yaw;
       this.localPitch = local.pitch;
-      this.pred = { x: local.x, y: local.y, z: local.z, vy: 0, onGround: true };
+      resetMoveState(this.pred, local.x, local.y, local.z, true, 0);
       this.prevLocalAlive = local.alive;
     }
   }
@@ -510,9 +635,10 @@ export class GameEngine {
     if (env) {
       this.envMap = env;
       this.scene.environment = env.texture;
-      const envBase = this.settings.quality === 'low' ? 0.5 : 0.62;
+      const pbr = TUNING_CONFIG.pbr;
+      const envBase = pbr.envIntensity * (this.settings.quality === 'low' ? 0.85 : 1);
       // Frostline's snow is near-white already; a softer environment keeps it from clipping.
-      this.scene.environmentIntensity = this.map.theme === 'frost' ? Math.min(envBase, 0.42) : envBase;
+      this.scene.environmentIntensity = this.map.theme === 'frost' ? Math.min(envBase, pbr.envIntensity * 0.72) : envBase;
     }
   }
 
@@ -645,46 +771,41 @@ export class GameEngine {
     const wasAlive = this.prevLocalAlive;
     const justExitedVehicle = Boolean(prevLocal?.vehicleId && !local.vehicleId);
     if (local.alive && !wasAlive) {
-      // Respawn: reset camera and prediction to the new spawn.
-      this.pred = { x: local.x, y: local.y, z: local.z, vy: 0, onGround: true };
+      // Respawn: reset camera, procedural weapon rig and shared movement state.
+      resetMoveState(this.pred, local.x, local.y, local.z, true, 0);
       this.localYaw = local.yaw;
       this.localPitch = 0;
       this.vehiclePitch = 0.04;
-      this.landPos = 0;
-      this.landVel = 0;
-      this.recoil = 0;
+      this.cameraDip.reset();
+      this.fovSpring.snap(this.baseFov());
+      this.rig.reset();
+      this.punchX = 0;
+      this.punchY = 0;
+      this.shieldHitPulse = 0;
+      this.shieldBreakPulse = 0;
+      this.empPulse = 0;
     } else if (local.alive) {
       if (!local.vehicleId) {
         if (justExitedVehicle) {
-          this.pred = { x: local.x, y: local.y, z: local.z, vy: 0, onGround: local.y <= 0.02 };
-          this.landVel -= 0.2;
+          resetMoveState(this.pred, local.x, local.y, local.z, local.onGround ?? local.y <= 0.02, local.vy ?? 0);
+          this.rig.reset();
+          this.triggerLandingDip(3.8);
         }
         const ex = local.x - this.pred.x;
         const ez = local.z - this.pred.z;
         const err = Math.hypot(ex, ez);
         if (err > 2.2) {
-          this.pred.x = local.x;
-          this.pred.z = local.z;
-          this.pred.vy = 0;
-          this.pred.y = local.y;
-          this.pred.onGround = local.y <= 0.02;
-          if (this.map) {
-            const res = resolveCircleVsColliders(this.pred.x, this.pred.z, PLAYER_RADIUS, this.map.colliders);
-            this.pred.x = res.x;
-            this.pred.z = res.z;
-          }
+          // Large desync (respawn/teleport/knockback): snap to the authoritative state.
+          resetMoveState(this.pred, local.x, local.y, local.z, local.onGround ?? local.y <= 0.02, local.vy ?? 0);
         } else if (err > 0.95) {
+          // Soft reconciliation: ease toward the server without touching vertical/platform state.
           this.pred.x += ex * 0.28;
           this.pred.z += ez * 0.28;
-          if (this.map) {
-            const res = resolveCircleVsColliders(this.pred.x, this.pred.z, PLAYER_RADIUS, this.map.colliders);
-            this.pred.x = res.x;
-            this.pred.z = res.z;
-          }
         }
         if (Math.abs(this.pred.y - local.y) > 1.4) {
           this.pred.y = local.y;
-          this.pred.vy = 0;
+          this.pred.vy = local.vy ?? 0;
+          this.pred.onGround = local.onGround ?? local.y <= 0.02;
         }
       } else {
         // In a vehicle: keep predicted camera pivot near the vehicle for a clean exit.
@@ -693,7 +814,9 @@ export class GameEngine {
           this.pred.x = v.x;
           this.pred.z = v.z;
           this.pred.y = 0;
+          this.pred.vx = 0;
           this.pred.vy = 0;
+          this.pred.vz = 0;
           this.pred.onGround = true;
         }
       }
@@ -708,10 +831,12 @@ export class GameEngine {
     this.prevReloading = local.reloading;
     if (prevLocal && !justRespawned && prevLocal.alive && local.alive && prevLocal.weapon !== local.weapon) {
       this.audio.swap();
+      this.rig.resetCameraKick();
     }
     if (local.vehicleId && !this.prevVehicleId) {
       this.vehiclePitch = 0.04;
       this.audio.vehicleStart();
+      this.rig.reset();
     } else if (!local.vehicleId && this.prevVehicleId) {
       this.audio.vehicleStop();
     }
@@ -794,46 +919,44 @@ export class GameEngine {
       case 'shot': {
         const local = ev.playerId === youId;
         const def = WEAPONS[ev.weapon];
+        const nowPerf = performance.now();
         if (local) {
-          this.lastLocalShotPerf = performance.now();
-          this.recoil = Math.min(1.25, this.recoil + (def.hudMode === 'shotgun' || def.hudMode === 'sniper' || def.hudMode === 'rocket' ? 1.1 : 0.55));
-          this.muzzleUntil = performance.now() + 65;
-          this.muzzleLight.intensity = 22;
+          this.lastLocalShotPerf = nowPerf;
+          // Multi-stage recoil: snappy viewmodel kick here, bounded camera kick inside the rig.
+          this.rig.addShot(ev.weapon, !this.local?.vehicleId);
+          this.muzzleUntil = nowPerf + 65;
+          this.muzzleLight.intensity = 22 * TUNING_CONFIG.pbr.dynamicLightScale;
           if (this.local?.vehicleId) this.shake = Math.min(1, this.shake + 0.1);
         } else {
           const r = this.runners.get(ev.playerId);
-          if (r) r.firingUntil = performance.now() + 140;
+          if (r) r.firingUntil = nowPerf + 140;
         }
         if (local && ev.hit && ev.targetId && !snapshot.players.some((p) => p.id === ev.targetId)) {
           // Vehicle hit (trace target is a vehicle id, not a player).
           this.hud.hitmarker('hit');
-          const np = performance.now();
-          if (np - this.lastHitSfx > 45) {
-            this.lastHitSfx = np;
+          if (nowPerf - this.lastHitSfx > 45) {
+            this.lastHitSfx = nowPerf;
             this.audio.hitmarker('hit');
           }
         }
-        if (fx) {
-          const dir = new THREE.Vector3(ev.dir[0], ev.dir[1], ev.dir[2]);
-          if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
-          dir.normalize();
-          const end = this.computeShotEnd(ev, dir, snapshot);
-          const origin = new THREE.Vector3(ev.origin[0], ev.origin[1], ev.origin[2]);
-          let from = origin;
-          if (local) {
-            from = this.localShotOrigin(ev.weapon, origin, dir);
-            if (ev.weapon === 'rocket') from.addScaledVector(dir, 0.8);
-          }
-          if (ev.weapon !== 'rocket' && ev.weapon !== 'voidblade') {
-            fx.shotBeam(from, end, ev.weapon);
-          }
+        // Visual rounds: hitscan shots become fast travelling pooled tracers.
+        // Sniper bolt and rocket projectiles are drawn from authoritative snapshots by FxSystem.
+        const dir = new THREE.Vector3(ev.dir[0], ev.dir[1], ev.dir[2]);
+        if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+        dir.normalize();
+        const end = this.computeShotEnd(ev, dir, snapshot);
+        const origin = new THREE.Vector3(ev.origin[0], ev.origin[1], ev.origin[2]);
+        let from = origin;
+        if (local) {
+          from = this.localShotOrigin(ev.weapon, origin, dir);
+          if (ev.weapon === 'rocket') from.addScaledVector(dir, 0.8);
         }
-        let vol = 1;
-        if (!local) {
-          const dist = this.camera.position.distanceTo(_a.set(ev.origin[0], ev.origin[1], ev.origin[2]));
-          vol = clamp(1 - dist / 62, 0.16, 1);
+        if (ev.weapon !== 'rocket' && ev.weapon !== 'voidblade' && ev.weapon !== 'sniper') {
+          this.ballistics?.onShot(ev.weapon, def.tracer, from, end, dir, Boolean(ev.hit && ev.targetId), local);
         }
-        this.audio.shot(ev.weapon, local, vol);
+        // Spatial audio: occlusion, distance attenuation and supersonic whiz live in SoundSystem.
+        this.audio.shotAt(ev.weapon, local, ev.origin, nowPerf);
+        this.audio.bulletWhiz(ev.origin, ev.dir, ev.weapon, local, nowPerf);
         if (ev.playerId !== youId) {
           this.revealed.set(ev.playerId, now + 1500);
         }
@@ -859,12 +982,24 @@ export class GameEngine {
             this.audio.hitmarker(kind);
           }
           this.revealed.set(ev.target, now + 2400);
+          // Tiny downward settle on confirmed hits keeps gunfights tactile without moving aim.
+          this.punchY = clamp(this.punchY + 0.05, -1.2, 1.2);
+          this.shieldHitPulse = Math.min(1.25, this.shieldHitPulse + 0.16);
         }
         if (ev.target === youId) {
           this.revealed.set(ev.by, now + 2600);
           this.hud.flashDamage();
           this.shake = Math.min(1, this.shake + clamp(ev.damage / 80, 0.18, 0.6));
-          this.hud.damageFrom(this.angleTo(ev.by), ev.damage / 40);
+          const hitAngle = this.angleTo(ev.by);
+          this.hud.damageFrom(hitAngle, ev.damage / 40);
+          // Shield flare overlay + post-processing impulses + directional camera punch.
+          const loc = this.local;
+          this.shieldFx.onHit(ev.damage, ev.shieldBroken, (loc?.shield ?? 0) / Math.max(1, loc?.maxShield ?? 1));
+          this.shieldHitPulse = Math.min(1.35, this.shieldHitPulse + clamp(ev.damage / 38, 0.35, 1));
+          if (ev.shieldBroken) this.shieldBreakPulse = 1;
+          const punch = clamp(ev.damage / 60, 0.22, 0.9);
+          this.punchX = clamp(this.punchX + Math.sin(hitAngle) * punch * 0.75, -1.2, 1.2);
+          this.punchY = clamp(this.punchY + clamp(ev.damage / 75, 0.2, 0.8) * 0.85, -0.4, 1.2);
           if (nowPerf - this.lastHurtSfx > 55) {
             this.lastHurtSfx = nowPerf;
             this.audio.hurt();
@@ -900,7 +1035,13 @@ export class GameEngine {
         const pos = { x: ev.x, y: Math.max(0.8, ev.y), z: ev.z };
         fx?.explosion(pos.x, pos.y, pos.z, ev.radius, ev.kind === 'plasma' ? '#67e8ff' : '#ff9a4b');
         const dist = Math.hypot(this.camera.position.x - ev.x, this.camera.position.y - pos.y, this.camera.position.z - ev.z);
-        this.audio.explosion(clamp(1.15 - dist / 55, 0.14, 1));
+        const nowPerf = performance.now();
+        this.audio.explosionAt(ev.x, pos.y, ev.z, nowPerf);
+        const closeness = clamp(1 - dist / Math.max(4, ev.radius * 4.2), 0, 1);
+        this.empPulse = Math.max(this.empPulse, closeness * 0.92);
+        const side = Math.random() < 0.5 ? -1 : 1;
+        this.punchX = clamp(this.punchX + side * closeness * 0.65, -1.2, 1.2);
+        this.punchY = clamp(this.punchY + closeness * 0.5, -0.4, 1.2);
         this.shake = Math.min(1.3, this.shake + clamp(1 - dist / 26, 0, 0.95));
         break;
       }
@@ -963,7 +1104,13 @@ export class GameEngine {
           const vz = v?.z ?? 0;
           fx?.explosion(vx, 1.1, vz, 6.2, '#ff944a');
           const dist = this.camera.position.distanceTo(_a.set(vx, 1, vz));
-          this.audio.explosion(clamp(1.1 - dist / 55, 0.16, 1));
+          const nowPerf = performance.now();
+          this.audio.explosionAt(vx, 1.1, vz, nowPerf);
+          const closeness = clamp(1 - dist / 28, 0, 1);
+          this.empPulse = Math.max(this.empPulse, closeness * 0.8);
+          const side = Math.random() < 0.5 ? -1 : 1;
+          this.punchX = clamp(this.punchX + side * closeness * 0.55, -1.2, 1.2);
+          this.punchY = clamp(this.punchY + closeness * 0.4, -0.4, 1.2);
           this.shake = Math.min(1.3, this.shake + clamp(1 - dist / 24, 0, 0.9));
         } else if (ev.playerId === youId) {
           this.audio.swap();
@@ -977,7 +1124,7 @@ export class GameEngine {
         const from = r?.pos ?? this.pred;
         const dist = this.camera.position.distanceTo(_a.set(from.x, 1, from.z));
         if (local || dist < 26) this.audio.melee(ev.hit, ev.lunge);
-        if (local) this.recoil = Math.min(1.2, this.recoil + 0.75);
+        if (local) this.rig.addShot('voidblade', !this.local?.vehicleId);
         if (ev.hit && r) r.firingUntil = performance.now() + 170;
         break;
       }
@@ -1002,7 +1149,7 @@ export class GameEngine {
     const horiz = Math.hypot(dir.x, dir.z);
     let dist = maxRange;
     if (this.map && horiz > 0.0001) {
-      const wallH = raycastColliders(ev.origin[0], ev.origin[2], dir.x, dir.z, maxRange * horiz, this.map.colliders);
+      const wallH = raycastColliders2D(ev.origin[0], ev.origin[2], dir.x, dir.z, maxRange * horiz, this.map.colliders);
       dist = Math.min(maxRange, wallH / horiz);
     }
     if (ev.hit && ev.targetId) {
@@ -1041,6 +1188,8 @@ export class GameEngine {
     }
     const r = this.runners.get(id);
     if (r) return { x: r.pos.x, y: r.pos.y, z: r.pos.z };
+    const veh = this.vehicles.get(id);
+    if (veh) return { x: veh.x, y: 0.9, z: veh.z };
     const snap = snapshot ?? this.snapshot;
     const p = snap?.players.find((pl) => pl.id === id);
     return p ? { x: p.x, y: p.y, z: p.z } : null;
@@ -1219,8 +1368,6 @@ export class GameEngine {
     this.fireHeld = false;
     this.zoomHeld = false;
     this.edges = ZERO_EDGES();
-    this.swayX = 0;
-    this.swayY = 0;
   }
 
   private isTypingTarget(e: Event): boolean {
@@ -1266,7 +1413,7 @@ export class GameEngine {
       this.hud.setMuted(m);
       return;
     }
-    const handled = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyQ', 'KeyG', 'KeyF', 'KeyE', 'KeyX', 'KeyZ', 'Digit1', 'Digit2'];
+    const handled = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyQ', 'KeyG', 'KeyF', 'KeyE', 'KeyX', 'KeyZ', 'Digit1', 'Digit2', 'ShiftLeft', 'ShiftRight'];
     if (!handled.includes(code)) return;
     e.preventDefault();
     this.keys.add(code);
@@ -1300,7 +1447,7 @@ export class GameEngine {
     if (!this.inputLive() || !this.snapshot || this.ended) return;
     const canvas = this.renderer?.domElement;
     if (this.locked && (!canvas || document.pointerLockElement !== canvas)) return;
-    const sens = 0.0022 * this.settings.sensitivity;
+    const sens = TUNING_CONFIG.player.sensitivity * this.settings.sensitivity;
     const dx = clamp(e.movementX || 0, -120, 120);
     const dy = clamp(e.movementY || 0, -120, 120);
     const invert = this.settings.invertY ? -1 : 1;
@@ -1309,13 +1456,14 @@ export class GameEngine {
       this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, -0.28, 0.42);
     } else {
       this.localYaw -= dx * sens;
-      this.localPitch = clamp(this.localPitch - dy * sens * invert, -1.45, 1.45);
+      const pitchLim = TUNING_CONFIG.player.pitchLimit;
+      this.localPitch = clamp(this.localPitch - dy * sens * invert, -pitchLim, pitchLim);
       // Keep yaw bounded to avoid float drift.
       if (this.localYaw > Math.PI * 3) this.localYaw -= Math.PI * 2;
       if (this.localYaw < -Math.PI * 3) this.localYaw += Math.PI * 2;
+      // Feed pointer motion into the procedural weapon rig springs.
+      this.rig.addLook(dx, dy);
     }
-    this.swayX = clamp(this.swayX + dx * 0.32, -22, 22);
-    this.swayY = clamp(this.swayY + dy * 0.32, -22, 22);
   }
 
   private onMouseDown(e: MouseEvent): void {
@@ -1324,14 +1472,27 @@ export class GameEngine {
       this.fireHeld = true;
       e.preventDefault();
     } else if (e.button === 2) {
-      this.zoomHeld = true;
+      // Right mouse button quick-throws a frag grenade (one edge per click, never auto-repeats).
+      const canThrow = !this.paused && !this.briefingOpen && !this.isTypingTarget(e)
+        && this.snapshot?.phase === 'playing' && Boolean(this.local?.alive) && !this.local?.vehicleId;
+      if (canThrow) this.edges.grenade = 'frag';
+      e.preventDefault();
+    } else if (e.button === 1) {
+      // Zoom / ADS moved to middle mouse button; right mouse button is the grenade control.
+      const canZoom = !this.paused && !this.briefingOpen && this.snapshot?.phase === 'playing'
+        && Boolean(this.local?.alive) && !this.local?.vehicleId;
+      if (canZoom) this.zoomHeld = true;
       e.preventDefault();
     }
   }
 
   private onMouseUp(e: MouseEvent): void {
     if (e.button === 0) this.fireHeld = false;
-    else if (e.button === 2) this.zoomHeld = false;
+    else if (e.button === 1) this.zoomHeld = false;
+  }
+
+  private isZoomActive(): boolean {
+    return this.zoomHeld || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
   }
 
   private onWheel(e: WheelEvent): void {
@@ -1365,7 +1526,7 @@ export class GameEngine {
       jump: this.keys.has('Space'),
       crouch: this.keys.has('KeyC'),
       fire: this.fireHeld,
-      zoom: this.zoomHeld,
+      zoom: this.isZoomActive(),
       reload: this.keys.has('KeyR'),
       melee: this.edges.melee,
       grenade: this.edges.grenade,
@@ -1386,6 +1547,13 @@ export class GameEngine {
 
   private serverNow(): number {
     return Date.now() + (this.serverOffset ?? 0);
+  }
+
+  /** Base (hip-fire) FOV clamped by live player tuning. */
+  private baseFov(): number {
+    const cfg = TUNING_CONFIG.player;
+    const raw = this.settings.fov > 0 ? this.settings.fov : cfg.defaultFov;
+    return clamp(raw, cfg.minFov, cfg.maxFov);
   }
 
   // =========================================================================
@@ -1413,6 +1581,14 @@ export class GameEngine {
     const serverNow = this.serverNow();
     const active = this.isActive();
 
+    // Decay camera/post-processing feedback impulses once per frame.
+    const punchDecay = Math.exp(-TUNING_CONFIG.postfx.cameraPunch.decay * dt);
+    this.punchX *= punchDecay;
+    this.punchY *= punchDecay;
+    this.shieldHitPulse *= Math.exp(-6.2 * dt);
+    this.shieldBreakPulse *= Math.exp(-3.4 * dt);
+    this.empPulse *= Math.exp(-3.6 * dt);
+
     if (this.world) this.world.update(dt, this.time);
 
     // Input and local prediction.
@@ -1433,10 +1609,15 @@ export class GameEngine {
     const renderTime = serverNow - 100;
     this.updateVehicles(dt, serverNow - 55, serverNow);
     this.updateCameraAndViewmodel(dt, serverNow, active);
+    // Spatial audio listener follows the camera; acoustics update is throttled inside SoundSystem.
+    const cam = this.camera.position;
+    this.audio.setListener(cam.x, cam.y, cam.z, this.localYaw);
+    this.audio.updateAcoustics(dt, performance.now());
     this.updateRemotePlayers(dt, renderTime, serverNow);
     this.pickups?.update(dt, this.time);
     this.objectives?.update(dt, this.time);
     this.fx?.update(dt);
+    this.ballistics?.update(dt);
 
     this.updateLiveSystems(dt, serverNow);
     this.updateHudLive(dt, serverNow, active);
@@ -1447,7 +1628,16 @@ export class GameEngine {
       const damage = active && local?.alive ? clamp(1 - local.health / 40, 0, 1) * 0.85 : 0;
       const speed = veh ? clamp(veh.boost * 0.7 + Math.abs(veh.speed) / 42, 0, 1) : 0;
       const flash = this.world?.lightningFlash ?? 0;
-      this.postfx.update(dt, this.time, { flash, damage, speed });
+      const pf = this.postFrame;
+      pf.flash = flash;
+      pf.damage = damage;
+      pf.speed = speed;
+      pf.shieldHit = clamp(this.shieldHitPulse, 0, 1.35);
+      pf.shieldBreak = clamp(this.shieldBreakPulse, 0, 1);
+      pf.emp = clamp(this.empPulse, 0, 1);
+      pf.hitPunchX = clamp(this.punchX, -1.2, 1.2);
+      pf.hitPunchY = clamp(this.punchY, -1.2, 1.2);
+      this.postfx.update(dt, this.time, pf);
       this.postfx.render(this.scene, this.camera);
     } else {
       renderer.render(this.scene, this.camera);
@@ -1471,73 +1661,55 @@ export class GameEngine {
     const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
     const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
     const crouch = this.keys.has('KeyC');
-    let wishX = 0;
-    let wishZ = 0;
-    if (forward !== 0 || strafe !== 0) {
-      const fx = -Math.sin(this.localYaw);
-      const fz = -Math.cos(this.localYaw);
-      const rx = Math.cos(this.localYaw);
-      const rz = -Math.sin(this.localYaw);
-      wishX = fx * forward + rx * strafe;
-      wishZ = fz * forward + rz * strafe;
-      const len = Math.hypot(wishX, wishZ);
-      if (len > 1) {
-        wishX /= len;
-        wishZ /= len;
+    const cfg = TUNING_CONFIG.movement;
+
+    // Speed modifiers mirror the authoritative server exactly.
+    let mult = 1;
+    if (local.infected) mult *= cfg.infectedSpeedMultiplier;
+    if (local.hasBall) mult *= cfg.ballSpeedMultiplier;
+    if (local.hasFlag) mult *= cfg.flagSpeedMultiplier;
+
+    // Reusable command/context; no per-frame allocations.
+    this.moveCmd.forward = forward;
+    this.moveCmd.strafe = strafe;
+    this.moveCmd.yaw = this.localYaw;
+    this.moveCmd.jump = this.keys.has('Space');
+    this.moveCmd.crouch = crouch;
+    this.moveCtx.colliders = this.map.colliders;
+    this.moveCtx.halfSize = this.map.halfSize;
+    this.moveCtx.speedMultiplier = mult;
+
+    // Fixed sub-steps keep the shared integrator close to the 30 Hz server tick.
+    resetMoveEvents(this.moveEvents);
+    const fixed = Math.max(1 / 120, cfg.fixedStep);
+    const steps = Math.min(Math.max(1, cfg.maxSubSteps), Math.max(1, Math.ceil(dt / fixed)));
+    const h = dt / steps;
+    let jumped = false;
+    let landed = false;
+    let landingSpeed = 0;
+    for (let i = 0; i < steps; i++) {
+      stepMovement(this.pred, this.moveCmd, this.moveCtx, h, this.moveEvents);
+      const ev = this.moveEvents;
+      if (ev.jumped) jumped = true;
+      if (ev.landed) {
+        landed = true;
+        if (ev.landingSpeed > landingSpeed) landingSpeed = ev.landingSpeed;
       }
     }
-    let speed = crouch ? CROUCH_SPEED : MOVE_SPEED;
-    if (local.infected) speed *= 1.12;
-    if (local.hasBall) speed *= 0.97;
-    if (local.hasFlag) speed *= 0.98;
-
-    const totalDx = wishX * speed * dt;
-    const totalDz = wishZ * speed * dt;
-    const dist = Math.hypot(totalDx, totalDz);
-    if (dist > 0.0001) {
-      const steps = Math.max(1, Math.ceil(dist / 0.22));
-      const sx = totalDx / steps;
-      const sz = totalDz / steps;
-      for (let i = 0; i < steps; i++) {
-        this.pred.x += sx;
-        this.pred.z += sz;
-        const res = resolveCircleVsColliders(this.pred.x, this.pred.z, PLAYER_RADIUS, this.map.colliders);
-        this.pred.x = res.x;
-        this.pred.z = res.z;
-      }
-    }
-    const limit = this.map.halfSize - PLAYER_RADIUS - 0.02;
-    this.pred.x = clamp(this.pred.x, -limit, limit);
-    this.pred.z = clamp(this.pred.z, -limit, limit);
-
-    // Jump and gravity.
-    if (this.keys.has('Space') && this.pred.onGround && !crouch) {
-      this.pred.vy = JUMP_SPEED;
-      this.pred.onGround = false;
+    if (jumped) {
       this.audio.jump();
     }
-    if (!this.pred.onGround || this.pred.y > 0) {
-      this.pred.vy -= GRAVITY * dt;
-      this.pred.y += this.pred.vy * dt;
-      if (this.pred.y <= 0) {
-        const impact = this.pred.vy;
-        this.pred.y = 0;
-        this.pred.vy = 0;
-        if (!this.pred.onGround) {
-          this.pred.onGround = true;
-          this.landVel -= clamp(-impact * 0.07, 0.15, 0.65);
-          this.audio.land();
-        }
-      }
+    if (landed) {
+      this.triggerLandingDip(landingSpeed);
+      this.audio.land();
     }
 
-    // Bob & footsteps.
-    const moving = (forward !== 0 || strafe !== 0) && this.pred.onGround;
-    const targetBob = moving ? (crouch ? 0.62 : 1) : 0;
-    this.bobAmt += (targetBob - this.bobAmt) * Math.min(1, dt * 9);
+    // Footsteps follow the same stride cadence as the weapon bob.
+    const moving = (forward !== 0 || strafe !== 0) && this.pred.onGround && !this.pred.mantling;
     if (moving) {
-      this.bobPhase += dt * (crouch ? 7.6 : 10.6);
-      this.stepAccum += dt * (crouch ? 0.72 : 1);
+      const crouching = crouch || this.pred.crouching;
+      this.stepPhase += dt * (crouching ? 7.6 : 10.6);
+      this.stepAccum += dt * (crouching ? 0.72 : 1);
       if (this.stepAccum >= 0.44) {
         this.stepAccum = 0;
         this.audio.footstep(this.map.theme);
@@ -1545,6 +1717,21 @@ export class GameEngine {
     } else {
       this.stepAccum = Math.min(this.stepAccum, 0.3);
     }
+  }
+
+  /** Landing feedback: rig knee dip, camera dip and a subtle roll settle. */
+  private triggerLandingDip(landingSpeed: number): void {
+    this.rig.triggerLand(landingSpeed);
+    const move = TUNING_CONFIG.movement;
+    const r = TUNING_CONFIG.weaponRig;
+    if (!move.landingDip) return;
+    this.cameraDip.setParams(r.landingDipStiffness, r.landingDipDamping);
+    const speed = Number.isFinite(landingSpeed) ? Math.max(0, landingSpeed) : 0;
+    if (speed < move.landingDipMinSpeed) return;
+    const targetDip = Math.min(move.landingDipMax * 0.09, (speed - move.landingDipMinSpeed) * move.landingDipGain * 0.42);
+    if (targetDip <= 0) return;
+    const factor = Math.max(0.012, impulsePeakFactor(r.landingDipStiffness, r.landingDipDamping));
+    this.cameraDip.impulse(-targetDip / factor);
   }
 
   // =========================================================================
@@ -1571,14 +1758,18 @@ export class GameEngine {
         x += s.vx * extra;
         z += s.vz * extra;
         if (this.map) {
-          const res = resolveCircleVsColliders(x, z, 0.32, this.map.colliders);
-          x = res.x;
-          z = res.z;
+          // Only ground-level players need the XZ collider push; players standing on
+          // crates or mantling must keep their extrapolated position.
+          if (s.y <= 0.1 && !s.mantling) {
+            const res = resolveCircleVsColliders(x, z, 0.32, this.map.colliders);
+            x = res.x;
+            z = res.z;
+          }
           const lim = this.map.halfSize - 0.35;
           x = clamp(x, -lim, lim);
           z = clamp(z, -lim, lim);
         }
-        y = Math.max(0, s.y + s.vy * extra - 0.5 * GRAVITY * extra * extra);
+        y = Math.max(0, s.y + s.vy * extra - 0.5 * TUNING_CONFIG.movement.gravity * extra * extra);
         if (y < 0.01) y = 0;
       }
       return { pos: _v.set(x, y, z), yaw: s.yaw, pitch: s.pitch, s };
@@ -1764,20 +1955,21 @@ export class GameEngine {
     let zoomed = Boolean(local.zoomed) && local.alive && !driving;
     if (!driving) {
       // Use held zoom directly for a snappier scope transition; server snapshots take over quickly.
-      if (active && local.alive && this.zoomHeld && local.weapon !== 'voidblade' && WEAPONS[local.weapon].zoomFov < this.settings.fov) zoomed = true;
-      if (!this.zoomHeld || local.weapon === 'voidblade') zoomed = false;
+      const heldZoomFov = TUNING_CONFIG.weapons[local.weapon].zoomFov > 0
+        ? TUNING_CONFIG.weapons[local.weapon].zoomFov
+        : TUNING_CONFIG.weaponRig.defaultZoomFov;
+      const zoomHeld = this.isZoomActive();
+      if (active && local.alive && zoomHeld && local.weapon !== 'voidblade' && heldZoomFov < this.baseFov()) zoomed = true;
+      if (!zoomHeld || local.weapon === 'voidblade') zoomed = false;
     }
     this.effectiveZoomed = zoomed;
-    const weaponDef = WEAPONS[local.weapon];
 
-    // Landing spring + shake decay.
-    this.landVel += (-this.landPos * 95 - this.landVel * 13) * dt;
-    this.landPos += this.landVel * dt;
-    this.landPos = clamp(this.landPos, -0.5, 0.25);
+    // Camera landing spring + shake decay. The viewmodel keeps its own springs in WeaponRig.
     this.shake *= Math.exp(-5.5 * dt);
-    this.swayX *= Math.exp(-8 * dt);
-    this.swayY *= Math.exp(-8 * dt);
-    this.recoil += (0 - this.recoil) * Math.min(1, dt * 11);
+    const rigCfg = TUNING_CONFIG.weaponRig;
+    this.cameraDip.setParams(rigCfg.landingDipStiffness, rigCfg.landingDipDamping);
+    this.cameraDip.setTarget(0);
+    this.cameraDip.update(dt);
 
     if (driving && veh) {
       // Chase camera behind the Raider.
@@ -1802,12 +1994,18 @@ export class GameEngine {
       camera.rotation.z += (-this.boostSteerVisual(veh) * 0.035) + (Math.random() - 0.5) * this.shake * 0.02;
       void rx;
       void rz;
-      const targetFov = Math.max(72, this.settings.fov * 0.92) + (veh.boost > 0.15 ? 5 : 0) + Math.min(5, Math.abs(veh.speed) * 0.18);
+      const targetFov = Math.max(72, this.baseFov() * 0.92) + (veh.boost > 0.15 ? 5 : 0) + Math.min(5, Math.abs(veh.speed) * 0.18);
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
       camera.updateProjectionMatrix();
       this.viewGroup.visible = false;
       this.muzzleFlash.visible = false;
       this.effectiveZoomed = false;
+      this.rigPose.movingBob = 0;
+      this.rigPose.landDip = 0;
+      this.rigPose.bloom = 0;
+      this.rigPose.cameraPitch = 0;
+      this.rigPose.cameraYaw = 0;
+      this.rigPose.strafeRoll = 0;
       return;
     }
 
@@ -1817,56 +2015,108 @@ export class GameEngine {
       camera.position.set(this.pred.x, Math.max(0.5, this.pred.y + 0.72), this.pred.z);
       camera.rotation.set(this.localPitch * 0.6, this.localYaw, 0.22 + this.roll * 0.1, 'YXZ');
       this.roll += (0.4 - this.roll) * Math.min(1, dt * 2);
-      camera.fov += (this.settings.fov - camera.fov) * Math.min(1, dt * 8);
+      camera.fov += (this.baseFov() - camera.fov) * Math.min(1, dt * 8);
       camera.updateProjectionMatrix();
       this.viewGroup.visible = false;
       this.muzzleFlash.visible = false;
+      this.rigPose.movingBob = 0;
+      this.rigPose.landDip = 0;
+      this.rigPose.bloom = 0;
+      this.rigPose.cameraPitch = 0;
+      this.rigPose.cameraYaw = 0;
+      this.rigPose.strafeRoll = 0;
       return;
     }
 
-    // First person camera.
-    const crouching = active && this.keys.has('KeyC');
+    // First person camera + procedural weapon rig.
+    const weapon = local.weapon;
+    const wdef = WEAPONS[weapon];
+    const crouching = active && (this.keys.has('KeyC') || this.pred.crouching);
     this.crouchAmt += ((crouching ? 1 : 0) - this.crouchAmt) * Math.min(1, dt * 11);
-    const eye = 1.62 - (1.62 - 1.05) * this.crouchAmt;
-    const bobY = Math.sin(this.bobPhase * 2) * 0.032 * this.bobAmt;
-    const bobX = Math.cos(this.bobPhase) * 0.022 * this.bobAmt;
+    const moveCfg = TUNING_CONFIG.movement;
+    const eye = moveCfg.playerEye - (moveCfg.playerEye - moveCfg.crouchEye) * this.crouchAmt;
     const fx = -Math.sin(this.localYaw);
     const fz = -Math.cos(this.localYaw);
     const rx = Math.cos(this.localYaw);
     const rz = -Math.sin(this.localYaw);
+    const strafe = active ? (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) : 0;
+    const forward = active ? (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0) : 0;
+    const sniperScoped = zoomed && weapon === 'sniper';
+
+    let reloadTarget = 0;
+    if (local.reloading && local.reloadEnd) {
+      const remain = Math.max(0, local.reloadEnd - serverNow);
+      const p = 1 - remain / Math.max(1, wdef.reloadTime * 1000);
+      reloadTarget = Math.sin(clamp(p, 0, 1) * Math.PI);
+    }
+
+    // Reusable rig input; one update drives sway, bob, roll, inertia, ADS and recoil stages.
+    const ri = this.rigInput;
+    ri.weapon = weapon;
+    ri.zoomed = zoomed && weapon !== 'sniper' && weapon !== 'voidblade' && !sniperScoped;
+    ri.reloading = local.reloading;
+    ri.reloadAmount = reloadTarget;
+    ri.moving = (forward !== 0 || strafe !== 0) && this.pred.onGround && !this.pred.mantling;
+    ri.crouching = this.pred.crouching || crouching;
+    ri.strafe = strafe;
+    ri.onGround = this.pred.onGround;
+    ri.vy = this.pred.vy;
+    ri.speed = Math.hypot(this.pred.vx, this.pred.vz);
+    ri.inVehicle = false;
+    ri.alive = true;
+    ri.scoped = sniperScoped;
+    ri.ended = this.ended;
+    this.rig.update(dt, ri, this.rigPose);
+    const rp = this.rigPose;
+
+    // Camera bob follows the same stride phase as the viewmodel.
+    const bobY = Math.sin(rp.bobPhase * 2) * 0.032 * rp.movingBob;
+    const bobX = Math.cos(rp.bobPhase) * 0.022 * rp.movingBob;
     const shakeX = (Math.random() - 0.5) * this.shake * 0.15;
     const shakeY = (Math.random() - 0.5) * this.shake * 0.15;
     camera.position.set(
       this.pred.x + rx * bobX + shakeX,
-      this.pred.y + eye + bobY + this.landPos + shakeY,
+      this.pred.y + eye + bobY + this.cameraDip.value * 0.7 + shakeY,
       this.pred.z + rz * bobX,
     );
-    const strafe = active ? (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) : 0;
-    const targetRoll = -strafe * 0.018 + Math.cos(this.bobPhase) * 0.006 * this.bobAmt;
+    const targetRoll = rp.strafeRoll * 0.5
+      + Math.cos(rp.bobPhase) * 0.006 * rp.movingBob
+      - this.punchX * 0.012
+      + (this.pred.sliding ? 0.012 : 0);
     this.roll += (targetRoll - this.roll) * Math.min(1, dt * 8);
+    // Recoil and hit punch are temporary offsets; aim never walks off target.
     camera.rotation.set(
-      clamp(this.localPitch + this.recoil * 0.012 + shakeY * 0.1, -1.5, 1.5),
-      this.localYaw + shakeX * 0.06,
+      clamp(this.localPitch + rp.cameraPitch + this.punchY * 0.018 + shakeY * 0.1, -1.5, 1.5),
+      this.localYaw + rp.cameraYaw + this.punchX * 0.02 + shakeX * 0.06,
       this.roll + (Math.random() - 0.5) * this.shake * 0.015,
       'YXZ',
     );
-    const targetFov = zoomed ? weaponDef.zoomFov : this.settings.fov;
-    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 15);
+
+    // Smooth binocular / smart-link zoom via a spring whose stiffness is live-tunable.
+    const fovK = Math.max(20, rigCfg.zoomStiffness * 8);
+    const fovD = rigCfg.zoomDamping > 0 ? rigCfg.zoomDamping : criticalDamping(fovK);
+    this.fovSpring.setParams(fovK, fovD);
+    // Per-weapon smart-link FOV is read live from the central tuning config.
+    const zoomFov = TUNING_CONFIG.weapons[weapon].zoomFov > 0
+      ? TUNING_CONFIG.weapons[weapon].zoomFov
+      : rigCfg.defaultZoomFov;
+    this.fovSpring.setTarget(zoomed ? zoomFov : this.baseFov());
+    this.fovSpring.update(dt);
+    camera.fov = clamp(this.fovSpring.value, 12, 140);
     camera.updateProjectionMatrix();
 
     // Viewmodel.
-    const weapon = local.weapon;
     if (this.activeViewModel !== weapon || !this.viewGroup.children.includes(this.viewModels.get(weapon)!.group)) {
       this.activeViewModel = weapon;
       for (const [id, vm] of this.viewModels) vm.group.visible = id === weapon;
     }
-    const sniperScoped = zoomed && weapon === 'sniper';
     this.viewGroup.visible = !sniperScoped && !this.ended;
     const model = this.viewModels.get(weapon);
     const muzzle = model?.muzzle ?? _b.set(0, 0.06, -0.7);
     this.muzzleFlash.position.copy(muzzle);
     this.muzzleFlash.position.z -= 0.04;
-    const flashOn = performance.now() < this.muzzleUntil;
+    const nowPerf = performance.now();
+    const flashOn = nowPerf < this.muzzleUntil;
     this.muzzleFlash.visible = flashOn && this.viewGroup.visible;
     if (flashOn) {
       this.muzzleFlash.rotation.z = Math.random() * Math.PI;
@@ -1876,32 +2126,35 @@ export class GameEngine {
     }
     this.muzzleLight.intensity *= Math.exp(-22 * dt);
 
-    const wantAds = zoomed && weapon !== 'sniper' && weapon !== 'voidblade';
-    this.adsAmt += ((wantAds ? 1 : 0) - this.adsAmt) * Math.min(1, dt * 13);
-    const wdef = WEAPONS[weapon];
-    let reloadTarget = 0;
-    if (local.reloading && local.reloadEnd) {
-      const remain = Math.max(0, local.reloadEnd - serverNow);
-      const p = 1 - remain / Math.max(1, wdef.reloadTime * 1000);
-      reloadTarget = Math.sin(clamp(p, 0, 1) * Math.PI);
+    // Wall-clipping guard: throttled height-aware probe at weapon height. The
+    // retract distance comes from the active weapon's muzzle reach, so long
+    // barrels pull back further and no part of the gun can cross a wall plane.
+    const muzzleReach = Math.abs(model?.muzzle.z ?? 0.7);
+    this.wallProbeTimer -= dt;
+    if (this.wallProbeTimer <= 0 && this.map) {
+      this.wallProbeTimer = 0.08;
+      const probeMax = wallClipProbeMax(muzzleReach);
+      // Eye line minus a small drop approximates the barrel height. Colliders
+      // under the feet (crate tops) or below the muzzle (low cover) are ignored.
+      const probeY = this.pred.y + eye - 0.08;
+      const dist = raycastColliders(this.pred.x, this.pred.z, fx, fz, probeMax, this.map.colliders, probeY);
+      this.wallProbeTarget = computeWallClipBlock(muzzleReach, dist);
+    } else if (this.wallProbeTimer <= 0) {
+      this.wallProbeTimer = 0.08;
+      this.wallProbeTarget = 0;
     }
-    this.reloadAmt += (reloadTarget - this.reloadAmt) * Math.min(1, dt * 14);
-
-    const adsX = weapon === 'sidearm' || weapon === 'shotgun' ? 0.0 : 0.035;
-    const adsY = weapon === 'sidearm' ? 0.03 : 0.035;
-    const swayScale = 1 - this.adsAmt * 0.7;
-    const baseX = 0.28 + (adsX - 0.28) * this.adsAmt + (this.swayX * 0.0011 + bobX * 0.55) * swayScale;
-    const baseY = -0.27 + (adsY + 0.27) * this.adsAmt - (this.reloadAmt * 0.2 + Math.abs(this.swayY) * 0.0012) * swayScale + bobY * 0.5 + this.landPos * 0.35;
-    const baseZ = -0.55 + this.adsAmt * 0.035 + this.recoil * (weapon === 'sniper' || weapon === 'shotgun' || weapon === 'rocket' ? 0.075 : 0.04);
-    this.viewGroup.position.set(baseX, baseY, baseZ);
+    // Retract quickly when approaching a wall, ease out slowly when backing away.
+    const clipRate = this.wallProbeTarget > this.wallProbeBlock ? 30 : 8;
+    this.wallProbeBlock += (this.wallProbeTarget - this.wallProbeBlock) * Math.min(1, dt * clipRate);
+    const clip = resolveWallClipTuck(muzzleReach, this.wallProbeBlock, this.wallClipPose);
+    const block = clip.block;
+    this.viewGroup.position.set(rp.x + block * 0.028, rp.y - block * 0.05, rp.z + clip.retractZ);
     this.viewGroup.rotation.set(
-      -this.swayY * 0.0012 * swayScale + this.recoil * 0.085 - this.reloadAmt * 0.62,
-      0.07 * (1 - this.adsAmt * 0.85) - this.swayX * 0.001 * swayScale,
-      this.reloadAmt * 0.5 + strafe * 0.014 * (1 - this.adsAmt),
+      rp.rotX - clip.tilt,
+      rp.rotY + block * 0.22 * (1 - block * 0.5),
+      rp.rotZ + block * 0.05,
       'XYZ',
     );
-    void fx;
-    void fz;
   }
 
   private boostSteerVisual(veh: VehicleRunner): number {
@@ -1959,11 +2212,12 @@ export class GameEngine {
       this.audio.vehicleStop();
     }
 
-    // Muzzle light decay handled in camera; crosshair bloom.
+    // Muzzle light decay handled in camera; crosshair bloom follows motion, landing and recoil bloom.
     const targetBloom = clamp(
-      (this.bobAmt > 0.2 ? 0.28 : 0) +
-      (performance.now() - this.lastLocalShotPerf < 180 ? 0.55 : 0) +
-      (this.landPos < -0.05 ? 0.2 : 0),
+      (this.rigPose.movingBob > 0.2 ? 0.26 : 0) +
+      (performance.now() - this.lastLocalShotPerf < 180 ? 0.42 : 0) +
+      (this.rigPose.landDip < -0.02 ? 0.16 : 0) +
+      this.rigPose.bloom,
       0,
       1,
     );
@@ -1990,9 +2244,11 @@ export class GameEngine {
       bloom: this.crosshairBloom,
     };
     this.hud.updateLive(dt, info);
+    // Local shield flare/break/recharge overlay (DOM pooled inside ShieldFeedback).
+    this.shieldFx.update(dt, local?.shield ?? 0, local?.maxShield ?? 1, Boolean(local?.alive));
 
     // Local hitmarker / HUD scope uses server zoom flag (already in snapshot); the scope CSS class
-    // toggles from info.zoomed which matches zoomHeld for responsiveness.
+    // toggles from info.zoomed which matches isZoomActive() for responsiveness.
     void EQUIPMENT;
   }
 

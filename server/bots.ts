@@ -41,6 +41,8 @@ export interface BotThinkContext {
   flags: Record<Team, FlagState> | null;
   hill: HillState | null;
   lineBlocked: (ax: number, az: number, bx: number, bz: number) => boolean;
+  /** Height-aware sight test from one eye point to another. Falls back to lineBlocked when absent. */
+  lineBlockedAt?: (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean;
 }
 
 type GoalKind = 'fight' | 'objective' | 'carry';
@@ -180,14 +182,21 @@ export class BotController {
     const profile = BOT_DIFFICULTY[this.difficulty];
     const accuracy = profile.accuracy;
 
-    // Pick the closest enemy with line of sight.
+    // Pick the closest enemy with line of sight. Eye-to-eye 3D sight lets bots
+    // fight across walkable platforms and low cover without treating the floor
+    // they stand on as a wall.
+    const selfEye = self.y + (self.crouching ? CROUCH_EYE : PLAYER_EYE);
     let target: InternalPlayer | null = null;
     let targetDist = Infinity;
     for (const e of ctx.players) {
       if (!e.alive || e.team === self.team || e.id === self.id || e.vehicleId) continue;
       const d = dist2D(self.x, self.z, e.x, e.z);
       if (d > 68 || d >= targetDist) continue;
-      if (ctx.lineBlocked(self.x, self.z, e.x, e.z)) continue;
+      const targetEye = e.y + (e.crouching ? 0.95 : PLAYER_EYE);
+      const blocked = ctx.lineBlockedAt
+        ? ctx.lineBlockedAt(self.x, selfEye, self.z, e.x, targetEye, e.z)
+        : ctx.lineBlocked(self.x, self.z, e.x, e.z);
+      if (blocked) continue;
       target = e;
       targetDist = d;
     }
@@ -286,7 +295,6 @@ export class BotController {
 
     // Aim.
     this.hasTargetAim = false;
-    const selfEye = self.y + (self.crouching ? CROUCH_EYE : PLAYER_EYE);
     if (target) {
       const tx = target.x - self.x;
       const tz = target.z - self.z;

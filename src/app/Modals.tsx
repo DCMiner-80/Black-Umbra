@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { GameSettings, PlayerProfile, Quality, QueueUpdate } from '../../shared/types';
 import { DEFAULT_SETTINGS } from '../../shared/types';
+import { TUNING_CONFIG } from '../../shared/tuning';
 import {
   ARMOR_COLORS,
   EMBLEMS,
@@ -212,8 +213,8 @@ export function SettingsModal({
             <RangeField
               label="Field of View"
               value={settings.fov}
-              min={75}
-              max={110}
+              min={TUNING_CONFIG.player.minFov}
+              max={TUNING_CONFIG.player.maxFov}
               step={1}
               display={`${settings.fov}°`}
               onChange={(v) => set('fov', v)}
@@ -360,12 +361,13 @@ const CONTROLS: [string, string][] = [
   ['W A S D', 'Move'],
   ['MOUSE', 'Aim'],
   ['LEFT CLICK', 'Fire weapon'],
-  ['RIGHT CLICK', 'Zoom / scope'],
+  ['RIGHT CLICK', 'Throw frag grenade'],
+  ['SHIFT / MIDDLE CLICK', 'Zoom / scope'],
   ['R', 'Reload'],
   ['SPACE', 'Jump (boost in Raider)'],
   ['C', 'Crouch'],
-  ['Q', 'Throw frag grenade'],
   ['G', 'Throw plasma grenade'],
+  ['Q', 'Throw frag grenade (alternate)'],
   ['F', 'Melee strike'],
   ['E', 'Enter / exit Raider vehicle'],
   ['X', 'Deploy bubble shield'],

@@ -40,6 +40,8 @@ export interface SurfaceSet {
   roughnessMap?: THREE.CanvasTexture;
   /** Grayscale metalness map. */
   metalnessMap?: THREE.CanvasTexture;
+  /** Tangent-space normal map derived from the height map with a seamless Sobel filter. */
+  normalMap: THREE.CanvasTexture;
 }
 
 export interface SurfaceOptions {
@@ -47,6 +49,74 @@ export interface SurfaceOptions {
   repeat?: number;
   seed?: number;
   variant?: string;
+}
+
+// Normal-map strength per surface kind. Metals and armor get crisp bevels; ground stays subtle.
+const NORMAL_STRENGTH: Partial<Record<SurfaceKind, number>> = {
+  ground: 1.5,
+  rock: 3.1,
+  metal: 2.4,
+  crate: 2.2,
+  stone: 2.0,
+  snow: 1.2,
+  ice: 1.6,
+  grate: 2.8,
+  armor: 2.6,
+};
+
+/**
+ * Converts a seamless grayscale height canvas into an OpenGL-style tangent-space
+ * normal map. Runs once per cached surface so materials can attach normalMap
+ * instead of relying on screen-space bump derivatives.
+ */
+function heightToNormalCanvas(height: HTMLCanvasElement, strength: number): HTMLCanvasElement {
+  const w = height.width;
+  const h = height.height;
+  const srcCtx = height.getContext('2d', { willReadFrequently: true });
+  if (!srcCtx) throw new Error('2D canvas is not available');
+  const src = srcCtx.getImageData(0, 0, w, h).data;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const outCtx = out.getContext('2d');
+  if (!outCtx) throw new Error('2D canvas is not available');
+  const img = outCtx.createImageData(w, h);
+  const dst = img.data;
+  const idx = (x: number, y: number): number => (y * w + x) * 4;
+  for (let y = 0; y < h; y++) {
+    const yUp = y === 0 ? h - 1 : y - 1;
+    const yDn = y === h - 1 ? 0 : y + 1;
+    for (let x = 0; x < w; x++) {
+      const xL = x === 0 ? w - 1 : x - 1;
+      const xR = x === w - 1 ? 0 : x + 1;
+      const tl = src[idx(xL, yUp)] / 255;
+      const t = src[idx(x, yUp)] / 255;
+      const tr = src[idx(xR, yUp)] / 255;
+      const l = src[idx(xL, y)] / 255;
+      const r = src[idx(xR, y)] / 255;
+      const bl = src[idx(xL, yDn)] / 255;
+      const b = src[idx(x, yDn)] / 255;
+      const br = src[idx(xR, yDn)] / 255;
+      // Sobel gradients. Canvas Y grows downward while normal-map green points up,
+      // so the vertical slope is negated to keep bevels lit from above.
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      let nx = -dx;
+      let ny = dy;
+      let nz = 1;
+      const inv = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz);
+      nx *= inv;
+      ny *= inv;
+      nz *= inv;
+      const i = (y * w + x) * 4;
+      dst[i] = Math.round((nx * 0.5 + 0.5) * 255);
+      dst[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      dst[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      dst[i + 3] = 255;
+    }
+  }
+  outCtx.putImageData(img, 0, 0);
+  return out;
 }
 
 export class TextureKit {
@@ -69,10 +139,18 @@ export class TextureKit {
     const seed = (hashStr(`${key}|${this.baseSeed}`) ^ (opts.seed ?? 0)) >>> 0;
     const buffers = buildSurface(kind, theme, seed);
 
+    let normalCanvas: HTMLCanvasElement | null = null;
+    try {
+      normalCanvas = heightToNormalCanvas(buffers.height, NORMAL_STRENGTH[kind] ?? 2.2);
+    } catch {
+      normalCanvas = null;
+    }
+
     const set: SurfaceSet = {
       map: this.track(buffers.color, true, repeat),
       bumpMap: this.track(buffers.height, false, repeat),
       roughnessMap: this.track(buffers.rough, false, repeat),
+      normalMap: normalCanvas ? this.track(normalCanvas, false, repeat) : this.track(buffers.height, false, repeat),
     };
     if (buffers.metal) set.metalnessMap = this.track(buffers.metal, false, repeat);
 
