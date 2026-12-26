@@ -1145,6 +1145,7 @@
 }
 .bu-hud.driving .bu-vehicle-panel { display: block; }
 .bu-hud.driving .bu-weapon-panel { display: none; }
+.bu-hud.skybike .bu-vehicle-panel { border-right-color: #8db4c4; }
 .bu-veh-title {
   font-family: 'Orbitron', sans-serif;
   font-size: 15px;
@@ -1157,6 +1158,12 @@
   letter-spacing: 0.12em;
   color: #7df9ff;
   margin-left: 5px;
+}
+.bu-veh-title .bu-veh-name {
+  font-size: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  margin-left: 0;
 }
 .bu-veh-speed {
   display: flex;
@@ -2201,6 +2208,7 @@
 }
 .bu-veh-title { color: var(--hud-bone); }
 .bu-veh-title span { color: var(--hud-sand); }
+.bu-veh-title .bu-veh-name { color: var(--hud-bone); }
 .bu-veh-speed b { color: var(--hud-bone); font-weight: 700; }
 .bu-veh-speed span { color: rgba(201, 194, 180, 0.72); }
 .bu-veh-row { color: rgba(201, 194, 180, 0.82); }

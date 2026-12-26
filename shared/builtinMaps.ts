@@ -32,6 +32,18 @@ const elevatedBox = (
   style: ColliderStyle = 'platform',
 ): MapCollider => ({ id, pos: [x, topY - thickness / 2, z], size: [w, thickness, d], style });
 
+/** Elevated box sitting on another surface (baseY is the surface under it). */
+const blockOn = (
+  id: string,
+  x: number,
+  z: number,
+  w: number,
+  h: number,
+  d: number,
+  baseY: number,
+  style: ColliderStyle = 'rock',
+): MapCollider => ({ id, pos: [x, baseY + h / 2, z], size: [w, h, d], style });
+
 const ramp = (
   id: string,
   x: number,
@@ -204,6 +216,7 @@ const UMBRA_BASIN: MapDef = {
     { id: 'v-b', x: 66, z: 20, yaw: 0 },
     { id: 'v-c', x: 28, z: -64, yaw: Math.PI },
     { id: 'v-d', x: -28, z: 64, yaw: 0 },
+    { id: 'v-sky', x: -55, z: 40, yaw: 0, kind: 'skybike' },
   ],
   hillPoints: [
     [0, 0, 0],
@@ -322,6 +335,7 @@ const CITADEL_NINE: MapDef = {
     { id: 'v-b', x: 42, z: 36, yaw: 0 },
     { id: 'v-c', x: -66, z: 14, yaw: Math.PI },
     { id: 'v-d', x: 66, z: -14, yaw: 0 },
+    { id: 'v-sky', x: -62, z: 0, yaw: 0, kind: 'skybike' },
   ],
   hillPoints: [
     [0, 0, 0],
@@ -440,6 +454,7 @@ const FROSTLINE: MapDef = {
     { id: 'v-b', x: 36, z: 36, yaw: Math.PI / 2 },
     { id: 'v-c', x: -54, z: -8, yaw: -Math.PI / 2 },
     { id: 'v-d', x: 54, z: 8, yaw: Math.PI / 2 },
+    { id: 'v-sky', x: 60, z: 0, yaw: 0, kind: 'skybike' },
   ],
   hillPoints: [
     [0, 0, 0],
@@ -467,4 +482,170 @@ const FROSTLINE: MapDef = {
   ],
 };
 
-export const BUILTIN_MAPS: MapDef[] = [UMBRA_BASIN, CITADEL_NINE, FROSTLINE];
+// ===========================================================================
+// UMBRA DEPTHS — colossal six-tier cavern arena, 144 m half-size (288 m across)
+// ===========================================================================
+const DEPTH_LEVEL_TOPS = [3.4, 6.8, 10.2, 13.6, 17.0, 20.4];
+const DEPTH_RAMP_CENTERS = [-34, -14, 6, 26, 46, 66];
+const DEPTH_DECK_CENTERS = [-24, -4, 16, 36, 56, 76];
+
+/** Builds one terraced cavern spire with six ramp-climbable decks and side grottos. */
+function buildDepthSpire(side: 'a' | 'b'): { colliders: MapCollider[]; ramps: MapRampDef[] } {
+  const mirrored = side === 'b';
+  const sx = mirrored ? -1 : 1;
+  const zc = mirrored ? -60 : 60;
+  const zcCave = mirrored ? -68.8 : 68.8;
+  const colliders: MapCollider[] = [];
+  const ramps: MapRampDef[] = [];
+  for (let i = 0; i < DEPTH_LEVEL_TOPS.length; i++) {
+    const top = DEPTH_LEVEL_TOPS[i];
+    const deckX = sx * DEPTH_DECK_CENTERS[i];
+    colliders.push(elevatedBox(`depth-${side}-deck-${i + 1}`, deckX, zc, 8, 26, top, 0.6, 'platform'));
+    const baseY = i === 0 ? 0 : DEPTH_LEVEL_TOPS[i - 1];
+    ramps.push(
+      ramp(
+        `depth-${side}-ramp-${i + 1}`,
+        sx * DEPTH_RAMP_CENTERS[i],
+        zc,
+        7,
+        12,
+        top - baseY,
+        mirrored ? '-x' : '+x',
+        'stone',
+        baseY,
+      ),
+    );
+    if (i % 2 === 0) {
+      // Cave grotto tucked into the outer edge of decks 1, 3 and 5.
+      colliders.push({
+        id: `depth-${side}-grotto-roof-${i + 1}`,
+        pos: [deckX, top + 3.1, zcCave],
+        size: [6.2, 0.6, 5.0],
+        style: 'rock',
+      });
+      colliders.push(blockOn(`depth-${side}-grotto-wall-${i + 1}-in`, deckX, zcCave - sx * 2.35, 6.2, 2.8, 0.5, top, 'rock'));
+      colliders.push(blockOn(`depth-${side}-grotto-wall-${i + 1}-out`, deckX, zcCave + sx * 2.35, 6.2, 2.8, 0.5, top, 'rock'));
+    }
+  }
+  return { colliders, ramps };
+}
+
+/** Four broad ground-level cave tunnels: two east-west, two north-south. */
+function buildDepthCaves(): MapCollider[] {
+  const out: MapCollider[] = [];
+  for (const [tag, zc] of [['s', -30], ['n', 30]] as const) {
+    out.push(elevatedBox(`depth-cave-${tag}-roof`, 0, zc, 72, 15, 4.5, 1.2, 'tunnel'));
+    out.push(box(`depth-cave-${tag}-wall-low`, 0, zc - 6.2, 72, 4.2, 3, 'tunnel'));
+    out.push(box(`depth-cave-${tag}-wall-high`, 0, zc + 6.2, 72, 4.2, 3, 'tunnel'));
+  }
+  for (const [tag, xc] of [['w', -100], ['e', 100]] as const) {
+    out.push(elevatedBox(`depth-cave-${tag}-roof`, xc, 0, 15, 56, 4.5, 1.2, 'tunnel'));
+    out.push(box(`depth-cave-${tag}-wall-low`, xc - 6.2, 0, 3, 4.2, 56, 'tunnel'));
+    out.push(box(`depth-cave-${tag}-wall-high`, xc + 6.2, 0, 3, 4.2, 56, 'tunnel'));
+  }
+  return out;
+}
+
+const DEPTH_SPIRE_A = buildDepthSpire('a');
+const DEPTH_SPIRE_B = buildDepthSpire('b');
+
+const DEPTH_COLLIDERS: MapCollider[] = [
+  ...DEPTH_SPIRE_A.colliders,
+  ...DEPTH_SPIRE_B.colliders,
+  ...buildDepthCaves(),
+
+  // Four corner cliff massifs frame the colossal arena.
+  box('depth-cliff-nw', -122, 114, 18, 12, 20, 'rock'),
+  box('depth-cliff-ne', 122, 114, 18, 12, 20, 'rock'),
+  box('depth-cliff-sw', -122, -114, 18, 12, 20, 'rock'),
+  box('depth-cliff-se', 122, -114, 18, 12, 20, 'rock'),
+
+  // Mid-field rock outcrops and canyon cover.
+  box('depth-rock-w', -72, -10, 10, 5.5, 10, 'rock'),
+  box('depth-rock-e', 72, 10, 10, 5.5, 10, 'rock'),
+  box('depth-cover-rock-w', -80, 90, 8, 4.5, 8, 'rock'),
+  box('depth-cover-rock-e', 80, -90, 8, 4.5, 8, 'rock'),
+
+  // Central ring pillars leave a wide cross plaza around the hill.
+  box('depth-pillar-nw', -16, -16, 4, 5, 4, 'rock'),
+  box('depth-pillar-ne', 16, -16, 4, 5, 4, 'rock'),
+  box('depth-pillar-sw', -16, 16, 4, 5, 4, 'rock'),
+  box('depth-pillar-se', 16, 16, 4, 5, 4, 'rock'),
+];
+
+const DEPTH_RAMPS: MapRampDef[] = [...DEPTH_SPIRE_A.ramps, ...DEPTH_SPIRE_B.ramps];
+
+const UMBRA_DEPTHS: MapDef = {
+  id: 'umbra_depths',
+  name: 'Umbra Depths',
+  tagline: 'Colossal cavern arena · Six climbable tiers · Cave tunnels',
+  description: 'A 288-metre cavern expanse with twin six-tier terraced spires, floating grotto caves, four broad ground tunnels and wide vehicle ramps climbing to 20 metres.',
+  theme: 'canyon',
+  halfSize: 144,
+  palette: {
+    skyTop: '#041018',
+    skyHorizon: '#b3684a',
+    fog: '#20343a',
+    ground: '#34463a',
+    groundAlt: '#52664c',
+    accent: '#5be7ff',
+    sun: '#ffd09a',
+  },
+  colliders: DEPTH_COLLIDERS,
+  ramps: DEPTH_RAMPS,
+  spawns: symmetricSpawns(-123, [
+    [0, -2], [-16, -1], [16, -1], [-32, 0], [32, 0], [-52, 1], [52, 1], [68, 0],
+  ]),
+  weaponPads: symmetricPads([
+    ['sniper', -80, 116],
+    ['rocket', -58, -14],
+    ['shotgun', -20, 44],
+    ['voidblade', -10, 76],
+    ['overshield', -110, -96],
+    ['bubble', -36, -12],
+    ['pulse', -20, -104],
+  ]),
+  vehicles: [
+    { id: 'raider-s', x: -70, z: -90, yaw: Math.PI },
+    { id: 'raider-n', x: 70, z: 90, yaw: 0 },
+    { id: 'raider-w', x: -90, z: 20, yaw: -Math.PI / 2 },
+    { id: 'raider-e', x: 90, z: -20, yaw: Math.PI / 2 },
+    { id: 'sky-w', x: -50, z: 8, yaw: 0, kind: 'skybike' },
+    { id: 'sky-e', x: 50, z: -8, yaw: Math.PI, kind: 'skybike' },
+    { id: 'sky-s', x: 0, z: -94, yaw: Math.PI, kind: 'skybike' },
+    { id: 'sky-n', x: 0, z: 94, yaw: 0, kind: 'skybike' },
+  ],
+  hillPoints: [
+    [0, 0, 0],
+    [-60, 0, 0],
+    [60, 0, 0],
+    [0, 0, -90],
+    [0, 0, 90],
+  ],
+  bases: { alpha: { x: 0, z: -132 }, bravo: { x: 0, z: 132 } },
+  ballSpawn: [0, 0, 0],
+  nav: [
+    // Spawn lanes and outer ring
+    [0, -120], [0, -112], [-8, -112], [8, -112], [0, -100], [-30, -100], [30, -100], [-56, -104], [56, -104],
+    [-90, -100], [90, -100], [-90, -76], [90, -76], [-90, -56], [90, -56], [-90, -40], [90, -40],
+    [-90, -20], [90, -20], [-90, 0], [90, 0], [-90, 20], [90, 20], [-90, 40], [90, 40],
+    [-90, 56], [90, 56], [-90, 76], [90, 76], [-90, 100], [90, 100],
+    [-56, 104], [56, 104], [-30, 100], [30, 100], [0, 100], [0, 112], [-8, 112], [8, 112], [0, 120],
+    // Inner ground routes and under-tier pass-throughs
+    [-56, -44], [56, -44], [-56, 0], [56, 0], [-56, 44], [56, 44],
+    [-20, -44], [20, -44], [-20, 44], [20, 44],
+    [-44, -44], [44, -44], [-44, -16], [44, -16], [-44, 16], [44, 16], [-44, 44], [44, 44],
+    [-36, -52], [36, -52], [-36, 52], [36, 52],
+    [-20, -12], [20, 12], [-26, -18], [26, 18],
+    [-56, -76], [56, -76], [-56, 76], [56, 76],
+    // South and north ground cave corridors
+    [-40, -30], [-28, -30], [-16, -30], [0, -30], [16, -30], [28, -30], [40, -30],
+    [-40, 30], [-28, 30], [-16, 30], [0, 30], [16, 30], [28, 30], [40, 30],
+    // East and west ground cave corridors plus mouth connectors
+    [100, -34], [100, -24], [100, -12], [100, 0], [100, 12], [100, 24], [100, 34],
+    [-100, -34], [-100, -24], [-100, -12], [-100, 0], [-100, 12], [-100, 24], [-100, 34],
+    [84, -34], [84, 34], [-84, -34], [-84, 34],
+  ],
+};
+
+export const BUILTIN_MAPS: MapDef[] = [UMBRA_BASIN, CITADEL_NINE, FROSTLINE, UMBRA_DEPTHS];

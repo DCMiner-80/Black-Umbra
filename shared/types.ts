@@ -11,6 +11,7 @@ export type PowerupId = 'overshield' | 'grenades';
 export type GrenadeId = 'frag' | 'plasma';
 export type BotDifficulty = 'recruit' | 'normal' | 'heroic' | 'legendary';
 export type MapTheme = 'canyon' | 'citadel' | 'frost' | 'forge';
+export type VehicleKind = 'raider' | 'skybike';
 export type Quality = 'low' | 'medium' | 'high';
 
 export interface PlayerProfile {
@@ -105,6 +106,8 @@ export interface VehicleSpawnDef {
   x: number;
   z: number;
   yaw: number;
+  /** Vehicle model and handling type. Defaults to 'raider'. */
+  kind?: VehicleKind;
 }
 
 export interface MapDef {
@@ -356,8 +359,15 @@ export interface PickupSnapshot {
 
 export interface VehicleSnapshot {
   id: string;
+  kind: VehicleKind;
   x: number;
+  /** Vertical position of the vehicle chassis base (ground, ramp, deck, or air). */
+  y: number;
   z: number;
+  /** Vertical speed in m/s. Non-zero for airborne drop, hover, and flight. */
+  vy: number;
+  /** Nose pitch in radians (positive is nose up) from ramps or flight. */
+  pitch: number;
   yaw: number;
   /** Yaw rate in rad/s for smooth client extrapolation between snapshots. */
   yawVel: number;

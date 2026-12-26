@@ -241,7 +241,7 @@ describe('map gameplay QA — geometry and traversal', () => {
           expect(downReached, `${label} did not walk back down`).toBe(true);
           expect(downAir, `${label} fell off while descending`).toBe(false);
           expect(back.onGround).toBe(true);
-          expect(back.y, `${label} back at ground`).toBeLessThan(0.05);
+          expect(back.y, `${label} back at ramp base`).toBeCloseTo(baseY, 1);
         }
 
         // Stepping off the side of the slope drops cleanly to the floor without trapping.
@@ -732,7 +732,7 @@ describe('map gameplay QA — human Match traversal', () => {
           }
         }
         expect(down, `${map.id} ramp ${r.id} never walked back down in Match (y=${p.y.toFixed(2)})`).toBe(true);
-        expect(p.y, `${map.id} ramp ${r.id} back at ground in Match`).toBeLessThan(0.05);
+        expect(p.y, `${map.id} ramp ${r.id} back at ramp base in Match`).toBeCloseTo(baseY, 1);
         expect(p.onGround).toBe(true);
         expect(downAir, `${map.id} ramp ${r.id} airborne ticks descending`).toBe(0);
       }

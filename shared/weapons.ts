@@ -49,6 +49,7 @@ export const VEHICLE_SPEED = 15;
 export const VEHICLE_BOOST_SPEED = 22;
 export const VEHICLE_RADIUS = 1.45;
 export const VEHICLE_ENTER_RANGE = 4.2;
+export const VEHICLE_ENTER_VERTICAL_TOLERANCE = 1.25;
 /** Body height used for height-aware vehicle collision (fits under tunnel ceilings). */
 export const VEHICLE_COLLISION_HEIGHT = 2.45;
 /** Vehicle handling tuning (arcade feel, shared by server physics and tests). */
@@ -63,6 +64,39 @@ export const VEHICLE_MAX_YAW_RATE = 1.85;
 export const VEHICLE_YAW_RESPONSE = 10;
 export const VEHICLE_YAW_RETURN = 8;
 export const VEHICLE_COLLISION_SCRUB = 30;
+export const VEHICLE_SEAT_HEIGHT = 0.55;
+
+/** Gravity Skybike: hovering twin-gun flight motorcycle. */
+export const SKYBIKE_MAX_HEALTH = 190;
+export const SKYBIKE_SPEED = 18;
+export const SKYBIKE_BOOST_SPEED = 27;
+export const SKYBIKE_RADIUS = 1.25;
+export const SKYBIKE_COLLISION_HEIGHT = 2.0;
+export const SKYBIKE_HOVER_HEIGHT = 1.15;
+export const SKYBIKE_MAX_ALTITUDE = 34;
+export const SKYBIKE_ASCEND_SPEED = 8.5;
+export const SKYBIKE_DESCEND_SPEED = 10;
+export const SKYBIKE_VERTICAL_ACCEL = 24;
+export const SKYBIKE_ACCEL = 16;
+export const SKYBIKE_REVERSE_ACCEL = 13;
+export const SKYBIKE_BOOST_ACCEL = 22;
+export const SKYBIKE_BRAKE = 26;
+export const SKYBIKE_COAST_DRAG = 5.5;
+export const SKYBIKE_STEER_RESPONSE = 10;
+export const SKYBIKE_STEER_RETURN = 7;
+export const SKYBIKE_MAX_YAW_RATE = 2.25;
+export const SKYBIKE_YAW_RESPONSE = 11;
+export const SKYBIKE_YAW_RETURN = 8.5;
+export const SKYBIKE_COLLISION_SCRUB = 24;
+export const SKYBIKE_SEAT_HEIGHT = 0.8;
+export const SKYBIKE_RIDER_HEIGHT = SKYBIKE_SEAT_HEIGHT + PLAYER_HEIGHT;
+export const SKYBIKE_ENTER_VERTICAL_TOLERANCE = 2.2;
+export const SKYBIKE_GUN_FIRE_RATE = 10;
+export const SKYBIKE_GUN_DAMAGE = 6;
+export const SKYBIKE_GUN_RANGE = 85;
+export const SKYBIKE_GUN_SPREAD = 0.018;
+export const SKYBIKE_GUN_MUZZLE_SPACING = 0.28;
+export const SKYBIKE_GUN_ORIGIN_HEIGHT = 0.95;
 
 export const TEAM_NAMES = {
   alpha: 'ALPHA',

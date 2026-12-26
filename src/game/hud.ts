@@ -6,6 +6,7 @@ import type {
   MapDef,
   PlayerSnapshot,
   Team,
+  VehicleKind,
 } from '../../shared/types';
 import { MODES, WEAPONS, HILL_RADIUS } from '../../shared/weapons';
 
@@ -14,6 +15,8 @@ import { MODES, WEAPONS, HILL_RADIUS } from '../../shared/weapons';
 const HUD_TEAM_COLORS: Record<Team, string> = { alpha: '#8db4c4', bravo: '#d9915c' };
 const HUD_INFECTION_COLORS: Record<Team, string> = { alpha: '#c9b486', bravo: '#b47b93' };
 const HUD_WEAPON_ACCENT = '#d6b37a';
+const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
+const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> TWIN GUNS <kbd>E</kbd> EXIT';
 const COMPASS_CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 const COMPASS_PX_PER_DEG = 4;
 const COMPASS_CENTER_PX = 190;
@@ -61,8 +64,12 @@ export interface HudLiveInfo {
   localYaw: number;
   zoomed: boolean;
   inVehicle: boolean;
-  /** True when a living player on foot can press E to enter a nearby free Raider. */
+  /** True when a living player on foot can press E to enter a nearby free vehicle. */
   nearVehicle: boolean;
+  /** Type of the nearby free vehicle, when nearVehicle is true. */
+  nearVehicleKind?: VehicleKind | null;
+  /** Type of the vehicle the local player is driving. */
+  vehicleKind?: VehicleKind;
   vehicleSpeed: number;
   vehicleBoost: number;
   vehicleHealth: number;
@@ -139,7 +146,7 @@ const HUD_HTML = /* html */ `
     </div>
     <div class="bu-damage-layer" data-ref="damageLayer"></div>
     <div class="bu-lock-msg" data-ref="lockMsg"></div>
-    <div class="bu-vehicle-prompt" data-ref="vehiclePrompt"><kbd>E</kbd><span>ENTER RAIDER</span></div>
+    <div class="bu-vehicle-prompt" data-ref="vehiclePrompt"><kbd>E</kbd><span data-ref="enterVehicleText">ENTER RAIDER</span></div>
   </div>
 
   <div class="bu-bottomleft">
@@ -173,11 +180,11 @@ const HUD_HTML = /* html */ `
       </div>
     </div>
     <div class="bu-vehicle-panel">
-      <div class="bu-veh-title">RAIDER <span>ALL-TERRAIN ASSAULT VEHICLE</span></div>
+      <div class="bu-veh-title"><span class="bu-veh-name" data-ref="vehName">RAIDER</span> <span data-ref="vehClass">ALL-TERRAIN ASSAULT VEHICLE</span></div>
       <div class="bu-veh-speed"><b data-ref="vehSpeed">0</b><span>KM/H</span></div>
       <div class="bu-veh-row"><span>HULL</span><div class="bu-veh-bar hull"><i data-ref="vehHullFill"></i></div><b data-ref="vehHullNum">280</b></div>
-      <div class="bu-veh-row"><span>BOOST</span><div class="bu-veh-bar boost"><i data-ref="vehBoostFill"></i></div><b>SPACE</b></div>
-      <div class="bu-veh-hint"><kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT</div>
+      <div class="bu-veh-row"><span>BOOST</span><div class="bu-veh-bar boost"><i data-ref="vehBoostFill"></i></div><b data-ref="vehBoostKey">SPACE</b></div>
+      <div class="bu-veh-hint"><span data-ref="vehHintText"><kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT</span></div>
     </div>
   </div>
 
@@ -373,6 +380,8 @@ export class Hud {
     crosshairGapTenths: -1,
     crosshairOpacity: '',
     vehiclePrompt: false,
+    enterVehicleText: '',
+    vehicleKind: '' as VehicleKind | '',
     respawnShown: false,
     respawnKicker: '',
     respawnSub: '',
@@ -461,6 +470,7 @@ export class Hud {
       'respawn', 'respawnKicker', 'respawnCount', 'respawnSub', 'scoreboard', 'controlsHint', 'fps', 'mutedTag',
       'fatalMsg', 'briefCode', 'briefMode', 'briefTitle', 'briefDesc', 'briefObjective', 'briefRoster',
       'compassTrack', 'compassBearing', 'devBadge', 'vehiclePrompt',
+      'enterVehicleText', 'vehName', 'vehClass', 'vehHintText', 'vehBoostKey',
     ];
     for (const n of names) this.refs[n] = this.q(n);
     this.teamLabelAlpha = this.root.querySelector('.bu-score.alpha .bu-team-label') as HTMLElement;
@@ -1435,6 +1445,19 @@ export class Hud {
           c.vehBoostPct = boostTenths;
           this.refs.vehBoostFill.style.width = `${boostTenths}%`;
         }
+        const vKind: VehicleKind = info.vehicleKind === 'skybike' ? 'skybike' : 'raider';
+        if (vKind !== c.vehicleKind) {
+          c.vehicleKind = vKind;
+          const isBike = vKind === 'skybike';
+          this.refs.vehName.textContent = isBike ? 'SKYBIKE' : 'RAIDER';
+          this.refs.vehClass.textContent = isBike ? 'GRAVITY FLIGHT INTERCEPTOR' : 'ALL-TERRAIN ASSAULT VEHICLE';
+          this.refs.vehHintText.innerHTML = isBike ? SKYBIKE_HINT_HTML : RAIDER_HINT_HTML;
+          this.refs.vehBoostKey.textContent = isBike ? 'SHIFT' : 'SPACE';
+          root.classList.toggle('skybike', isBike);
+        }
+      } else if (c.vehicleKind) {
+        c.vehicleKind = '';
+        root.classList.remove('skybike');
       }
 
       // Damage indicators, objective icon visibility, low health, vehicle mode.
@@ -1480,6 +1503,12 @@ export class Hud {
       if (chOpacity !== c.crosshairOpacity) {
         c.crosshairOpacity = chOpacity;
         this.refs.crosshair.style.setProperty('--ch-opacity', chOpacity);
+      }
+      const nearKind: VehicleKind = info.nearVehicleKind === 'skybike' ? 'skybike' : 'raider';
+      const enterText = nearKind === 'skybike' ? 'ENTER SKYBIKE' : 'ENTER RAIDER';
+      if (enterText !== c.enterVehicleText) {
+        c.enterVehicleText = enterText;
+        this.refs.enterVehicleText.textContent = enterText;
       }
       const vehiclePrompt = Boolean(info.nearVehicle) && !local?.vehicleId && snap.phase === 'playing' && !this.resultsActive;
       if (vehiclePrompt !== c.vehiclePrompt) {

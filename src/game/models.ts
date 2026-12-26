@@ -1691,3 +1691,169 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
 
   return { group, wheels, boostGlow };
 }
+
+// ---------------------------------------------------------------------------
+// Gravity Skybike: hovering twin-gun flight motorcycle
+// ---------------------------------------------------------------------------
+
+export function createSkybikeModel(f: ModelFactory): RaiderModel {
+  const group = new THREE.Group();
+  group.name = 'skybike';
+
+  const dark = f.mat('dark');
+  const gun = f.mat('gun');
+  const steel = f.mat('steel');
+  const rubber = f.mat('rubber');
+  const nozzle = f.mat('nozzle');
+  const glass = f.mat('glass');
+  const accent = f.accent('#5df2ff', 1.9);
+  const glowCyan = f.glow('#c8f7ff', 1, false);
+  const glowTeal = f.glow('#34f0df', 0.9, false);
+  const glowRed = f.glow('#ff4a36', 1, false);
+  const R = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, group, mat, pos, size, rot, shadows);
+
+  // Long narrow central monocoque. Forward is -Z.
+  R(gun, [0, 0.82, 0.12], [0.66, 0.44, 1.95]);
+  R(dark, [0, 0.55, 0.08], [0.46, 0.26, 2.05]);
+  R(steel, [0, 0.43, 0.05], [0.24, 0.08, 1.62]);
+  R(gun, [0, 1.04, -0.36], [0.46, 0.18, 1.0]);
+  R(dark, [0, 1.05, 0.4], [0.48, 0.1, 0.72]);
+  R(dark, [0, 1.19, -0.44], [0.34, 0.06, 0.44], [-0.08, 0, 0], false);
+  R(accent, [0, 1.225, -0.54], [0.16, 0.022, 0.24], undefined, false);
+  for (let i = 0; i < 3; i++) {
+    R(dark, [0, 1.21 - i * 0.012, -0.24 + i * 0.06], [0.3, 0.022, 0.035], undefined, false);
+  }
+
+  // Side armour plates and glowing keel lines.
+  for (const side of [-1, 1]) {
+    R(dark, [side * 0.355, 0.82, 0.14], [0.1, 0.3, 1.54]);
+    R(gun, [side * 0.41, 0.88, -0.1], [0.045, 0.11, 0.86]);
+    R(accent, [side * 0.438, 0.88, -0.18], [0.018, 0.04, 0.58], undefined, false);
+    R(accent, [side * 0.438, 0.88, 0.68], [0.018, 0.032, 0.22], undefined, false);
+  }
+  R(glowTeal, [0, 0.395, 0.08], [0.3, 0.022, 1.7], undefined, false);
+
+  // Saddle seat with stitched pads and rear bolster.
+  R(dark, [0, 1.02, 0.4], [0.46, 0.12, 0.8]);
+  R(rubber, [0, 1.12, 0.36], [0.42, 0.12, 0.72]);
+  R(rubber, [0, 1.2, 0.76], [0.34, 0.24, 0.2], [0.16, 0, 0]);
+  for (let i = 0; i < 3; i++) {
+    R(dark, [0, 1.185, 0.16 + i * 0.17], [0.44, 0.022, 0.045], undefined, false);
+  }
+
+  // Front fork, steering head and handlebars.
+  cylY(f, group, gun, 0, 1.16, -0.64, 0.09, 0.34);
+  cylY(f, group, nozzle, 0, 1.3, -0.64, 0.06, 0.08, false);
+  for (const side of [-1, 1]) {
+    R(steel, [side * 0.18, 0.88, -0.93], [0.07, 0.62, 0.09], [0.5, 0, 0]);
+    R(dark, [side * 0.18, 1.11, -0.7], [0.11, 0.08, 0.24], [0.5, 0, 0]);
+  }
+  cylY(f, group, steel, 0, 1.4, -0.5, 0.05, 0.38);
+  cylY(f, group, dark, 0, 1.59, -0.5, 0.075, 0.08);
+  cylXAxis(f, group, steel, 0, 1.57, -0.48, 0.034, 1.04);
+  for (const side of [-1, 1]) {
+    cylXAxis(f, group, rubber, side * 0.47, 1.57, -0.48, 0.052, 0.2);
+    cylXAxis(f, group, accent, side * 0.57, 1.57, -0.48, 0.042, 0.035, false);
+  }
+  R(dark, [0, 1.53, -0.57], [0.26, 0.15, 0.06], [0.25, 0, 0]);
+  R(glowCyan, [0, 1.54, -0.607], [0.18, 0.085, 0.015], [0.25, 0, 0], false);
+
+  // Front fairing, windscreen and twin headlight strips.
+  R(gun, [0, 0.86, -1.02], [0.56, 0.32, 0.5], [-0.06, 0, 0]);
+  R(dark, [0, 1.05, -1.04], [0.48, 0.1, 0.4], [-0.06, 0, 0], false);
+  R(dark, [0, 0.82, -1.28], [0.4, 0.24, 0.2], [0.12, 0, 0]);
+  R(gun, [0, 0.64, -1.2], [0.3, 0.14, 0.38]);
+  R(glass, [0, 1.26, -0.84], [0.44, 0.34, 0.035], [0.5, 0, 0], false);
+  R(dark, [0, 1.29, -0.77], [0.5, 0.05, 0.08], [0.5, 0, 0]);
+  for (const side of [-1, 1]) {
+    R(dark, [side * 0.15, 0.88, -1.37], [0.22, 0.11, 0.06]);
+    R(glowCyan, [side * 0.15, 0.88, -1.405], [0.17, 0.07, 0.025], undefined, false);
+    R(accent, [side * 0.288, 0.84, -1.02], [0.02, 0.06, 0.36], undefined, false);
+  }
+
+  // Exposed twin machine-gun turrets: yokes, receivers, feed boxes and barrels.
+  for (const side of [-1, 1]) {
+    const gx = side * 0.42;
+    cylY(f, group, gun, side * 0.39, 1.02, -0.56, 0.1, 0.3);
+    cylY(f, group, nozzle, side * 0.39, 1.18, -0.56, 0.075, 0.06, false);
+    R(steel, [side * 0.36, 1.11, -0.6], [0.16, 0.12, 0.24]);
+    R(gun, [gx, 1.02, -0.68], [0.24, 0.28, 0.48]);
+    R(dark, [gx, 1.165, -0.68], [0.18, 0.055, 0.4], undefined, false);
+    R(accent, [gx, 1.02, -0.925], [0.12, 0.08, 0.022], undefined, false);
+    R(dark, [side * 0.32, 0.92, -0.34], [0.18, 0.22, 0.3]);
+    R(steel, [side * 0.355, 1.0, -0.4], [0.085, 0.06, 0.28], undefined, false);
+    // Heat shroud and barrel.
+    cylX(f, group, gun, gx, 1.02, -0.94, 0.092, 0.24, false);
+    cylX(f, group, dark, gx, 1.02, -1.08, 0.075, 1.2);
+    for (let i = 0; i < 3; i++) {
+      cylX(f, group, steel, gx, 1.02, -0.98 - i * 0.14, 0.088, 0.045, false);
+    }
+    cylX(f, group, steel, gx, 1.02, -1.64, 0.09, 0.13);
+    cylX(f, group, nozzle, gx, 1.02, -1.705, 0.068, 0.05, false);
+    cylX(f, group, glowCyan, gx, 1.02, -1.732, 0.045, 0.016, false);
+  }
+
+  // Outrigger gravity repulsor pods: four ducted hover turbines (front/rear, left/right).
+  const wheels: THREE.Object3D[] = [];
+  const podZ = [-0.62, 0.74];
+  for (const side of [-1, 1]) {
+    for (const pz of podZ) {
+      const px = side * 0.84;
+      // Armoured nacelle and mounting arm.
+      R(gun, [px, 0.56, pz], [0.38, 0.5, 0.72]);
+      R(dark, [px, 0.78, pz], [0.32, 0.08, 0.62]);
+      R(steel, [side * 0.98, 0.56, pz], [0.06, 0.36, 0.5]);
+      R(dark, [side * 0.55, 0.62, pz], [0.52, 0.14, 0.18]);
+      R(accent, [side * 0.55, 0.705, pz], [0.34, 0.025, 0.05], undefined, false);
+      R(accent, [px, 0.825, pz], [0.18, 0.022, 0.34], undefined, false);
+      R(glowTeal, [px, 0.25, pz], [0.26, 0.024, 0.56], undefined, false);
+      // Glowing duct ring and dark inner shroud.
+      f.part(group, 'torus', accent, [side * 0.985, 0.56, pz], [0.415, 0.415, 0.25], [0, Math.PI / 2, 0], false);
+      f.part(group, 'torus', dark, [side * 0.975, 0.56, pz], [0.36, 0.36, 0.36], [0, Math.PI / 2, 0]);
+      // Spinning turbine fan. Axis is X so engine wheelSpin rotates it about its hub.
+      const wg = new THREE.Group();
+      wg.position.set(side * 0.995, 0.56, pz);
+      cylXAxis(f, wg, steel, 0, 0, 0, 0.075, 0.11, false);
+      cylXAxis(f, wg, nozzle, side * 0.02, 0, 0, 0.11, 0.14);
+      f.part(wg, 'cylinder', glowCyan, [side * 0.06, 0, 0], [0.085, 0.018, 0.085], [0, 0, Math.PI / 2], false);
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2;
+        f.part(wg, 'rbox', i % 2 === 0 ? steel : dark, [0, Math.cos(a) * 0.17, Math.sin(a) * 0.17], [0.045, 0.29, 0.085], [a, 0, 0], false);
+      }
+      mergeGroup(wg);
+      group.add(wg);
+      wheels.push(wg);
+    }
+  }
+
+  // Rear engine block, vents, tail fin and twin boost nozzles.
+  R(gun, [0, 0.9, 1.08], [0.54, 0.44, 0.46]);
+  R(dark, [0, 1.14, 1.08], [0.4, 0.08, 0.36]);
+  for (let i = 0; i < 3; i++) {
+    R(dark, [0, 1.03 - i * 0.04, 1.31], [0.34, 0.028, 0.03], undefined, false);
+  }
+  R(dark, [0, 1.2, 1.18], [0.08, 0.42, 0.42], [-0.25, 0, 0]);
+  R(accent, [0, 1.34, 1.09], [0.022, 0.1, 0.2], undefined, false);
+  for (const side of [-1, 1]) {
+    R(gun, [side * 0.3, 1.04, 1.18], [0.12, 0.07, 0.34], undefined, false);
+    cylX(f, group, steel, side * 0.2, 0.7, 1.32, 0.105, 0.28);
+    cylX(f, group, nozzle, side * 0.2, 0.7, 1.44, 0.085, 0.1, false);
+    cylX(f, group, glowCyan, side * 0.2, 0.7, 1.49, 0.06, 0.025, false);
+    R(dark, [side * 0.33, 0.98, 1.33], [0.18, 0.08, 0.08]);
+    R(glowRed, [side * 0.33, 0.98, 1.372], [0.14, 0.05, 0.02], undefined, false);
+  }
+  // Small winglets over the rear pods.
+  for (const side of [-1, 1]) {
+    R(gun, [side * 0.58, 1.06, 1.0], [0.42, 0.055, 0.26], [-0.18, 0, side * -0.14]);
+    R(accent, [side * 0.72, 1.075, 1.02], [0.13, 0.018, 0.2], [-0.18, 0, side * -0.14], false);
+  }
+
+  // Rear boost glow (engine toggles visibility and pulses the scale).
+  const boostGlow = f.part(group, 'cone', f.glow('#63f0ff', 0.85), [0, 0.82, 1.58], [0.3, 1.0, 0.3], [Math.PI / 2, 0, 0], false);
+  boostGlow.visible = false;
+  boostGlow.userData.noMerge = true;
+
+  mergeGroup(group);
+
+  return { group, wheels, boostGlow };
+}
