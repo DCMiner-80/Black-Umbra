@@ -1,9 +1,9 @@
 // Focused headless browser playtest for the right-mouse grenade update.
-// Run against a production build (default http://127.0.0.1:3000) or any BASE_URL.
+// Run against a production build (default http://127.0.0.1:3010) or any BASE_URL.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 
-const BASE = process.env.BASE_URL || 'http://127.0.0.1:3000';
+const BASE = process.env.BASE_URL || 'http://127.0.0.1:3010';
 const SHOTS = process.env.SHOTS_DIR || 'screenshots/browser-grenades';
 const MIN_AVG_FPS = Number(process.env.MIN_AVG_FPS || 18);
 const MAX_INPUT_LATENCY_MS = Number(process.env.MAX_INPUT_LATENCY_MS || 1600);

@@ -1,11 +1,11 @@
 // Visual + interaction browser playtest for the operator model, HUD controls and a live bot match.
-// Run against a production build (default http://127.0.0.1:3000) or any BASE_URL.
+// Run against a production build (default http://127.0.0.1:3010) or any BASE_URL.
 // Headless software WebGL is slow; this script records screenshots and layout checks, and treats
 // software-rendered timing as informational except for the app-level control logic.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 
-const BASE = process.env.BASE_URL || 'http://127.0.0.1:3000';
+const BASE = process.env.BASE_URL || 'http://127.0.0.1:3010';
 const SHOTS = process.env.SHOTS_DIR || 'screenshots/browser-operator';
 fs.mkdirSync(SHOTS, { recursive: true });
 

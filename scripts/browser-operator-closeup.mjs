@@ -3,7 +3,7 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 
-const BASE = process.env.BASE_URL || 'http://127.0.0.1:3000';
+const BASE = process.env.BASE_URL || 'http://127.0.0.1:3010';
 const SHOTS = process.env.SHOTS_DIR || 'screenshots/browser-operator';
 fs.mkdirSync(SHOTS, { recursive: true });
 
