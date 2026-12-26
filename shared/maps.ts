@@ -3,269 +3,16 @@ import type {
   ForgeObject,
   ForgeObjectKind,
   GameMode,
-  MapCollider,
   MapDef,
   PickupWeaponId,
   PowerupId,
   RoomSettings,
-  Vec3,
 } from './types';
 import { DEFAULT_ROOM_SETTINGS, MODES } from './weapons';
 import { circleFree, clamp, randomId } from './collision';
+import { BUILTIN_MAPS } from './builtinMaps';
 
-const box = (
-  id: string,
-  x: number,
-  z: number,
-  w: number,
-  h: number,
-  d: number,
-  style: MapCollider['style'] = 'wall',
-): MapCollider => ({ id, pos: [x, h / 2, z], size: [w, h, d], style });
-
-/** Adds a 180-degree rotated copy of each half-map feature around the origin. */
-function symmetricColliders(items: [string, number, number, number, number, number, MapCollider['style']?][]): MapCollider[] {
-  const out: MapCollider[] = [];
-  for (const [id, x, z, w, h, d, style] of items) {
-    out.push(box(id, x, z, w, h, d, style));
-    if (Math.abs(x) > 0.001 || Math.abs(z) > 0.001) {
-      out.push(box(id + '-m', -x, -z, w, h, d, style));
-    }
-  }
-  return out;
-}
-
-function symmetricPads(items: [string, number, number][]): { id: string; item: any; x: number; z: number }[] {
-  const out: { id: string; item: any; x: number; z: number }[] = [];
-  items.forEach(([item, x, z], i) => {
-    out.push({ id: `pad-${i}a`, item, x, z });
-    if (Math.abs(x) > 0.001 || Math.abs(z) > 0.001) {
-      out.push({ id: `pad-${i}b`, item, x: -x, z: -z });
-    }
-  });
-  return out;
-}
-
-const STANDARD_SPAWNS: { alpha: Vec3[]; bravo: Vec3[] } = {
-  alpha: [
-    [0, 0, -35],
-    [-4.5, 0, -34.5],
-    [4.5, 0, -34.5],
-    [-3, 0, -31],
-    [3, 0, -31],
-    [0, 0, -30],
-  ],
-  bravo: [
-    [0, 0, 35],
-    [-4.5, 0, 34.5],
-    [4.5, 0, 34.5],
-    [-3, 0, 31],
-    [3, 0, 31],
-    [0, 0, 30],
-  ],
-};
-
-const UMBRA_BASIN: MapDef = {
-  id: 'umbra_basin',
-  name: 'Umbra Basin',
-  tagline: 'Twilight canyon · Symmetric arena',
-  description: 'A weathered canyon arena built around an ancient ring. Open lanes for vehicles and tight cover for infantry.',
-  theme: 'canyon',
-  halfSize: 44,
-  palette: {
-    skyTop: '#06141d',
-    skyHorizon: '#dd7b4c',
-    fog: '#2a3b40',
-    ground: '#3a4a38',
-    groundAlt: '#5a6a4e',
-    accent: '#68e8ff',
-    sun: '#ffd3a1',
-  },
-  colliders: [
-    // Central ring with four diagonal entrances.
-    box('ring-n', 0, -9.5, 11, 4.2, 3, 'tower'),
-    box('ring-s', 0, 9.5, 11, 4.2, 3, 'tower'),
-    box('ring-w', -9.5, 0, 3, 4.2, 11, 'tower'),
-    box('ring-e', 9.5, 0, 3, 4.2, 11, 'tower'),
-    ...symmetricColliders([
-      ['rock-a', -21, -17, 7, 4.5, 8, 'rock'],
-      ['rock-b', -22, 10, 6, 4, 6, 'rock'],
-      ['rock-c', -33, 3, 6, 5.2, 6, 'rock'],
-      ['rock-d', -26, -31, 7, 4.5, 6, 'rock'],
-      ['ridge', -28, 19, 7, 3.2, 2.2, 'rock'],
-      ['side-rock', -37, -15, 4, 4.8, 8, 'rock'],
-      ['base-cover', -9, 27, 5, 3.2, 2.4, 'cover'],
-      ['base-cover-2', -9, -27, 5, 3.2, 2.4, 'cover'],
-    ]),
-    box('ring-cover', 0, -11.5, 5, 2.6, 1.4, 'cover'),
-    box('ring-cover-2', 0, 11.5, 5, 2.6, 1.4, 'cover'),
-  ],
-  spawns: STANDARD_SPAWNS,
-  weaponPads: symmetricPads([
-    ['sniper', -28, -12],
-    ['rocket', 0, -15],
-    ['shotgun', -16, 6],
-    ['voidblade', -4, 20],
-    ['overshield', -17, -36],
-    ['bubble', -12, -8],
-  ]),
-  vehicles: [
-    { id: 'v-a', x: -16, z: -5, yaw: Math.PI / 2 },
-    { id: 'v-b', x: 16, z: 5, yaw: -Math.PI / 2 },
-  ],
-  hillPoints: [
-    [0, 0, 0],
-    [-16, 0, 0],
-    [16, 0, 0],
-  ],
-  bases: { alpha: { x: 0, z: -36 }, bravo: { x: 0, z: 36 } },
-  ballSpawn: [0, 0, 0],
-  nav: [
-    [0, -33], [-14, -30], [14, -30], [-15, -22], [15, -22], [-33, -21], [33, -18],
-    [33, 18], [-33, 23], [0, -15], [-16, 0], [16, 0], [-16, 8], [16, -8],
-    [0, 15], [-16, -8], [16, 8], [-29, 8], [29, -8], [32, 33], [-32, -33],
-    [-4, 22], [4, -22], [0, 24], [0, -24], [-17, 36], [17, -36],
-  ],
-};
-
-const CITADEL_NINE: MapDef = {
-  id: 'citadel_nine',
-  name: 'Citadel Nine',
-  tagline: 'Neon transit hub · Close quarters',
-  description: 'A dense city grid of plazas, alleys and rooftops. Control the lanes around the central courtyard.',
-  theme: 'citadel',
-  halfSize: 40,
-  palette: {
-    skyTop: '#070916',
-    skyHorizon: '#3f3a8f',
-    fog: '#12142b',
-    ground: '#1a1e35',
-    groundAlt: '#272c4c',
-    accent: '#8b7dff',
-    sun: '#9fd8ff',
-  },
-  colliders: [
-    box('b-nw', -11, -11, 9, 8, 9, 'building'),
-    box('b-ne', 11, -11, 9, 8, 9, 'building'),
-    box('b-sw', -11, 11, 9, 8, 9, 'building'),
-    box('b-se', 11, 11, 9, 8, 9, 'building'),
-    ...symmetricColliders([
-      ['block-a', -7, -25, 9, 4, 4, 'building'],
-      ['block-b', 24, -8, 4, 5, 9, 'building'],
-      ['tower-c', -27, -21, 7, 7, 7, 'tower'],
-      ['container-d', 26, -18, 4, 3.2, 6, 'crate'],
-      ['base-cover', -8, 27, 4, 3, 2.4, 'cover'],
-      ['base-cover-2', -8, -27, 4, 3, 2.4, 'cover'],
-      ['plaza-cover', -25, 1, 3, 3, 5, 'cover'],
-    ]),
-    box('spine-n', 0, -10, 2.2, 3, 5, 'cover'),
-    box('spine-s', 0, 10, 2.2, 3, 5, 'cover'),
-  ],
-  spawns: {
-    alpha: [
-      [0, 0, -34], [-4.5, 0, -33.5], [4.5, 0, -33.5], [-2.5, 0, -30.5], [2.5, 0, -30.5], [0, 0, -29],
-    ],
-    bravo: [
-      [0, 0, 34], [-4.5, 0, 33.5], [4.5, 0, 33.5], [-2.5, 0, 30.5], [2.5, 0, 30.5], [0, 0, 29],
-    ],
-  },
-  weaponPads: symmetricPads([
-    ['sniper', -20, -20],
-    ['rocket', 0, -17],
-    ['shotgun', -22, 16],
-    ['voidblade', -4, 20],
-    ['overshield', -18, -35],
-    ['bubble', -20, 22],
-  ]),
-  vehicles: [
-    { id: 'v-a', x: -31, z: 0, yaw: Math.PI / 2 },
-    { id: 'v-b', x: 31, z: 0, yaw: -Math.PI / 2 },
-  ],
-  hillPoints: [
-    [0, 0, 0],
-    [-19, 0, 0],
-    [19, 0, 0],
-  ],
-  bases: { alpha: { x: 0, z: -36 }, bravo: { x: 0, z: 36 } },
-  ballSpawn: [0, 0, 0],
-  nav: [
-    [0, -33], [0, -22], [0, -14], [0, 0], [-19, 0], [19, 0],
-    [-20, -20], [20, 20], [-20, 20], [20, -20], [-33, 2], [33, -2],
-    [-18, -34], [18, 34], [-9, -17], [9, 17], [9, -17], [-9, 17],
-    [-32, 30], [32, -30], [-33, -30], [33, 30], [0, 20], [0, -20],
-    [-14, 28], [14, -28], [-14, -28], [14, 28], [-23, 22], [23, -22],
-  ],
-};
-
-const FROSTLINE: MapDef = {
-  id: 'frostline',
-  name: 'Frostline',
-  tagline: 'Arctic outpost · Long sightlines',
-  description: 'An isolated research outpost on a frozen plateau. Shipping containers create fast flanks around the ice core.',
-  theme: 'frost',
-  halfSize: 42,
-  palette: {
-    skyTop: '#0b1c2e',
-    skyHorizon: '#9dc8e8',
-    fog: '#a8c6db',
-    ground: '#c9dbe8',
-    groundAlt: '#eef6fb',
-    accent: '#53e0ff',
-    sun: '#fff4d6',
-  },
-  colliders: [
-    box('core-n', 0, -10, 12, 4.6, 3, 'ice'),
-    box('core-s', 0, 10, 12, 4.6, 3, 'ice'),
-    box('core-w', -10, 0, 3, 4.6, 12, 'ice'),
-    box('core-e', 10, 0, 3, 4.6, 12, 'ice'),
-    ...symmetricColliders([
-      ['container-a', -22, -18, 8, 3.2, 4, 'crate'],
-      ['container-b', -20, 14, 4, 3, 9, 'crate'],
-      ['container-c', 19, -23, 7, 3.2, 4, 'crate'],
-      ['container-d', 31, 4, 3.2, 4, 12, 'crate'],
-      ['container-e', -30, 26, 6, 3.2, 5, 'crate'],
-      ['shelf-a', -33, 12, 5, 5, 5, 'ice'],
-      ['base-cover', -8, 27, 4, 3, 2.4, 'cover'],
-      ['base-cover-2', -8, -27, 4, 3, 2.4, 'cover'],
-    ]),
-  ],
-  spawns: {
-    alpha: [
-      [0, 0, -35], [-4.5, 0, -34.5], [4.5, 0, -34.5], [-3, 0, -31], [3, 0, -31], [-9.5, 0, -32.5],
-    ],
-    bravo: [
-      [0, 0, 35], [-4.5, 0, 34.5], [4.5, 0, 34.5], [-3, 0, 31], [3, 0, 31], [9.5, 0, 32.5],
-    ],
-  },
-  weaponPads: symmetricPads([
-    ['sniper', -34, -24],
-    ['rocket', 0, -17],
-    ['shotgun', -15, 8],
-    ['voidblade', -4, 22],
-    ['overshield', -17, -37],
-    ['bubble', -21, 2],
-  ]),
-  vehicles: [
-    { id: 'v-a', x: -27, z: 2, yaw: Math.PI / 2 },
-    { id: 'v-b', x: 27, z: -2, yaw: -Math.PI / 2 },
-  ],
-  hillPoints: [
-    [0, 0, 0],
-    [-17, 0, 0],
-    [17, 0, 0],
-  ],
-  bases: { alpha: { x: 0, z: -36 }, bravo: { x: 0, z: 36 } },
-  ballSpawn: [0, 0, 0],
-  nav: [
-    [0, -34], [0, -24], [0, -16], [0, -6], [0, 0], [0, 6], [0, 16], [0, 24], [0, 34],
-    [-17, 0], [17, 0], [-17, -10], [17, 10], [17, -10], [-17, 10],
-    [22, 22], [-22, -22], [-30, -14], [30, 14], [-27, 16], [27, -16],
-    [-9, -31], [9, 31], [30, -31], [-30, 31], [-14, -34], [14, 34],
-    [-10, 22], [10, -22], [-26, -7], [26, 7], [34, -18], [-34, 18],
-  ],
-};
-
-export const BUILTIN_MAPS: MapDef[] = [UMBRA_BASIN, CITADEL_NINE, FROSTLINE];
+export { BUILTIN_MAPS };
 export const FORGE_MAP_ID = 'forge_custom';
 
 export function getBuiltinMap(id: string): MapDef | undefined {
@@ -325,6 +72,7 @@ export function buildForgeMap(design: ForgeDesign): MapDef {
       sun: '#ffe4b0',
     },
     colliders: [],
+    ramps: [],
     spawns: {
       alpha: [
         [0, 0, -33], [-4.5, 0, -32.5], [4.5, 0, -32.5], [-3, 0, -29], [3, 0, -29], [0, 0, -28.5],
@@ -467,12 +215,12 @@ export function resolveMap(mapId: string, customMap?: ForgeDesign | null): MapDe
     const clean = sanitizeForgeDesign(customMap);
     return buildForgeMap(clean ?? { version: 1, name: 'Forge Map', objects: [] });
   }
-  return getBuiltinMap(mapId) ?? UMBRA_BASIN;
+  return getBuiltinMap(mapId) ?? BUILTIN_MAPS[0];
 }
 
 export function mapNameFor(mapId: string, customMap?: ForgeDesign | null): string {
   if (mapId === FORGE_MAP_ID) return sanitizeForgeDesign(customMap)?.name || 'Forge Map';
-  return getBuiltinMap(mapId)?.name ?? 'Umbra Basin';
+  return getBuiltinMap(mapId)?.name ?? BUILTIN_MAPS[0].name;
 }
 
 export function defaultSettingsForMode(mode: GameMode): RoomSettings {

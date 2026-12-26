@@ -55,6 +55,7 @@ import {
   SPAWN_PROTECTION_MS,
   TEAM_NAMES,
   VEHICLE_BOOST_SPEED,
+  VEHICLE_COLLISION_HEIGHT,
   VEHICLE_ENTER_RANGE,
   VEHICLE_MAX_HEALTH,
   VEHICLE_RADIUS,
@@ -62,6 +63,7 @@ import {
   WEAPONS,
 } from '../shared/weapons';
 import {
+  circleFreeAtHeight,
   clamp,
   dist2D,
   normalizeAngle,
@@ -69,12 +71,14 @@ import {
   rayBoxDistance,
   raySphereDistance,
   resolveCircleVsColliders,
+  resolveCircleVsCollidersAtHeight,
   segmentBlocked,
 } from '../shared/collision';
 import { TUNING_CONFIG } from '../shared/tuning';
 import { raycastColliders3D, resolveCircleAtHeight, segmentBlocked3D } from '../shared/combatCollision';
 import {
   createMoveState,
+  rampHeightAt,
   resetMoveEvents,
   resetMoveState,
   stepMovement,
@@ -334,6 +338,7 @@ export class Match {
     this.map = opts.map;
     this.moveCtx.colliders = this.map.colliders;
     this.moveCtx.halfSize = this.map.halfSize;
+    this.moveCtx.ramps = this.map.ramps;
     this.mode = opts.settings.mode;
     this.now = Date.now();
     this.lastTickAt = this.now;
@@ -1444,6 +1449,58 @@ export class Match {
     void now;
   }
 
+  /**
+   * Find a free spot beside a vehicle that fits a standing player, respecting
+   * overhead decks/tunnel ceilings and avoiding other vehicles. Prefers the
+   * driver's left/right side, then front/back diagonals, with a wider fallback ring.
+   */
+  private vehicleExitSpot(v: VehicleInternal): { x: number; z: number } {
+    const lim = this.map.halfSize - PLAYER_RADIUS - 0.02;
+    const fx = -Math.sin(v.yaw);
+    const fz = -Math.cos(v.yaw);
+    const rx = Math.cos(v.yaw);
+    const rz = -Math.sin(v.yaw);
+    const candidates: [number, number][] = [
+      [rx * 2.0, rz * 2.0],
+      [-rx * 2.0, -rz * 2.0],
+      [-fx * 2.15, -fz * 2.15],
+      [fx * 2.15, fz * 2.15],
+      [rx * 2.6, rz * 2.6],
+      [-rx * 2.6, -rz * 2.6],
+      [-fx * 2.7, -fz * 2.7],
+      [fx * 2.7, fz * 2.7],
+      [rx * 2.0 - fx * 2.0, rz * 2.0 - fz * 2.0],
+      [-rx * 2.0 - fx * 2.0, -rz * 2.0 - fz * 2.0],
+      [rx * 2.0 + fx * 2.0, rz * 2.0 + fz * 2.0],
+      [-rx * 2.0 + fx * 2.0, -rz * 2.0 + fz * 2.0],
+      [rx * 3.4, rz * 3.4],
+      [-rx * 3.4, -rz * 3.4],
+      [-fx * 3.5, -fz * 3.5],
+      [fx * 3.5, fz * 3.5],
+    ];
+    for (const [ox, oz] of candidates) {
+      const cx = v.x + ox;
+      const cz = v.z + oz;
+      if (Math.abs(cx) > lim || Math.abs(cz) > lim) continue;
+      // Do not place the player inside a raised ramp wedge.
+      if (rampHeightAt(cx, cz, this.map.ramps) > 0.3) continue;
+      if (!circleFreeAtHeight(cx, cz, PLAYER_RADIUS, 0, PLAYER_HEIGHT, this.map.halfSize, this.map.colliders)) continue;
+      // Do not step out into another Raider.
+      let blockedByVehicle = false;
+      for (const other of this.vehicles.values()) {
+        if (other.destroyedAt !== null) continue;
+        if (dist2D(cx, cz, other.x, other.z) < VEHICLE_RADIUS + PLAYER_RADIUS + 0.05) {
+          blockedByVehicle = true;
+          break;
+        }
+      }
+      if (!blockedByVehicle) return { x: cx, z: cz };
+    }
+    // Fallback: push out of any solid geometry at the vehicle position.
+    const res = resolveCircleVsCollidersAtHeight(v.x, v.z, PLAYER_RADIUS, 0, PLAYER_HEIGHT, this.map.colliders);
+    return { x: clamp(res.x, -lim, lim), z: clamp(res.z, -lim, lim) };
+  }
+
   private exitVehicle(p: InternalPlayer, now: number, silent: boolean): void {
     const id = p.vehicleId;
     if (!id) return;
@@ -1451,29 +1508,9 @@ export class Match {
     p.vehicleId = null;
     if (v) {
       if (v.driverId === p.id) v.driverId = null;
-      const lim = this.map.halfSize - PLAYER_RADIUS;
-      const offsets: [number, number][] = [
-        [Math.cos(v.yaw) * 1.9, -Math.sin(v.yaw) * 1.9],
-        [-Math.cos(v.yaw) * 1.9, Math.sin(v.yaw) * 1.9],
-        [Math.sin(v.yaw) * 2.2, Math.cos(v.yaw) * 2.2],
-      ];
-      let placed = false;
-      for (const [ox, oz] of offsets) {
-        const res = resolveCircleVsColliders(v.x + ox, v.z + oz, PLAYER_RADIUS, this.map.colliders);
-        const cx = clamp(res.x, -lim, lim);
-        const cz = clamp(res.z, -lim, lim);
-        if (Math.abs(cx - (v.x + ox)) < 0.3 && Math.abs(cz - (v.z + oz)) < 0.3) {
-          p.x = cx;
-          p.z = cz;
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) {
-        const res = resolveCircleVsColliders(v.x, v.z, PLAYER_RADIUS + 0.2, this.map.colliders);
-        p.x = clamp(res.x, -lim, lim);
-        p.z = clamp(res.z, -lim, lim);
-      }
+      const spot = this.vehicleExitSpot(v);
+      p.x = spot.x;
+      p.z = spot.z;
       p.y = 0;
       p.onGround = true;
       p.vx = 0;
@@ -1529,11 +1566,36 @@ export class Match {
       v.vx = fx * v.speed;
       v.vz = fz * v.speed;
       const lim = this.map.halfSize - VEHICLE_RADIUS;
-      const res = resolveCircleVsColliders(v.x + v.vx * dt, v.z + v.vz * dt, VEHICLE_RADIUS, this.map.colliders);
-      const boundary = Math.abs(res.x) > lim || Math.abs(res.z) > lim;
-      const tx = clamp(res.x, -lim, lim);
-      const tz = clamp(res.z, -lim, lim);
-      if (res.hit || boundary) {
+      // Height-aware, sub-stepped ground collision: Raider fits under tunnel
+      // ceilings and raised decks (bottom >= feet + VEHICLE_COLLISION_HEIGHT)
+      // while walls, rocks, crates and low cover still block it.
+      const moveX = v.vx * dt;
+      const moveZ = v.vz * dt;
+      const moveDist = Math.hypot(moveX, moveZ);
+      let nx = v.x + moveX;
+      let nz = v.z + moveZ;
+      let collided = false;
+      if (moveDist > 1e-6) {
+        const steps = Math.max(1, Math.ceil(moveDist / 0.45));
+        const sx = moveX / steps;
+        const sz = moveZ / steps;
+        let px = v.x;
+        let pz = v.z;
+        for (let i = 0; i < steps; i++) {
+          px += sx;
+          pz += sz;
+          const res = resolveCircleVsCollidersAtHeight(px, pz, VEHICLE_RADIUS, 0, VEHICLE_COLLISION_HEIGHT, this.map.colliders);
+          px = res.x;
+          pz = res.z;
+          if (res.hit) collided = true;
+        }
+        nx = px;
+        nz = pz;
+      }
+      const boundary = Math.abs(nx) > lim || Math.abs(nz) > lim;
+      const tx = clamp(nx, -lim, lim);
+      const tz = clamp(nz, -lim, lim);
+      if (collided || boundary) {
         v.speed *= 0.3;
         v.vx = fx * v.speed;
         v.vz = fz * v.speed;
@@ -1606,12 +1668,15 @@ export class Match {
     v.driverId = null;
     if (driver && driver.vehicleId === v.id) {
       driver.vehicleId = null;
-      const lim = this.map.halfSize - PLAYER_RADIUS;
-      const res = resolveCircleVsColliders(v.x + 2.0, v.z, PLAYER_RADIUS, this.map.colliders);
-      driver.x = clamp(res.x, -lim, lim);
-      driver.z = clamp(res.z, -lim, lim);
+      const spot = this.vehicleExitSpot(v);
+      driver.x = spot.x;
+      driver.z = spot.z;
       driver.y = 0;
       driver.onGround = true;
+      driver.vx = 0;
+      driver.vy = 0;
+      driver.vz = 0;
+      this.syncMoveFromPlayer(driver, true);
     }
     this.pushEvent({ type: 'vehicle', action: 'destroyed', vehicleId: v.id, ...(driver ? { playerId: driver.id } : {}) });
     if (driver && driver.alive) {

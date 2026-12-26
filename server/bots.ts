@@ -15,18 +15,43 @@ import {
   BOT_DIFFICULTY,
   CROUCH_EYE,
   PLAYER_EYE,
+  PLAYER_HEIGHT,
   WEAPONS,
 } from '../shared/weapons';
 import {
-  circleFree,
+  circleFreeAtHeight,
   clamp,
   dist2D,
   lerpAngle,
   normalizeAngle,
-  resolveCircleVsColliders,
-  segmentBlocked,
+  resolveCircleVsCollidersAtHeight,
+  segmentBlockedAtHeight,
 } from '../shared/collision';
 import type { InternalPlayer } from './match';
+import { rampHeightAt } from '../shared/movement';
+
+/** Ground bot navigation: alive at player height, with a small body radius around walls. */
+const NAV_CLEARANCE = 0.8;
+const NAV_BODY_RADIUS = 0.45;
+
+function navPointFree(map: MapDef, x: number, z: number, margin = 0.6): boolean {
+  // Waypoints are for ground routing: keep bots off ramp slopes so a target
+  // node never sits several metres in the air on a ramp or deck.
+  if (rampHeightAt(x, z, map.ramps) > 0.3) return false;
+  return circleFreeAtHeight(
+    x,
+    z,
+    NAV_CLEARANCE,
+    0,
+    PLAYER_HEIGHT,
+    map.halfSize - margin,
+    map.colliders,
+  );
+}
+
+function navSegmentBlocked(ax: number, az: number, bx: number, bz: number, colliders: MapCollider[]): boolean {
+  return segmentBlockedAtHeight(ax, az, bx, bz, 0, PLAYER_HEIGHT, colliders, NAV_BODY_RADIUS);
+}
 
 export interface BotThinkContext {
   now: number;
@@ -117,10 +142,12 @@ export class BotController {
     this.slot = hashString(id) % 6;
 
     const raw: [number, number][] = map.nav.length > 0 ? map.nav : [];
-    let nodes = raw.filter(([x, z]) => circleFree(x, z, 0.8, map.halfSize - 0.6, map.colliders));
+    // Height-aware node filter keeps tunnel-interior waypoints that sit under a
+    // roof slab while still rejecting solid walls, crates and rocks.
+    let nodes = raw.filter(([x, z]) => navPointFree(map, x, z));
     const extra: [number, number][] = [];
     const add = (x: number, z: number): void => {
-      if (!circleFree(x, z, 0.8, map.halfSize - 0.7, map.colliders)) return;
+      if (!navPointFree(map, x, z, 0.7)) return;
       for (const n of nodes) if (dist2D(n[0], n[1], x, z) < 1.4) return;
       for (const n of extra) if (dist2D(n[0], n[1], x, z) < 1.4) return;
       extra.push([x, z]);
@@ -158,7 +185,9 @@ export class BotController {
         if (i === j) continue;
         const b = nodes[j];
         if (dist2D(a[0], a[1], b[0], b[1]) > 48) continue;
-        if (segmentBlocked(a[0], a[1], b[0], b[1], map.colliders)) continue;
+        // Ground-height segment test lets routes pass under tunnel ceilings and
+        // raised decks while still routing around walls, rocks and cover.
+        if (navSegmentBlocked(a[0], a[1], b[0], b[1], map.colliders)) continue;
         list.push(j);
       }
       return list;
@@ -596,12 +625,19 @@ export class BotController {
     const self = ctx.self;
     const options = this.nodes.filter((n) => {
       const d = dist2D(self.x, self.z, n[0], n[1]);
-      return d >= 2.5 && d <= 15 && !ctx.lineBlocked(self.x, self.z, n[0], n[1]);
+      return d >= 2.5 && d <= 15 && !navSegmentBlocked(self.x, self.z, n[0], n[1], ctx.colliders);
     });
     if (options.length > 0) return options[Math.floor(Math.random() * options.length)];
     const angle = Math.random() * Math.PI * 2;
     const lim = ctx.map.halfSize - 1;
-    const res = resolveCircleVsColliders(self.x + Math.cos(angle) * 5, self.z + Math.sin(angle) * 5, 0.6, ctx.colliders);
+    const res = resolveCircleVsCollidersAtHeight(
+      self.x + Math.cos(angle) * 5,
+      self.z + Math.sin(angle) * 5,
+      0.6,
+      0,
+      PLAYER_HEIGHT,
+      ctx.colliders,
+    );
     return [clamp(res.x, -lim, lim), clamp(res.z, -lim, lim)];
   }
 
@@ -615,7 +651,7 @@ export class BotController {
 
   private computePath(sx: number, sz: number, gx: number, gz: number, colliders: MapCollider[]): [number, number][] {
     if (dist2D(sx, sz, gx, gz) < 0.3) return [[gx, gz]];
-    if (!segmentBlocked(sx, sz, gx, gz, colliders)) return [[gx, gz]];
+    if (!navSegmentBlocked(sx, sz, gx, gz, colliders)) return [[gx, gz]];
     const n = this.nodes.length;
     const S = n;
     const G = n + 1;
@@ -629,7 +665,7 @@ export class BotController {
     const visible = (i: number, j: number): boolean => {
       const a = pos(i);
       const b = pos(j);
-      return !segmentBlocked(a[0], a[1], b[0], b[1], colliders);
+      return !navSegmentBlocked(a[0], a[1], b[0], b[1], colliders);
     };
 
     for (let iter = 0; iter < total; iter++) {

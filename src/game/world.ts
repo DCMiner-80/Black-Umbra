@@ -1,10 +1,16 @@
 import * as THREE from 'three';
-import type { MapCollider, MapDef, MapTheme, Quality } from '../../shared/types';
+import type { MapCollider, MapDef, MapRampDef, MapTheme, Quality } from '../../shared/types';
 import { TextureKit } from './textures';
 import type { SurfaceKind } from './textures';
 import { TUNING_CONFIG, onTuningChange } from '../../shared/tuning';
 import { Volumetrics } from './pbr/volumetrics';
 import { ambientParticleBudget, resolveRenderProfile } from './pbr/renderQuality';
+import {
+  buildRampWedge,
+  rampPlacement,
+  tunnelLightAnchors,
+  type TunnelLightAnchor,
+} from './worldStructures';
 import {
   SkyDome,
   angularDistance,
@@ -216,6 +222,7 @@ export class World {
   private sphereGeo: THREE.SphereGeometry | null = null;
   private octaGeo: THREE.OctahedronGeometry | null = null;
   private chipGeo: THREE.BufferGeometry | null = null;
+  private tunnelLightPulse: { light: THREE.PointLight; base: number; speed: number; phase: number } | null = null;
 
   private _shipTarget = new THREE.Vector3();
 
@@ -273,6 +280,8 @@ export class World {
     this.buildLights();
     this.buildGround();
     for (const c of map.colliders) this.buildCollider(c);
+    for (const r of map.ramps ?? []) this.buildRamp(r);
+    this.buildTunnelLighting();
     this.buildFloorDecals();
     this.buildBoundary();
     this.buildExterior();
@@ -600,6 +609,103 @@ export class World {
         }),
     );
   }
+  /** Heavy structural deck material for elevated platforms (theme aware). */
+  private get structureDeckMat(): THREE.MeshStandardMaterial {
+    if (this.theme === 'canyon') {
+      return this.texMat('struct:deck', 'stone', {
+        color: '#d4cbbd',
+        roughness: 0.84,
+        metalness: 0.1,
+        bumpScale: 1.05,
+        envMapIntensity: 0.5,
+      });
+    }
+    if (this.theme === 'frost') {
+      return this.texMat('struct:deck', 'metal', {
+        color: '#a9bcc9',
+        roughness: 0.46,
+        metalness: 0.58,
+        bumpScale: 0.6,
+        envMapIntensity: 1.0,
+      });
+    }
+    return this.texMat('struct:deck', 'metal', {
+      color: this.cfg.metal.mid,
+      roughness: 0.5,
+      metalness: 0.78,
+      bumpScale: 0.55,
+      envMapIntensity: 1.05,
+    });
+  }
+
+  /** Thick concrete/steel mass for tunnel walls and ceilings (theme aware). */
+  private get tunnelMassMat(): THREE.MeshStandardMaterial {
+    if (this.theme === 'canyon') return this.stoneDark;
+    if (this.theme === 'frost') {
+      return this.texMat('struct:tunnel', 'metal', {
+        color: '#66798a',
+        roughness: 0.52,
+        metalness: 0.46,
+        bumpScale: 0.7,
+        envMapIntensity: 0.85,
+      });
+    }
+    return this.texMat('struct:tunnel', 'metal', {
+      color: this.cfg.metal.dark,
+      roughness: 0.6,
+      metalness: 0.66,
+      bumpScale: 0.7,
+      envMapIntensity: 0.9,
+    });
+  }
+
+  /**
+   * Textured matte stone panel facing the tunnel interior. Direct light does not
+   * reach the underside of a roof slab, so a warm emissive map carries the panel
+   * texture instead of leaving it black or mirroring the sky environment.
+   */
+  private get tunnelInteriorMat(): THREE.MeshStandardMaterial {
+    return this.cached('struct:tunnel:interior', () => {
+      const set = this.kit.surface('stone', this.theme);
+      return new THREE.MeshStandardMaterial({
+        map: set.map,
+        normalMap: set.normalMap ?? undefined,
+        color: '#807a70',
+        roughness: 0.94,
+        metalness: 0,
+        envMapIntensity: 0.05,
+        emissive: new THREE.Color('#b8ad9c'),
+        emissiveMap: set.map,
+        emissiveIntensity: 0.32,
+      });
+    });
+  }
+
+  /** Pale steel ribs under tunnel ceilings, readable against the dark panel. */
+  private get tunnelRibMat(): THREE.MeshStandardMaterial {
+    return this.cached('struct:tunnel:rib', () => {
+      const set = this.kit.surface('metal', this.theme);
+      return new THREE.MeshStandardMaterial({
+        map: set.map,
+        color: '#d0c8b8',
+        roughness: 0.65,
+        metalness: 0.1,
+        envMapIntensity: 0.12,
+        emissive: new THREE.Color('#c8bfae'),
+        emissiveMap: set.map,
+        emissiveIntensity: 0.55,
+      });
+    });
+  }
+
+  /** Cheap emissive strip light for tunnel ceilings. */
+  private get tunnelLightMat(): THREE.MeshBasicMaterial {
+    return this.cached(
+      'struct:tunnel:light',
+      () => new THREE.MeshBasicMaterial({ color: '#ffe1ae', toneMapped: false }),
+    );
+  }
+
   private get iceCrystalMat(): THREE.MeshPhysicalMaterial {
     return this.cached(
       'ice:crystal',
@@ -815,8 +921,10 @@ export class World {
   // -------------------------------------------------------------------------
 
   private buildGround(): void {
-    const size = 320;
-    const seg = this.isLow ? 28 : this.quality === 'medium' ? 56 : 84;
+    // Grows with the arena so exterior scenery around +-86 m maps stays on terrain.
+    const size = Math.max(320, Math.ceil((this.map.halfSize * 2 + 280) / 20) * 20);
+    const segBase = this.isLow ? 28 : this.quality === 'medium' ? 56 : 84;
+    const seg = Math.max(28, Math.round(segBase * (size / 320)));
     const geo = new THREE.PlaneGeometry(size, size, seg, seg);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
@@ -848,7 +956,7 @@ export class World {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
     const uv = geo.attributes.uv as THREE.BufferAttribute;
-    const rep = 44;
+    const rep = 44 * (size / 320);
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * rep, uv.getY(i) * rep);
     uv.needsUpdate = true;
 
@@ -881,13 +989,15 @@ export class World {
         }),
     );
     const geo = new THREE.CircleGeometry(1, 22);
-    const count = this.quality === 'high' ? 7 : 5;
+    const hs = this.map.halfSize;
+    const budgetScale = Math.max(1, hs / 44);
+    const count = Math.round((this.quality === 'high' ? 7 : 5) * Math.min(2.2, budgetScale));
     let placed = 0;
     let guard = 0;
-    while (placed < count && guard < 60) {
+    while (placed < count && guard < 140) {
       guard++;
       const ang = rng() * Math.PI * 2;
-      const rad = 13 + rng() * 26;
+      const rad = hs * (0.26 + rng() * 0.58);
       const x = Math.cos(ang) * rad;
       const z = Math.sin(ang) * rad;
       let blocked = false;
@@ -896,6 +1006,9 @@ export class World {
         const cz = c.pos[2];
         const w = c.size[0];
         const d = c.size[2];
+        const bottom = c.pos[1] - c.size[1] / 2;
+        // Only ground-touching masses block puddles; overhead decks/ceilings may drip into them.
+        if (bottom > 1.2) continue;
         if (Math.abs(x - cx) < w / 2 + 1.8 && Math.abs(z - cz) < d / 2 + 1.8) {
           blocked = true;
           break;
@@ -905,7 +1018,7 @@ export class World {
       const m = new THREE.Mesh(geo, mat);
       m.rotation.x = -Math.PI / 2;
       m.rotation.z = rng() * Math.PI;
-      const s = 1.2 + rng() * 1.9;
+      const s = (1.2 + rng() * 1.9) * Math.max(1, Math.min(1.45, hs / 60));
       m.scale.set(s * (1 + rng() * 0.5), s * (0.7 + rng() * 0.5), 1);
       m.position.set(x, 0.016 + placed * 0.001, z);
       m.renderOrder = 1;
@@ -925,21 +1038,311 @@ export class World {
     g.name = c.id;
     this.root.add(g);
 
-    // Soft contact shadow.
-    const ao = new THREE.Mesh(this.unitPlane, this.aoMat);
-    ao.rotation.x = -Math.PI / 2;
-    ao.scale.set(c.size[0] + 2.6, c.size[2] + 2.6, 1);
-    ao.position.y = -cy + 0.022;
-    ao.renderOrder = 1;
-    g.add(ao);
-
     const style = c.style ?? 'wall';
-    if (style === 'rock') this.buildRockCollider(g, c);
+    const bottom = cy - c.size[1] / 2;
+    // Soft ground contact shadow only for grounded, non-elevated masses. Elevated
+    // decks/tunnel ceilings get their own structural shading instead of a floating blob.
+    if (bottom <= 0.45 && style !== 'platform') {
+      const ao = new THREE.Mesh(this.unitPlane, this.aoMat);
+      ao.rotation.x = -Math.PI / 2;
+      ao.scale.set(c.size[0] + 2.6, c.size[2] + 2.6, 1);
+      ao.position.y = -cy + 0.022;
+      ao.renderOrder = 1;
+      g.add(ao);
+    }
+
+    if (style === 'platform') this.buildPlatformCollider(g, c);
+    else if (style === 'tunnel') this.buildTunnelCollider(g, c);
+    else if (style === 'rock') this.buildRockCollider(g, c);
     else if (style === 'ice') this.buildIceCollider(g, c);
     else if (style === 'crate') this.buildCrate(g, c);
     else if (style === 'building') this.buildBuilding(g, c);
     else if (style === 'tower') this.buildTower(g, c);
     else this.buildWall(g, c, style === 'cover');
+  }
+
+  /**
+   * Elevated walkable deck / bridge slab. Geometry is positioned relative to the
+   * collider center, so arbitrary y works (top = +h/2 local, bottom = -h/2 local).
+   * The top face stays flush with the physics surface (no raised lip on the walkway).
+   */
+  private buildPlatformCollider(g: THREE.Group, c: MapCollider): void {
+    const w = c.size[0];
+    const h = c.size[1];
+    const d = c.size[2];
+    const low = this.isLow;
+    const cast = !low;
+    const top = h / 2;
+    const bottom = -h / 2;
+    const longX = w >= d;
+
+    // Structural slab: its top face is the walkable surface.
+    this.addBox(g, w, h, d, this.structureDeckMat, 0, 0, 0, { tile: 3.0, cast, receive: true });
+
+    // Dark recessed soffit underneath so low-angle views read as a built slab.
+    this.addBox(g, Math.max(0.4, w - 0.34), 0.12, Math.max(0.4, d - 0.34), this.metalDark, 0, bottom + 0.07, 0, {
+      tile: 2.8,
+    });
+
+    // Perimeter edge beam wrapping the slab underside.
+    const rimMat = this.metalDark;
+    this.addBox(g, w + 0.12, 0.3, 0.24, rimMat, 0, bottom + 0.2, d / 2 - 0.12, { tile: 2.6, cast });
+    this.addBox(g, w + 0.12, 0.3, 0.24, rimMat, 0, bottom + 0.2, -d / 2 + 0.12, { tile: 2.6, cast });
+    this.addBox(g, 0.24, 0.3, d + 0.12, rimMat, w / 2 - 0.12, bottom + 0.2, 0, { tile: 2.6, cast });
+    this.addBox(g, 0.24, 0.3, d + 0.12, rimMat, -w / 2 + 0.12, bottom + 0.2, 0, { tile: 2.6, cast });
+
+    // Painted hazard strips on the slab sides, just under the deck surface.
+    const stripY = top - 0.26;
+    if (longX) {
+      for (const sz of [-1, 1]) {
+        this.addBox(g, w * 0.82, 0.14, 0.045, this.hazardMat, 0, stripY, sz * (d / 2 + 0.026), { unit: true });
+      }
+      for (const sx of [-1, 1]) {
+        this.addBox(g, 0.045, 0.14, d * 0.56, this.accentSoftMat, sx * (w / 2 + 0.026), stripY, 0, { unit: true });
+      }
+    } else {
+      for (const sx of [-1, 1]) {
+        this.addBox(g, 0.045, 0.14, d * 0.82, this.hazardMat, sx * (w / 2 + 0.026), stripY, 0, { unit: true });
+      }
+      for (const sz of [-1, 1]) {
+        this.addBox(g, w * 0.56, 0.14, 0.045, this.accentSoftMat, 0, stripY, sz * (d / 2 + 0.026), { unit: true });
+      }
+    }
+
+    if (low) return;
+
+    // Corner brackets + underside ribs (kept inside the collider footprint).
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        this.addBox(g, 0.44, 0.42, 0.44, this.metalMid, sx * (w / 2 - 0.22), bottom + 0.34, sz * (d / 2 - 0.22), {
+          tile: 2.2,
+          cast: true,
+        });
+      }
+    }
+    const ribs = this.quality === 'high' ? 4 : 2;
+    for (let i = 0; i < ribs; i++) {
+      const t = (i + 0.5) / ribs - 0.5;
+      if (longX) {
+        this.addBox(g, 0.18, 0.16, d - 0.9, this.metalDark, t * (w - 1.0), bottom + 0.18, 0, { unit: true });
+      } else {
+        this.addBox(g, w - 0.9, 0.16, 0.18, this.metalDark, 0, bottom + 0.18, t * (d - 1.0), { unit: true });
+      }
+    }
+
+    // Rooftop edge bolts.
+    const bolts = this.quality === 'high' ? 6 : 4;
+    for (let i = 0; i < bolts; i++) {
+      const t = (i + 0.5) / bolts - 0.5;
+      for (const s of [-1, 1]) {
+        if (longX) {
+          this.addBox(g, 0.16, 0.12, 0.16, this.metalLight, t * (w - 1.2), top - 0.5, s * (d / 2 - 0.16), { unit: true });
+        } else {
+          this.addBox(g, 0.16, 0.12, 0.16, this.metalLight, s * (w / 2 - 0.16), top - 0.5, t * (d - 1.2), { unit: true });
+        }
+      }
+    }
+  }
+
+  /**
+   * Tunnel architecture: grounded side masses/portal walls and elevated ceiling
+   * slabs. Handles arbitrary y via local bottom/top; elevated slabs get a dark
+   * interior soffit and panel ribs so the corridor below reads as a tunnel.
+   */
+  private buildTunnelCollider(g: THREE.Group, c: MapCollider): void {
+    const w = c.size[0];
+    const h = c.size[1];
+    const d = c.size[2];
+    const low = this.isLow;
+    const cast = !low;
+    const top = h / 2;
+    const bottom = -h / 2;
+    const elevated = c.pos[1] - c.size[1] / 2 > 1.0;
+    const longX = w >= d;
+    const longLen = longX ? w : d;
+    const shortLen = longX ? d : w;
+
+    // Main mass.
+    this.addBox(g, w, h, d, this.tunnelMassMat, 0, 0, 0, { tile: 3.4, cast, receive: true });
+
+    if (elevated) {
+      // Dark interior ceiling panel facing the corridor, inset from the portal faces.
+      this.addBox(g, Math.max(0.6, w - 0.5), 0.06, Math.max(0.6, d - 0.5), this.tunnelInteriorMat, 0, bottom - 0.02, 0, {
+        tile: 3.0,
+      });
+      // Longitudinal steel ribs just inside the corridor edges, outboard of the light bars.
+      const ribAcross = Math.max(0.6, shortLen / 2 - 3.5);
+      for (const s of [-1, 1]) {
+        if (longX) {
+          this.addBox(g, longLen - 0.7, 0.24, 0.22, this.tunnelRibMat, 0, bottom - 0.16, s * ribAcross, { tile: 2.6 });
+        } else {
+          this.addBox(g, 0.22, 0.24, longLen - 0.7, this.tunnelRibMat, s * ribAcross, bottom - 0.16, 0, { tile: 2.6 });
+        }
+      }
+    } else {
+      // Grounded mass: heavy plinth + low hazard stripe.
+      this.addBox(g, w + 0.16, 0.36, d + 0.16, this.metalDark, 0, -h / 2 + 0.18, 0, { tile: 2.8, receive: true, cast });
+      const stripeY = Math.min(h / 2 - 0.35, -h / 2 + 0.78);
+      if (longX) {
+        for (const sz of [-1, 1]) {
+          this.addBox(g, w * 0.78, 0.16, 0.045, this.hazardMat, 0, stripeY, sz * (d / 2 + 0.026), { unit: true });
+        }
+      } else {
+        for (const sx of [-1, 1]) {
+          this.addBox(g, 0.045, 0.16, d * 0.78, this.hazardMat, sx * (w / 2 + 0.026), stripeY, 0, { unit: true });
+        }
+      }
+    }
+
+    // Top-edge hazard trims (also mark the walkable tunnel roof / portal cap).
+    const trimY = top - 0.2;
+    if (longX) {
+      for (const sz of [-1, 1]) {
+        this.addBox(g, w * 0.86, 0.13, 0.045, this.hazardMat, 0, trimY, sz * (d / 2 + 0.026), { unit: true });
+      }
+    } else {
+      for (const sx of [-1, 1]) {
+        this.addBox(g, 0.045, 0.13, d * 0.86, this.hazardMat, sx * (w / 2 + 0.026), trimY, 0, { unit: true });
+      }
+    }
+    if (low) return;
+
+    // Vertical panel seams every ~4.5 m along the long faces.
+    const seams = Math.max(2, Math.min(6, Math.floor(longLen / 4.5)));
+    for (let i = 0; i < seams; i++) {
+      const t = (i + 0.5) / seams - 0.5;
+      if (longX) {
+        for (const sz of [-1, 1]) {
+          this.addBox(g, 0.22, h * 0.84, 0.07, this.metalDark, t * (w - 0.8), 0, sz * (d / 2 + 0.028), { unit: true });
+          this.addBox(g, 0.1, 0.1, 0.06, this.metalLight, t * (w - 0.8), top - 0.52, sz * (d / 2 + 0.06), { unit: true });
+        }
+      } else {
+        for (const sx of [-1, 1]) {
+          this.addBox(g, 0.07, h * 0.84, 0.22, this.metalDark, sx * (w / 2 + 0.028), 0, t * (d - 0.8), { unit: true });
+          this.addBox(g, 0.06, 0.1, 0.1, this.metalLight, sx * (w / 2 + 0.06), top - 0.52, t * (d - 0.8), { unit: true });
+        }
+      }
+    }
+  }
+
+  /**
+   * Emissive light bars under elevated tunnel ceilings (shared instanced mesh +
+   * a single warm point light at the largest tunnel on medium/high quality).
+   */
+  private buildTunnelLighting(): void {
+    const anchors: TunnelLightAnchor[] = tunnelLightAnchors(this.map.colliders, this.quality);
+    if (anchors.length === 0) return;
+    const inst = new THREE.InstancedMesh(this.unitBox, this.tunnelLightMat, anchors.length);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < anchors.length; i++) {
+      const a = anchors[i];
+      dummy.position.set(a.x, a.y, a.z);
+      dummy.scale.set(a.sx, a.sy, a.sz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    inst.frustumCulled = false;
+    inst.renderOrder = 2;
+    inst.name = 'tunnel-light-bars';
+    this.root.add(inst);
+
+    if (this.isLow) return;
+    // One shared practical light inside the longest tunnel ceiling.
+    let best: MapCollider | null = null;
+    let bestLen = 0;
+    for (const c of this.map.colliders) {
+      if (c.style !== 'tunnel') continue;
+      const bottom = c.pos[1] - c.size[1] / 2;
+      if (bottom < 2.5) continue;
+      const len = Math.max(c.size[0], c.size[2]);
+      if (len > bestLen) {
+        bestLen = len;
+        best = c;
+      }
+    }
+    if (!best) return;
+    const bottom = best.pos[1] - best.size[1] / 2;
+    const light = new THREE.PointLight(new THREE.Color('#ffcf9a'), 26, 30, 2);
+    light.position.set(best.pos[0], bottom - 1.0, best.pos[2]);
+    this.root.add(light);
+    this.tunnelLightPulse = { light, base: 26, speed: 0.6, phase: 1.1 };
+  }
+
+  /** Render a walkable ramp wedge that exactly matches its physics footprint. */
+  private buildRamp(r: MapRampDef): void {
+    const place = rampPlacement(r);
+    const g = new THREE.Group();
+    g.name = `ramp:${r.id}`;
+    g.position.set(place.x, place.y, place.z);
+    g.rotation.y = place.yaw;
+    this.root.add(g);
+
+    const wedge = buildRampWedge(r);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(wedge.positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(wedge.uvs, 2));
+    geo.setIndex(wedge.indices);
+    geo.computeVertexNormals();
+
+    const style = r.style ?? (this.theme === 'frost' ? 'ice' : this.theme === 'canyon' ? 'stone' : 'metal');
+    // Ice ramps use an opaque frosted surface. The shared translucent iceMat is
+    // fine for scenery monoliths, but on a walkable wedge it lets the terrain and
+    // tunnel behind show through, which made the Frostline ramp hard to read.
+    const mat = style === 'ice'
+      ? this.texMat('struct:ramp:ice', 'ice', {
+          color: '#dff1fc',
+          roughness: 0.3,
+          metalness: 0.04,
+          bumpScale: 0.85,
+          envMapIntensity: 0.95,
+        })
+      : style === 'stone'
+        ? this.stoneMat
+        : style === 'concrete'
+          ? this.structureDeckMat
+          : this.metalMid;
+    const low = this.isLow;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = `ramp-surface:${r.id}`;
+    mesh.castShadow = !low;
+    mesh.receiveShadow = true;
+    g.add(mesh);
+
+    const width = Math.max(0.4, r.width);
+    const length = Math.max(0.5, r.length);
+    const rise = Math.max(0.01, r.rise);
+    const slope = place.slopeLength;
+    const angle = place.slopeAngle;
+
+    // Side hazard strips along the slope (flush with the top edges).
+    const stripW = low ? 0.1 : 0.15;
+    const stripH = low ? 0.05 : 0.1;
+    for (const sx of [-1, 1]) {
+      this.addBox(g, stripW, stripH, Math.max(0.4, slope - 0.25), this.hazardMat, sx * (width / 2 - stripW * 0.65), rise / 2 + 0.055, 0, {
+        unit: true,
+        rx: -angle,
+      });
+      if (!low) {
+        // Outboard steel stringer hugging the wedge side.
+        this.addBox(g, 0.14, 0.24, slope * 0.92, this.metalDark, sx * (width / 2 + 0.03), rise / 2 - 0.02, 0, {
+          unit: true,
+          rx: -angle,
+        });
+      }
+    }
+
+    if (low) return;
+    // Centre chevrons on the walking surface.
+    const n = Math.max(1, Math.min(5, Math.round(length / 3.2)));
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n;
+      this.addBox(g, width * 0.44, 0.028, 0.18, this.hazardMat, 0, t * rise + 0.03, -length / 2 + t * length, {
+        unit: true,
+        rx: -angle,
+      });
+    }
   }
 
   private buildRockCollider(g: THREE.Group, c: MapCollider): void {
@@ -1618,18 +2021,20 @@ export class World {
   private buildCanyon(): void {
     const rng = this.rng;
     const q = this.quality;
+    const hs = this.map.halfSize;
+    const density = Math.min(1.5, Math.max(1, hs / 44));
     const gateAng = -Math.PI / 2;
     const domeAng = Math.atan2(108, 98);
 
     // Near cliff ring.
-    const nearCount = q === 'low' ? 13 : q === 'medium' ? 19 : 24;
+    const nearCount = Math.round((q === 'low' ? 13 : q === 'medium' ? 19 : 24) * density);
     const sidesNear = q === 'low' ? 7 : q === 'high' ? 10 : 9;
     const layersNear = q === 'low' ? 3 : q === 'high' ? 5 : 4;
     for (let i = 0; i < nearCount; i++) {
       const ang = (i / nearCount) * Math.PI * 2 + (rng() - 0.5) * 0.16;
       if (angularDistance(ang, gateAng) < 0.4) continue;
       if (angularDistance(ang, domeAng) < 0.34) continue;
-      const dist = 72 + rng() * 24;
+      const dist = hs + 28 + rng() * 24;
       const rad = 11 + rng() * 10;
       const h = 22 + rng() * 30;
       const geo = makeMesaGeometry(1000 + i, rad, h, sidesNear, layersNear, 0.32);
@@ -1641,12 +2046,12 @@ export class World {
     }
 
     // Far cliff ring, taller and hazier.
-    const farCount = q === 'low' ? 9 : q === 'medium' ? 13 : 17;
+    const farCount = Math.round((q === 'low' ? 9 : q === 'medium' ? 13 : 17) * density);
     for (let i = 0; i < farCount; i++) {
       const ang = (i / farCount) * Math.PI * 2 + (rng() - 0.5) * 0.14;
       if (angularDistance(ang, gateAng) < 0.28) continue;
       if (angularDistance(ang, domeAng) < 0.22) continue;
-      const dist = 118 + rng() * 46;
+      const dist = hs + 74 + rng() * 46;
       const rad = 18 + rng() * 16;
       const h = 40 + rng() * 48;
       const geo = makeMesaGeometry(2000 + i, rad, h, q === 'low' ? 6 : 8, q === 'low' ? 3 : 4, 0.3);
@@ -1656,12 +2061,12 @@ export class World {
       this.root.add(mesh);
     }
 
-    // Framing spires beside the gate.
+    // Framing spires beside the gate (positioned relative to the arena edge).
     const spires: [number, number, number, number][] = [
-      [-47, -124, 12, 62],
-      [47, -124, 12, 60],
-      [-64, -104, 10, 52],
-      [64, -104, 10, 50],
+      [-(hs + 3), -(hs + 80), 12, 62],
+      [hs + 3, -(hs + 80), 12, 60],
+      [-(hs + 20), -(hs + 60), 10, 52],
+      [hs + 20, -(hs + 60), 10, 50],
     ];
     for (let i = 0; i < spires.length; i++) {
       const [x, z, rad, h] = spires[i];
@@ -1678,12 +2083,12 @@ export class World {
     this.buildDropships();
 
     // Scattered boulders outside the fence (non-colliding scenery).
-    const boulders = q === 'low' ? 8 : q === 'medium' ? 18 : 28;
+    const boulders = Math.round((q === 'low' ? 8 : q === 'medium' ? 18 : 28) * Math.min(1.6, density));
     const rockGeo = this.getChipGeo();
     const rockM = this.rockMat;
     for (let i = 0; i < boulders; i++) {
       const ang = rng() * Math.PI * 2;
-      const dist = this.map.halfSize + 4 + rng() * 22;
+      const dist = hs + 4 + rng() * 22;
       const size = 0.8 + rng() * 2.2;
       const mesh = new THREE.Mesh(rockGeo, rockM);
       mesh.position.set(Math.cos(ang) * dist, size * 0.42 - 0.25, Math.sin(ang) * dist);
@@ -1698,7 +2103,7 @@ export class World {
     const seg = q === 'low' ? 24 : 40;
     const g = new THREE.Group();
     g.name = 'ring-gate';
-    g.position.set(0, 0, -156);
+    g.position.set(0, 0, -(this.map.halfSize + 112));
     g.scale.setScalar(1.5);
     this.root.add(g);
 
@@ -1849,7 +2254,9 @@ export class World {
     const seg = q === 'low' ? 18 : 36;
     const g = new THREE.Group();
     g.name = 'city-dome';
-    g.position.set(98, 0, 108);
+    const domeAng = Math.atan2(108, 98);
+    const domeR = Math.min(this.map.halfSize * 3.3, 214);
+    g.position.set(Math.cos(domeAng) * domeR, 0, Math.sin(domeAng) * domeR);
     this.root.add(g);
 
     const cyl = (rt: number, rb: number, h: number, y: number, mat: THREE.Material): THREE.Mesh => {
@@ -1947,18 +2354,22 @@ export class World {
       },
     ];
 
+    // Scale cable spans with the arena so they stay over the playable bowl on big maps.
+    const cableScale = Math.min(1.9, (this.map.halfSize + 40) / 84);
+    const cableY = 1 + (cableScale - 1) * 0.45;
     for (let li = 0; li < lines.length; li++) {
       const line = lines[li];
       if (low && li === 2) continue;
-      const a = new THREE.Vector3(line.a[0], line.a[1], line.a[2]);
-      const b = new THREE.Vector3(line.b[0], line.b[1], line.b[2]);
-      const cable = new THREE.Mesh(makeCableGeometry(a, b, line.sag, 0.13, low ? 12 : 26), this.metalDark);
+      const a = new THREE.Vector3(line.a[0] * cableScale, line.a[1] * cableY, line.a[2] * cableScale);
+      const b = new THREE.Vector3(line.b[0] * cableScale, line.b[1] * cableY, line.b[2] * cableScale);
+      const sag = line.sag * (0.55 + cableScale * 0.45);
+      const cable = new THREE.Mesh(makeCableGeometry(a, b, sag, 0.13, low ? 12 : 26), this.metalDark);
       cable.name = `cable-${li}`;
       this.root.add(cable);
 
       for (const pod of line.pods) {
         if (low && pod.light) continue;
-        const p = cablePoint(a, b, line.sag, pod.t);
+        const p = cablePoint(a, b, sag, pod.t);
         const pivot = new THREE.Group();
         pivot.position.copy(p);
         this.root.add(pivot);
@@ -2008,7 +2419,8 @@ export class World {
 
   private buildDropships(): void {
     const low = this.isLow;
-    const count = low ? 2 : this.quality === 'medium' ? 3 : 4;
+    const density = Math.min(1.5, Math.max(1, this.map.halfSize / 44));
+    const count = Math.round((low ? 2 : this.quality === 'medium' ? 3 : 4) * density);
     const rng = mulberry(strSeed('dropships:' + this.map.id));
     const bodyMat = this.cached(
       'ship:body',
@@ -2049,7 +2461,7 @@ export class World {
       this.root.add(ship);
       this.ships.push({
         obj: ship,
-        radius: 104 + rng() * 54,
+        radius: this.map.halfSize + 60 + rng() * 54,
         y: 84 + rng() * 26,
         speed: (0.011 + rng() * 0.012) * (i % 2 === 0 ? 1 : -1),
         phase: rng() * Math.PI * 2,
@@ -2063,13 +2475,14 @@ export class World {
   private buildCitadel(): void {
     const low = this.isLow;
     const rng = mulberry(strSeed('citadel-ext'));
-    const count = low ? 10 : this.quality === 'medium' ? 18 : 24;
+    const hs = this.map.halfSize;
+    const count = Math.round((low ? 10 : this.quality === 'medium' ? 18 : 24) * (hs > 60 ? 1.25 : 1));
     const bodyMats = [this.metalDark, this.metalMid];
     const windowStrips: THREE.Material[] = [this.windowAccentMat, this.windowWarmMat, this.accentSoftMat];
 
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + (rng() - 0.5) * 0.16;
-      const dist = 68 + rng() * 64;
+      const dist = hs + 24 + rng() * 64;
       const w = 7 + rng() * 9;
       const d = 7 + rng() * 9;
       const h = 30 + rng() * 54;
@@ -2120,15 +2533,16 @@ export class World {
     }
 
     const haloMat = this.glow(this.cfg.accent, 0.38);
+    const haloZ = -(hs + 120);
     const halo = new THREE.Mesh(new THREE.TorusGeometry(74, 1.4, 8, low ? 48 : 96), haloMat);
-    halo.position.set(8, 70, -164);
+    halo.position.set(8, 70, haloZ);
     halo.rotation.set(0.5, 0, 0.2);
     this.root.add(halo);
     const halo2 = new THREE.Mesh(new THREE.TorusGeometry(86, 0.7, 8, low ? 48 : 96), haloMat);
-    halo2.position.set(8, 72, -166);
+    halo2.position.set(8, 72, haloZ - 2);
     halo2.rotation.set(0.4, 0.2, -0.12);
     this.root.add(halo2);
-    this.addGlowSprite(this.root, this.cfg.accent, 8, 70, -166, 170, 170, 0.16);
+    this.addGlowSprite(this.root, this.cfg.accent, 8, 70, haloZ - 2, 170, 170, 0.16);
 
     // Ground neon strips radiating outside the fence.
     for (let i = 0; i < 6; i++) {
@@ -2153,12 +2567,14 @@ export class World {
   private buildFrost(): void {
     const low = this.isLow;
     const rng = mulberry(strSeed('frost-ext'));
-    const nearCount = low ? 12 : this.quality === 'medium' ? 18 : 24;
-    const farCount = low ? 8 : 14;
+    const hs = this.map.halfSize;
+    const density = hs > 60 ? 1.25 : 1;
+    const nearCount = Math.round((low ? 12 : this.quality === 'medium' ? 18 : 24) * density);
+    const farCount = Math.round((low ? 8 : 14) * density);
 
     for (let i = 0; i < nearCount; i++) {
       const ang = (i / nearCount) * Math.PI * 2 + (rng() - 0.5) * 0.2;
-      const dist = 66 + rng() * 34;
+      const dist = hs + 22 + rng() * 34;
       const rad = 9 + rng() * 10;
       const h = 26 + rng() * 36;
       const geo = makePeakGeometry(400 + i, rad, h, low ? 6 : 8, low ? 3 : 5);
@@ -2169,7 +2585,7 @@ export class World {
     }
     for (let i = 0; i < farCount; i++) {
       const ang = (i / farCount) * Math.PI * 2 + (rng() - 0.5) * 0.2;
-      const dist = 112 + rng() * 56;
+      const dist = hs + 68 + rng() * 56;
       const rad = 18 + rng() * 16;
       const h = 52 + rng() * 48;
       const geo = makePeakGeometry(600 + i, rad, h, low ? 6 : 8, 4);
@@ -2184,7 +2600,7 @@ export class World {
     const mastGeo = new THREE.CylinderGeometry(0.12, 0.22, 10, 6);
     for (let i = 0; i < beaconCount; i++) {
       const ang = (i / beaconCount) * Math.PI * 2 + 0.3;
-      const dist = 53 + rng() * 10;
+      const dist = hs + 9 + rng() * 10;
       const x = Math.cos(ang) * dist;
       const z = Math.sin(ang) * dist;
       const mast = new THREE.Mesh(mastGeo, this.metalDark);
@@ -2218,8 +2634,9 @@ export class World {
     const rng = mulberry(strSeed('forge-ext'));
 
     // Monolith ring gate in the distance.
+    const hs = this.map.halfSize;
     const gate = new THREE.Group();
-    gate.position.set(0, 40, -150);
+    gate.position.set(0, 40, -(hs + 112));
     gate.rotation.set(0.2, 0.12, 0.06);
     this.root.add(gate);
     gate.add(new THREE.Mesh(new THREE.TorusGeometry(34, 2.2, 10, low ? 40 : 72), this.gateMat));
@@ -2239,7 +2656,7 @@ export class World {
     const pillars = low ? 8 : 14;
     for (let i = 0; i < pillars; i++) {
       const ang = (i / pillars) * Math.PI * 2 + (rng() - 0.5) * 0.2;
-      const dist = 62 + rng() * 44;
+      const dist = hs + 24 + rng() * 44;
       const h = 12 + rng() * 26;
       const g = new THREE.Group();
       g.position.set(Math.cos(ang) * dist, 0, Math.sin(ang) * dist);
@@ -2255,7 +2672,7 @@ export class World {
     const cubes = low ? 6 : 14;
     for (let i = 0; i < cubes; i++) {
       const ang = rng() * Math.PI * 2;
-      const dist = 54 + rng() * 30;
+      const dist = hs + 16 + rng() * 30;
       const size = 1.6 + rng() * 3.2;
       const cube = new THREE.Mesh(boxWithWorldUV(size, size, size, 2.6), this.stoneMat);
       cube.position.set(Math.cos(ang) * dist, 10 + rng() * 30, Math.sin(ang) * dist);
@@ -2277,9 +2694,11 @@ export class World {
     const mistCount = low ? 5 : this.quality === 'medium' ? 9 : 13;
     const mistColor = theme === 'canyon' ? '#d6c4b2' : theme === 'frost' ? '#e8eff4' : theme === 'citadel' ? '#9aa1a8' : '#c2ad98';
     const baseOpacity = theme === 'canyon' ? 0.13 : theme === 'frost' ? 0.11 : 0.065;
+    const mapHs = this.map.halfSize;
+    const mistScale = 0.75 + 0.25 * Math.min(2, Math.max(1, mapHs / 44));
     for (let i = 0; i < mistCount; i++) {
       const ang = rng() * Math.PI * 2;
-      const rad = 54 + rng() * 46;
+      const rad = mapHs + 10 + rng() * 46;
       const x = Math.cos(ang) * rad;
       const z = Math.sin(ang) * rad;
       const y = 2.5 + rng() * 10;
@@ -2294,7 +2713,7 @@ export class World {
       });
       const sprite = new THREE.Sprite(mat);
       sprite.position.set(x, y, z);
-      const sx = 42 + rng() * 44;
+      const sx = (42 + rng() * 44) * mistScale;
       sprite.scale.set(sx, sx * (0.28 + rng() * 0.16), 1);
       sprite.renderOrder = 2;
       this.root.add(sprite);
@@ -2312,7 +2731,8 @@ export class World {
     // Ambient particles.
     const kind: 'embers' | 'snow' | 'dust' = theme === 'canyon' ? 'embers' : theme === 'frost' ? 'snow' : 'dust';
     const profile = resolveRenderProfile(this.quality);
-    const count = ambientParticleBudget(this.quality, profile.dustMotes);
+    const density = Math.min(1.6, Math.max(1, mapHs / 44));
+    const count = Math.round(ambientParticleBudget(this.quality, profile.dustMotes) * density);
     const hs = this.map.halfSize + 4;
     const pos = new Float32Array(count * 3);
     const vel = new Float32Array(count * 3);
@@ -2404,6 +2824,10 @@ export class World {
     this.bounceLight.intensity = this.baseBounceIntensity + flash * 0.25;
     for (const pl of this.pointLights) {
       pl.light.intensity = pl.base * (1 + Math.sin(time * pl.speed + pl.phase) * 0.07);
+    }
+    if (this.tunnelLightPulse) {
+      const tp = this.tunnelLightPulse;
+      tp.light.intensity = tp.base * (1 + Math.sin(time * tp.speed + tp.phase) * 0.05);
     }
 
     const am = this.ambient;

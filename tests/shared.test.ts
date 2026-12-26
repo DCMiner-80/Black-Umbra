@@ -8,6 +8,7 @@ import {
   PICKUP_WEAPONS,
   PLAYER_RADIUS,
   PLAYLISTS,
+  VEHICLE_COLLISION_HEIGHT,
   VEHICLE_RADIUS,
   WEAPONS,
 } from '../shared/weapons';
@@ -29,14 +30,17 @@ import {
 } from '../shared/maps';
 import {
   circleFree,
+  circleFreeAtHeight,
   clamp,
   dist2D,
   lerpAngle,
   normalizeAngle,
   raycastColliders,
   resolveCircleVsColliders,
+  resolveCircleVsCollidersAtHeight,
   segmentBlocked,
 } from '../shared/collision';
+import { TUNING_CONFIG } from '../shared/tuning';
 import type { GameMode, WeaponId } from '../shared/types';
 
 describe('weapon and mode constants', () => {
@@ -125,30 +129,54 @@ describe('collision helpers', () => {
     expect(lerpAngle(3.1, -3.1, 0.5)).toBeCloseTo(Math.PI, 2);
     expect(dist2D(0, 0, 3, 4)).toBe(5);
   });
+
+  it('height-aware collision skips overhead decks and lets bodies stand on platform tops', () => {
+    // Slab from y=3.2 to y=4.0, deck top 4.0. Post from y=0 to y=3.5.
+    const slab = { id: 'deck', pos: [0, 3.6, 0] as [number, number, number], size: [8, 0.8, 8] as [number, number, number], style: 'platform' as const };
+    const post = { id: 'post', pos: [10, 1.75, 0] as [number, number, number], size: [2, 3.5, 2] as [number, number, number] };
+    const colliders = [slab, post];
+
+    // Vehicle body fits under the deck slab at ground level.
+    expect(resolveCircleVsCollidersAtHeight(0, 0, 0.6, 0, VEHICLE_COLLISION_HEIGHT, colliders).hit).toBe(false);
+    expect(circleFreeAtHeight(0, 0, 0.6, 0, VEHICLE_COLLISION_HEIGHT, 40, colliders)).toBe(true);
+    // A tall body (head above the slab bottom) is blocked.
+    expect(resolveCircleVsCollidersAtHeight(0, 0, 0.6, 0, 3.6, colliders).hit).toBe(true);
+    // Standing on the deck top ignores the slab underfoot but still collides with the post.
+    expect(resolveCircleVsCollidersAtHeight(0, 0, 0.5, 4.0, 1.8, [slab]).hit).toBe(false);
+    expect(resolveCircleVsCollidersAtHeight(10, 0, 0.5, 0, 1.8, colliders).hit).toBe(true);
+    expect(circleFreeAtHeight(10, 0, 0.5, 0, 1.8, 40, colliders)).toBe(false);
+    // A player at ground level is blocked by the 3.5 m post, but a body at deck height clears it.
+    expect(resolveCircleVsCollidersAtHeight(10, 0, 0.5, 4.0, 1.8, [post]).hit).toBe(false);
+  });
 });
 
 describe('built-in map integrity', () => {
+  const playerHeight = TUNING_CONFIG.movement.playerHeight;
+  const vehicleHeight = VEHICLE_COLLISION_HEIGHT;
   const clearancePoints = (map: (typeof BUILTIN_MAPS)[number]) => {
-    const checks: { label: string; x: number; z: number; radius: number }[] = [];
-    map.spawns.alpha.forEach((s, i) => checks.push({ label: `alpha spawn ${i}`, x: s[0], z: s[2], radius: PLAYER_RADIUS }));
-    map.spawns.bravo.forEach((s, i) => checks.push({ label: `bravo spawn ${i}`, x: s[0], z: s[2], radius: PLAYER_RADIUS }));
-    map.weaponPads.forEach((p) => checks.push({ label: `pad ${p.id} (${p.item})`, x: p.x, z: p.z, radius: 0.6 }));
-    map.vehicles.forEach((v) => checks.push({ label: `vehicle ${v.id}`, x: v.x, z: v.z, radius: VEHICLE_RADIUS }));
-    map.hillPoints.forEach((h, i) => checks.push({ label: `hill ${i}`, x: h[0], z: h[2], radius: 0.6 }));
-    map.nav.forEach((n, i) => checks.push({ label: `nav ${i}`, x: n[0], z: n[1], radius: 0.5 }));
-    checks.push({ label: 'alpha base', x: map.bases.alpha.x, z: map.bases.alpha.z, radius: 1.2 });
-    checks.push({ label: 'bravo base', x: map.bases.bravo.x, z: map.bases.bravo.z, radius: 1.2 });
-    checks.push({ label: 'ball spawn', x: map.ballSpawn[0], z: map.ballSpawn[2], radius: 1.0 });
+    const checks: { label: string; x: number; z: number; radius: number; height: number }[] = [];
+    map.spawns.alpha.forEach((s, i) => checks.push({ label: `alpha spawn ${i}`, x: s[0], z: s[2], radius: PLAYER_RADIUS, height: playerHeight }));
+    map.spawns.bravo.forEach((s, i) => checks.push({ label: `bravo spawn ${i}`, x: s[0], z: s[2], radius: PLAYER_RADIUS, height: playerHeight }));
+    map.weaponPads.forEach((p) => checks.push({ label: `pad ${p.id} (${p.item})`, x: p.x, z: p.z, radius: 0.6, height: playerHeight }));
+    map.vehicles.forEach((v) => checks.push({ label: `vehicle ${v.id}`, x: v.x, z: v.z, radius: VEHICLE_RADIUS, height: vehicleHeight }));
+    map.hillPoints.forEach((h, i) => checks.push({ label: `hill ${i}`, x: h[0], z: h[2], radius: 0.6, height: playerHeight }));
+    map.nav.forEach((n, i) => checks.push({ label: `nav ${i}`, x: n[0], z: n[1], radius: 0.5, height: playerHeight }));
+    checks.push({ label: 'alpha base', x: map.bases.alpha.x, z: map.bases.alpha.z, radius: 1.2, height: playerHeight });
+    checks.push({ label: 'bravo base', x: map.bases.bravo.x, z: map.bases.bravo.z, radius: 1.2, height: playerHeight });
+    checks.push({ label: 'ball spawn', x: map.ballSpawn[0], z: map.ballSpawn[2], radius: 1.0, height: playerHeight });
     return checks;
   };
 
   for (const map of BUILTIN_MAPS) {
     it(`${map.name} has valid bounds, spawns, pads, hills, vehicles and nav points`, () => {
-      expect(map.halfSize).toBeGreaterThanOrEqual(35);
-      expect(map.spawns.alpha.length).toBeGreaterThanOrEqual(4);
-      expect(map.spawns.bravo.length).toBeGreaterThanOrEqual(4);
-      expect(map.hillPoints.length).toBeGreaterThanOrEqual(3);
-      expect(map.vehicles.length).toBeGreaterThanOrEqual(2);
+      // Much larger arenas than the original 40-44 m half-size maps.
+      expect(map.halfSize).toBeGreaterThanOrEqual(72);
+      expect(map.spawns.alpha.length).toBeGreaterThanOrEqual(6);
+      expect(map.spawns.bravo.length).toBeGreaterThanOrEqual(6);
+      expect(map.hillPoints.length).toBeGreaterThanOrEqual(4);
+      expect(map.vehicles.length).toBeGreaterThanOrEqual(4);
+      expect(map.weaponPads.length).toBeGreaterThanOrEqual(6);
+      expect(map.nav.length).toBeGreaterThanOrEqual(40);
       expect(map.weaponPads.some((p) => p.item === 'rocket' || p.item === 'sniper')).toBe(true);
       expect(map.colliders.length).toBeGreaterThan(8);
       expect(new Set(map.colliders.map((c) => c.id)).size).toBe(map.colliders.length);
@@ -161,16 +189,54 @@ describe('built-in map integrity', () => {
       for (const check of clearancePoints(map)) {
         expect(Math.abs(check.x), `${map.id} ${check.label} x in bounds`).toBeLessThanOrEqual(map.halfSize - check.radius);
         expect(Math.abs(check.z), `${map.id} ${check.label} z in bounds`).toBeLessThanOrEqual(map.halfSize - check.radius);
+        // Height-aware: ground points may sit under open decks/tunnel ceilings but not inside solid walls.
         expect(
-          circleFree(check.x, check.z, check.radius, map.halfSize, map.colliders),
-          `${map.id} ${check.label} at (${check.x}, ${check.z}) overlaps a collider`,
+          circleFreeAtHeight(check.x, check.z, check.radius, 0, check.height, map.halfSize, map.colliders),
+          `${map.id} ${check.label} at (${check.x}, ${check.z}) overlaps a solid collider at body height`,
         ).toBe(true);
       }
-      // Colliders must stay inside the arena.
+      // Colliders must stay inside the arena and never dip below the floor.
       for (const c of map.colliders) {
         expect(Math.abs(c.pos[0]) + c.size[0] / 2, `${map.id} collider ${c.id} x bounds`).toBeLessThanOrEqual(map.halfSize + 0.01);
         expect(Math.abs(c.pos[2]) + c.size[2] / 2, `${map.id} collider ${c.id} z bounds`).toBeLessThanOrEqual(map.halfSize + 0.01);
         expect(c.pos[1] - c.size[1] / 2, `${map.id} collider ${c.id} ground`).toBeGreaterThanOrEqual(-0.01);
+      }
+      // Multi-level + tunnel structure checks.
+      const ramps = map.ramps ?? [];
+      expect(ramps.length, `${map.id} ramps`).toBeGreaterThanOrEqual(2);
+      expect(new Set(ramps.map((r) => r.id)).size, `${map.id} unique ramp ids`).toBe(ramps.length);
+      for (const r of ramps) {
+        const alongX = r.dir === '+x' || r.dir === '-x';
+        const halfAlong = r.length / 2;
+        const halfAcross = r.width / 2;
+        const extX = alongX ? halfAlong : halfAcross;
+        const extZ = alongX ? halfAcross : halfAlong;
+        expect(Math.abs(r.x) + extX, `${map.id} ramp ${r.id} x bounds`).toBeLessThanOrEqual(map.halfSize + 0.01);
+        expect(Math.abs(r.z) + extZ, `${map.id} ramp ${r.id} z bounds`).toBeLessThanOrEqual(map.halfSize + 0.01);
+        expect(r.rise, `${map.id} ramp ${r.id} rise`).toBeGreaterThanOrEqual(2.5);
+        expect(r.width, `${map.id} ramp ${r.id} width`).toBeGreaterThanOrEqual(3.2);
+        expect(r.length, `${map.id} ramp ${r.id} run`).toBeGreaterThanOrEqual(7);
+        // Walkable slope: no steeper than ~35 degrees.
+        expect(r.rise / r.length, `${map.id} ramp ${r.id} slope`).toBeLessThanOrEqual(0.7);
+        expect(r.rise / r.length, `${map.id} ramp ${r.id} slope`).toBeGreaterThan(0.2);
+      }
+      const upperPlatforms = map.colliders.filter((c) => {
+        const top = c.pos[1] + c.size[1] / 2;
+        const bottom = c.pos[1] - c.size[1] / 2;
+        return (c.style === 'platform' || c.style === 'tunnel') && top >= 3.2 && top <= 6 && bottom >= 2.4;
+      });
+      expect(upperPlatforms.length, `${map.id} upper decks / tunnel roofs`).toBeGreaterThanOrEqual(4);
+      expect(map.colliders.filter((c) => c.style === 'platform').length, `${map.id} platform decks`).toBeGreaterThanOrEqual(2);
+      const tunnelCeilings = map.colliders.filter((c) => {
+        const top = c.pos[1] + c.size[1] / 2;
+        const bottom = c.pos[1] - c.size[1] / 2;
+        return c.style === 'tunnel' && bottom >= 2.8 && top >= 3.2;
+      });
+      expect(tunnelCeilings.length, `${map.id} overhead tunnel ceilings`).toBeGreaterThanOrEqual(2);
+      for (const roof of tunnelCeilings) {
+        const bottom = roof.pos[1] - roof.size[1] / 2;
+        expect(bottom, `${map.id} tunnel ${roof.id} player clearance`).toBeGreaterThanOrEqual(playerHeight + 0.8);
+        expect(bottom, `${map.id} tunnel ${roof.id} vehicle clearance`).toBeGreaterThanOrEqual(vehicleHeight + 0.4);
       }
       expect(getBuiltinMap(map.id)).toBe(map);
     });

@@ -49,6 +49,8 @@ export const VEHICLE_SPEED = 15;
 export const VEHICLE_BOOST_SPEED = 22;
 export const VEHICLE_RADIUS = 1.45;
 export const VEHICLE_ENTER_RANGE = 4.2;
+/** Body height used for height-aware vehicle collision (fits under tunnel ceilings). */
+export const VEHICLE_COLLISION_HEIGHT = 2.45;
 
 export const TEAM_NAMES = {
   alpha: 'ALPHA',

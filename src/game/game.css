@@ -785,6 +785,40 @@
 }
 .bu-lock-msg.show { opacity: 1; }
 
+/* Enter-vehicle interaction prompt (shown only when a free Raider is in range). */
+.bu-vehicle-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translate(-50%, 6px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 7px 10px;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: #ece6d8;
+  background: rgba(5, 11, 18, 0.74);
+  border: 1px solid rgba(214, 179, 122, 0.55);
+  border-radius: 3px;
+  box-shadow: 0 0 18px rgba(214, 179, 122, 0.12);
+  opacity: 0;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  white-space: nowrap;
+}
+.bu-vehicle-prompt.show { opacity: 1; transform: translate(-50%, 0); }
+.bu-hud .bu-vehicle-prompt kbd {
+  min-width: 22px;
+  padding: 2px 7px;
+  font-size: 12px;
+  color: #1a1610;
+  background: #d6b37a;
+  border: 1px solid #f0d6a8;
+  border-radius: 3px;
+}
+.bu-hud .bu-vehicle-prompt span { color: #ece6d8; }
+
 /* ---------- Sniper scope ---------- */
 .bu-scope {
   position: absolute;

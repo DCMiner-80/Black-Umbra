@@ -66,10 +66,13 @@ function freePort() {
 
 async function startTempServer() {
   serverPort = await freePort();
-  const tsx = path.join(process.cwd(), 'node_modules', '.bin', 'tsx');
-  serverProc = spawn(tsx, ['server/index.ts'], {
+  // Run the tsx CLI through Node itself so this works on Windows as well as POSIX
+  // (the bare .bin/tsx shim is not executable without a shell on Windows).
+  const tsxCli = path.join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  serverProc = spawn(process.execPath, [tsxCli, 'server/index.ts'], {
     cwd: process.cwd(),
-    detached: true,
+    detached: process.platform !== 'win32',
+    windowsHide: true,
     stdio: ['ignore', 'ignore', 'pipe'],
     env: {
       ...process.env,
@@ -79,6 +82,7 @@ async function startTempServer() {
       DEVELOPER_GOD_KEY: devKey,
     },
   });
+  serverProc.on('error', (err) => { serverStderr += String(err); });
   serverProc.stderr?.on('data', (d) => { serverStderr += String(d); });
   const base = `http://127.0.0.1:${serverPort}`;
   for (let i = 0; i < 100; i++) {
@@ -435,7 +439,8 @@ async function approachOuterWallAndLookDown(page) {
     const p = await readProbe(page);
     if (!p.me) return null;
     const radius = Math.hypot(p.me.x, p.me.z);
-    if (radius >= 37.7) {
+    // Citadel Nine half-size is 80; stop just short of the outer wall.
+    if (radius >= 77.7) {
       if (held) { await page.keyboard.up('KeyW').catch(() => {}); held = false; }
       return { radius, x: p.me.x, z: p.me.z };
     }

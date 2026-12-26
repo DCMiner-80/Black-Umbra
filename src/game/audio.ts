@@ -1,4 +1,4 @@
-import type { GameSettings, MapCollider, MapTheme, Vec3, WeaponId } from '../../shared/types';
+import { DEFAULT_SETTINGS, type GameSettings, type MapCollider, type MapTheme, type Vec3, type WeaponId } from '../../shared/types';
 import { TUNING_CONFIG } from '../../shared/tuning';
 import {
   EnvironmentSampler,
@@ -28,9 +28,17 @@ interface SpatialChain {
 const SPATIAL_CHAIN_COUNT = 16;
 const WHIZ_MIN_ALONG = 0.75;
 
-function clampNumber(v: number, lo: number, hi: number): number {
+function clampNumber(v: number, lo: number, hi: number, fallback = lo): number {
+  if (!Number.isFinite(v)) return fallback;
   return v < lo ? lo : v > hi ? hi : v;
 }
+
+/** Clamp a stored volume; missing/NaN/Infinity settings fall back to the defaults. */
+function safeVolume(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : fallback;
+}
+
+const UNLOCK_EVENTS = ['pointerdown', 'mousedown', 'click', 'keydown', 'touchstart'] as const;
 
 /**
  * Fully procedural WebAudio soundscape. No audio files are loaded.
@@ -61,8 +69,13 @@ export class SoundSystem {
   private noiseBuf: AudioBuffer | null = null;
   private settings: GameSettings;
   private muted = false;
+  private disposed = false;
   private voices = 0;
   private musicOn = false;
+  private unlockAttached = false;
+  private unlockListeners: { target: EventTarget; type: string; fn: EventListener; capture: boolean }[] = [];
+  private visibilityHandler: (() => void) | null = null;
+  private focusHandler: (() => void) | null = null;
   private musicNodes: { stop: () => void; filter?: BiquadFilterNode; pulseGain?: GainNode } | null = null;
   private urgent = false;
   private engine: { osc1: OscillatorNode; osc2: OscillatorNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
@@ -88,6 +101,74 @@ export class SoundSystem {
 
   constructor(settings: GameSettings) {
     this.settings = { ...settings };
+    this.attachUnlockListeners();
+  }
+
+  /**
+   * Browsers only allow an AudioContext to start/resume inside a real user
+   * gesture. The engine can call ensure() from asynchronous paths (pointer-lock
+   * rejection fallback, visibility changes), so keep passive global gesture
+   * listeners armed. They create the context on the first gesture and resume it
+   * after any suspension (tab switch, audio device change, interrupted state).
+   */
+  private attachUnlockListeners(): void {
+    if (this.unlockAttached || typeof window === 'undefined') return;
+    this.unlockAttached = true;
+    const onGesture = () => {
+      this.ensure();
+    };
+    for (const type of UNLOCK_EVENTS) {
+      try {
+        window.addEventListener(type, onGesture, { passive: true, capture: true });
+        this.unlockListeners.push({ target: window, type, fn: onGesture, capture: true });
+      } catch {
+        // Ignore unsupported listener targets.
+      }
+    }
+    if (typeof document !== 'undefined') {
+      this.visibilityHandler = () => {
+        if (document.visibilityState === 'visible') this.resume();
+      };
+      try {
+        document.addEventListener('visibilitychange', this.visibilityHandler);
+      } catch {
+        this.visibilityHandler = null;
+      }
+    }
+    this.focusHandler = () => this.resume();
+    try {
+      window.addEventListener('focus', this.focusHandler);
+    } catch {
+      this.focusHandler = null;
+    }
+  }
+
+  private detachUnlockListeners(): void {
+    for (const l of this.unlockListeners) {
+      try {
+        l.target.removeEventListener(l.type, l.fn, { capture: l.capture });
+      } catch {
+        // Ignore.
+      }
+    }
+    this.unlockListeners = [];
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      try {
+        document.removeEventListener('visibilitychange', this.visibilityHandler);
+      } catch {
+        // Ignore.
+      }
+    }
+    if (this.focusHandler && typeof window !== 'undefined') {
+      try {
+        window.removeEventListener('focus', this.focusHandler);
+      } catch {
+        // Ignore.
+      }
+    }
+    this.visibilityHandler = null;
+    this.focusHandler = null;
+    this.unlockAttached = false;
   }
 
   get isMuted(): boolean {
@@ -122,17 +203,28 @@ export class SoundSystem {
     this.listenerReady = true;
   }
 
-  /** Must be called from a click/keydown gesture. */
+  /**
+   * Create (or resume) the audio graph. Safe to call repeatedly and safe to call
+   * from non-gesture paths: gesture listeners attached in the constructor will
+   * unlock/resume the context on the next real pointer/key/touch event.
+   */
   ensure(): void {
+    if (this.disposed) return;
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
-      return;
+      if (this.ctx.state === 'closed') {
+        this.clearGraph();
+      } else {
+        this.resume();
+        return;
+      }
     }
+    if (typeof window === 'undefined') return;
     const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
+    let ctx: AudioContext | null = null;
     try {
-      const ctx = new Ctor();
-      this.ctx = ctx;
+      ctx = new Ctor();
+      this.attachUnlockListeners();
 
       const audioTune = TUNING_CONFIG.audio;
       const comp = ctx.createDynamicsCompressor();
@@ -142,6 +234,7 @@ export class SoundSystem {
       comp.attack.value = 0.004;
       comp.release.value = 0.18;
       comp.connect(ctx.destination);
+      this.ctx = ctx;
       this.compressor = comp;
 
       const master = ctx.createGain();
@@ -165,12 +258,58 @@ export class SoundSystem {
 
       this.buildSpatialGraph(ctx, sfx, master);
       this.applyGains();
-      if (ctx.state === 'suspended') void ctx.resume();
+      this.resume();
       // Sample the acoustic space right away so reverb settles before the first shot.
       this.lastEnvTargetAt = -Infinity;
     } catch {
-      this.ctx = null;
+      // Never leave a half-built graph or a silent broken context behind;
+      // the next gesture retries cleanly from scratch.
+      if (ctx) {
+        try {
+          const maybe = ctx.close() as unknown as Promise<void> | undefined;
+          if (maybe && typeof maybe.catch === 'function') maybe.catch(() => {});
+        } catch {
+          // Ignore.
+        }
+      }
+      this.clearGraph();
     }
+  }
+
+  /** Resume suspended/interrupted contexts without ever letting a rejection escape. */
+  private tryResume(ctx: AudioContext | null): void {
+    if (!ctx) return;
+    const state = ctx.state as string;
+    if (state !== 'suspended' && state !== 'interrupted') return;
+    try {
+      const maybe = ctx.resume() as unknown as Promise<void> | undefined;
+      if (maybe && typeof maybe.catch === 'function') maybe.catch(() => {});
+    } catch {
+      // The next user gesture or visibility change retries.
+    }
+  }
+
+  /** Reset all graph references without closing the context (caller closes it). */
+  private clearGraph(): void {
+    this.ctx = null;
+    this.masterIn = null;
+    this.sfxBus = null;
+    this.musicBus = null;
+    this.compressor = null;
+    this.reverbSend = null;
+    this.convOpen = null;
+    this.convCorridor = null;
+    this.wetOpenGain = null;
+    this.wetCorridorGain = null;
+    this.impulseOpen = null;
+    this.impulseCorridor = null;
+    this.spatialChains = [];
+    this.spatialCursor = 0;
+    this.noiseBuf = null;
+    this.engine = null;
+    this.musicNodes = null;
+    this.musicOn = false;
+    this.voices = 0;
   }
 
   private buildSpatialGraph(ctx: AudioContext, sfx: GainNode, master: GainNode): void {
@@ -178,25 +317,32 @@ export class SoundSystem {
     this.spatialChains = [];
     this.spatialCursor = 0;
     for (let i = 0; i < SPATIAL_CHAIN_COUNT; i++) {
-      const input = ctx.createGain();
-      input.gain.value = 1;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = TUNING_CONFIG.audio.occlusion.openCutoffHz;
-      filter.Q.value = TUNING_CONFIG.audio.occlusion.filterQ;
-      const gain = ctx.createGain();
-      gain.gain.value = 1;
-      const panner = ctx.createStereoPanner();
-      panner.pan.value = 0;
-      input.connect(filter);
-      filter.connect(gain);
-      gain.connect(panner);
-      panner.connect(sfx);
-      this.spatialChains.push({ input, filter, gain, panner });
+      try {
+        if (typeof ctx.createStereoPanner !== 'function') break;
+        const input = ctx.createGain();
+        input.gain.value = 1;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = TUNING_CONFIG.audio.occlusion.openCutoffHz;
+        filter.Q.value = TUNING_CONFIG.audio.occlusion.filterQ;
+        const gain = ctx.createGain();
+        gain.gain.value = 1;
+        const panner = ctx.createStereoPanner();
+        panner.pan.value = 0;
+        input.connect(filter);
+        filter.connect(gain);
+        gain.connect(panner);
+        panner.connect(sfx);
+        this.spatialChains.push({ input, filter, gain, panner });
+      } catch {
+        // Spatial panning is optional; dry non-panned voices still work.
+        break;
+      }
     }
 
     // Procedural reverb: sfx send -> open/corridor convolvers -> crossfaded wet gains -> master.
     try {
+      if (typeof ctx.createConvolver !== 'function') return;
       const send = ctx.createGain();
       send.gain.value = 0.5;
       sfx.connect(send);
@@ -288,6 +434,13 @@ export class SoundSystem {
           data[i] = lp * Math.pow(1 - p, 2.6) * 0.11;
         }
         const echoes = [0.095, 0.19, 0.31, 0.47, 0.68];
+        // Bright slapback one-pole. This coefficient MUST stay below 1: an earlier
+        // revision used lpCoeff * 3 (> 1 for open-air cutoffs), which made the IIR
+        // explode to Infinity, turn the normalisation scale into 0 and leave NaNs
+        // in the impulse buffer. A NaN impulse poisons the convolver and master
+        // bus, causing crackles or total silence.
+        const slapCutoff = Math.min(sr * 0.42, cutoff * 2.5);
+        const slapCoeff = clampNumber(Math.exp((-2 * Math.PI * slapCutoff) / sr), 0.02, 0.92, 0.5);
         for (let k = 0; k < echoes.length; k++) {
           const start = Math.floor((echoes[k] + ch * 0.017 + k * 0.004) * sr);
           if (start >= length) continue;
@@ -297,31 +450,46 @@ export class SoundSystem {
           for (let j = 0; j < width && start + j < length; j++) {
             const e = Math.pow(1 - j / width, 2.2);
             const n = (Math.random() * 2 - 1) * 0.7 + (Math.random() < 0.12 ? 0.4 : 0);
-            slapLp = n * (1 - lpCoeff * 3) + slapLp * (lpCoeff * 3);
+            slapLp = n * (1 - slapCoeff) + slapLp * slapCoeff;
             data[start + j] += slapLp * amp * e;
           }
         }
       }
-      // Normalise peaks conservatively so wet crossfades never clip the compressor.
+      // Sanitize non-finite samples, then normalise peaks conservatively so wet
+      // crossfades never clip the compressor and never contain NaN/Infinity.
       let peak = 0;
       for (let i = 0; i < length; i++) {
         const a = Math.abs(data[i]);
-        if (a > peak) peak = a;
+        if (!Number.isFinite(data[i])) {
+          data[i] = 0;
+        } else if (a > peak) {
+          peak = a;
+        }
       }
       if (peak > 0.98) {
         const scale = 0.98 / peak;
-        for (let i = 0; i < length; i++) data[i] *= scale;
+        for (let i = 0; i < length; i++) {
+          const v = data[i] * scale;
+          data[i] = Number.isFinite(v) ? v : 0;
+        }
+      } else if (peak > 0 && peak < 0.02) {
+        // Keep the procedural tail audible even on quiet random seeds.
+        const scale = 0.2 / peak;
+        for (let i = 0; i < length; i++) {
+          const v = data[i] * scale;
+          data[i] = Number.isFinite(v) ? v : 0;
+        }
       }
     }
     return buffer;
   }
 
   resume(): void {
-    if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume();
+    this.tryResume(this.ctx);
   }
 
   setMuted(muted: boolean): void {
-    this.muted = muted;
+    this.muted = Boolean(muted);
     this.applyGains();
   }
 
@@ -331,17 +499,26 @@ export class SoundSystem {
   }
 
   setSettings(settings: GameSettings): void {
-    this.settings = { ...settings };
+    this.settings = { ...this.settings, ...settings };
     this.applyGains();
   }
 
   private applyGains(): void {
     const ctx = this.ctx;
     if (!ctx || !this.sfxBus || !this.musicBus) return;
-    const t = ctx.currentTime;
-    const master = this.muted ? 0 : Math.max(0, Math.min(1, this.settings.masterVolume));
-    this.sfxBus.gain.setTargetAtTime(master * Math.max(0, Math.min(1, this.settings.sfxVolume)), t, 0.03);
-    this.musicBus.gain.setTargetAtTime(master * Math.max(0, Math.min(1, this.settings.musicVolume)), t, 0.08);
+    const now = ctx.currentTime;
+    const t = Number.isFinite(now) ? Math.max(0, now) : 0;
+    const master = this.muted ? 0 : safeVolume(this.settings?.masterVolume, DEFAULT_SETTINGS.masterVolume);
+    const sfx = master * safeVolume(this.settings?.sfxVolume, DEFAULT_SETTINGS.sfxVolume);
+    const music = master * safeVolume(this.settings?.musicVolume, DEFAULT_SETTINGS.musicVolume);
+    const sfxGain = Number.isFinite(sfx) ? sfx : 0;
+    const musicGain = Number.isFinite(music) ? music : 0;
+    try {
+      this.sfxBus.gain.setTargetAtTime(sfxGain, t, 0.03);
+      this.musicBus.gain.setTargetAtTime(musicGain, t, 0.08);
+    } catch {
+      // Ignore automation failures on a closing context.
+    }
   }
 
   private bus(name: Bus): GainNode | null {
@@ -349,8 +526,8 @@ export class SoundSystem {
   }
 
   private canPlay(priority = false): boolean {
-    if (!this.ctx || this.muted) return false;
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    if (!this.ctx || this.ctx.state === 'closed' || this.muted) return false;
+    if (this.ctx.state !== 'running') this.tryResume(this.ctx);
     const audioTune = TUNING_CONFIG.audio;
     const maxVoices = Math.max(4, Math.round(audioTune.maxVoices));
     const priorityLimit = Math.max(maxVoices, Math.round(audioTune.priorityVoiceLimit));
@@ -383,8 +560,9 @@ export class SoundSystem {
   ): void {
     const ctx = this.ctx;
     const out: AudioNode | null = dest ?? this.bus(bus);
-    if (!ctx || !out) return;
-    const t0 = ctx.currentTime + delay;
+    if (!ctx || !out || ctx.state === 'closed') return;
+    const baseT = Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0;
+    const t0 = baseT + (Number.isFinite(delay) ? delay : 0);
     const osc = ctx.createOscillator();
     osc.type = type;
     osc.frequency.setValueAtTime(Math.max(10, f0), t0);
@@ -421,8 +599,9 @@ export class SoundSystem {
   ): void {
     const ctx = this.ctx;
     const out: AudioNode | null = dest ?? this.bus(bus);
-    if (!ctx || !out || !this.noiseBuf) return;
-    const t0 = ctx.currentTime + delay;
+    if (!ctx || !out || !this.noiseBuf || ctx.state === 'closed') return;
+    const baseT = Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0;
+    const t0 = baseT + (Number.isFinite(delay) ? delay : 0);
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf;
     src.loop = true;
@@ -467,16 +646,22 @@ export class SoundSystem {
     if (!ctx || this.spatialChains.length === 0) return null;
     const chain = this.spatialChains[this.spatialCursor];
     this.spatialCursor = (this.spatialCursor + 1) % this.spatialChains.length;
-    const t = ctx.currentTime;
+    const rawT = ctx.currentTime;
+    const t = Number.isFinite(rawT) ? Math.max(0, rawT) : 0;
     const occ = TUNING_CONFIG.audio.occlusion;
-    const cutoff = clampNumber(Number.isFinite(cutoffHz) ? cutoffHz : occ.openCutoffHz, occ.minCutoffHz, occ.maxCutoffHz);
-    chain.filter.Q.setTargetAtTime(Math.max(0.1, occ.filterQ), t, 0.02);
-    chain.filter.frequency.cancelScheduledValues(t);
-    chain.filter.frequency.setTargetAtTime(cutoff, t, Math.max(0.004, cutoffSmooth));
-    chain.gain.gain.cancelScheduledValues(t);
-    chain.gain.gain.setTargetAtTime(1, t, 0.01);
-    chain.panner.pan.cancelScheduledValues(t);
-    chain.panner.pan.setTargetAtTime(clampNumber(pan, -1, 1), t, 0.014);
+    const cutoff = clampNumber(cutoffHz, occ.minCutoffHz, occ.maxCutoffHz, occ.openCutoffHz);
+    const smooth = clampNumber(cutoffSmooth, 0.004, 0.2, 0.018);
+    try {
+      chain.filter.Q.setTargetAtTime(Math.max(0.1, clampNumber(occ.filterQ, 0.1, 8, 0.7)), t, 0.02);
+      chain.filter.frequency.cancelScheduledValues(t);
+      chain.filter.frequency.setTargetAtTime(cutoff, t, smooth);
+      chain.gain.gain.cancelScheduledValues(t);
+      chain.gain.gain.setTargetAtTime(1, t, 0.01);
+      chain.panner.pan.cancelScheduledValues(t);
+      chain.panner.pan.setTargetAtTime(clampNumber(pan, -1, 1, 0), t, 0.014);
+    } catch {
+      // Ignore automation failures on a closing context.
+    }
     return chain;
   }
 
@@ -506,10 +691,18 @@ export class SoundSystem {
     );
     if (!sampled) return;
     const rev = TUNING_CONFIG.audio.reverb;
-    const tau = 1 / Math.max(0.25, rev.blendSpeed);
-    const t = ctx.currentTime;
-    if (this.wetOpenGain) this.wetOpenGain.gain.setTargetAtTime(clampNumber(this.envOut.wetOpen, 0, 1.5), t, tau);
-    if (this.wetCorridorGain) this.wetCorridorGain.gain.setTargetAtTime(clampNumber(this.envOut.wetCorridor, 0, 1.5), t, tau);
+    const blend = clampNumber(rev.blendSpeed, 0.25, 12, 3.2);
+    const tau = 1 / blend;
+    const rawT = ctx.currentTime;
+    const t = Number.isFinite(rawT) ? Math.max(0, rawT) : 0;
+    const wetOpen = clampNumber(this.envOut.wetOpen, 0, 1.5, 0);
+    const wetCorridor = clampNumber(this.envOut.wetCorridor, 0, 1.5, 0);
+    try {
+      if (this.wetOpenGain) this.wetOpenGain.gain.setTargetAtTime(wetOpen, t, tau);
+      if (this.wetCorridorGain) this.wetCorridorGain.gain.setTargetAtTime(wetCorridor, t, tau);
+    } catch {
+      // Ignore automation failures on a closing context.
+    }
     this.lastEnvTargetAt = now;
   }
 
@@ -544,9 +737,9 @@ export class SoundSystem {
     const oz = origin[2];
     const occ = this.occlude(ox, oy, oz, nowMs);
     const plan = planSpatialVoice(ox, oy, oz, this.listenerX, this.listenerY, this.listenerZ, this.listenerYaw, occ, this.voicePlan);
-    if (plan.gain < 0.012) return;
+    if (!Number.isFinite(plan.gain) || plan.gain < 0.012) return;
     const chain = this.acquireSpatialChain(plan.cutoffHz, plan.pan, occ.occluded ? 0.012 : 0.02);
-    const v = clampNumber(plan.gain * 0.92, 0.04, 0.95);
+    const v = clampNumber(plan.gain * 0.92, 0.04, 0.95, 0.5);
     this.synthShot(weapon, v, chain ? chain.input : null);
   }
 
@@ -627,7 +820,7 @@ export class SoundSystem {
   }
 
   hitmarker(kind: 'hit' | 'shield' | 'head' | 'kill'): void {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || this.ctx.state === 'closed' || this.muted) return;
     if (kind === 'kill') {
       this.tone('triangle', 880, 900, 0.06, 0.14, 0, 'sfx');
       this.tone('triangle', 1320, 1760, 0.12, 0.14, 0.055);
@@ -674,8 +867,9 @@ export class SoundSystem {
     if (!this.canPlay(true)) return;
     const occ = this.occlude(x, y, z, nowMs);
     const plan = planSpatialVoice(x, y, z, this.listenerX, this.listenerY, this.listenerZ, this.listenerYaw, occ, this.voicePlan);
+    if (!Number.isFinite(plan.gain)) return;
     const chain = this.acquireSpatialChain(plan.cutoffHz, plan.pan, occ.occluded ? 0.015 : 0.03);
-    const v = clampNumber(plan.gain * 1.25, 0.08, 1.15);
+    const v = clampNumber(plan.gain * 1.25, 0.08, 1.15, 0.5);
     this.synthExplosion(v, chain ? chain.input : null);
   }
 
@@ -694,7 +888,7 @@ export class SoundSystem {
   bulletWhiz(origin: Vec3, dir: Vec3, weapon: WeaponId, local: boolean, nowMs: number): void {
     if (local || weapon === 'rocket' || weapon === 'voidblade') return;
     const ctx = this.ctx;
-    if (!ctx || this.muted) return;
+    if (!ctx || ctx.state === 'closed' || this.muted) return;
     if (!this.listenerReady) return;
     const whiz = TUNING_CONFIG.audio.whiz;
     if (!whiz.enabled) return;
@@ -716,7 +910,7 @@ export class SoundSystem {
     );
     if (!plan.hit || plan.along < WHIZ_MIN_ALONG) return;
     if (this.voices >= Math.round(TUNING_CONFIG.audio.maxVoices)) return;
-    if (ctx.state === 'suspended') void ctx.resume();
+    this.tryResume(ctx);
 
     this.lastWhizAt = now;
     const chain = this.acquireSpatialChain(whiz.lowpassHz, plan.pan, 0.004);
@@ -850,9 +1044,10 @@ export class SoundSystem {
   vehicleStart(): void {
     const ctx = this.ctx;
     const out = this.sfxBus;
-    if (!ctx || !out || this.engine) return;
+    if (!ctx || !out || this.engine || ctx.state === 'closed') return;
     try {
-      const t = ctx.currentTime;
+      const rawT = ctx.currentTime;
+      const t = Number.isFinite(rawT) ? Math.max(0, rawT) : 0;
       const osc1 = ctx.createOscillator();
       osc1.type = 'sawtooth';
       osc1.frequency.value = 58;
@@ -881,22 +1076,28 @@ export class SoundSystem {
   vehicleUpdate(speed: number, boosting: boolean): void {
     const ctx = this.ctx;
     const e = this.engine;
-    if (!ctx || !e) return;
-    const t = ctx.currentTime;
-    const s = Math.max(0, Math.min(26, Math.abs(speed)));
-    e.osc1.frequency.setTargetAtTime(52 + s * 3.4 + (boosting ? 18 : 0), t, 0.07);
-    e.osc2.frequency.setTargetAtTime(26 + s * 1.7 + (boosting ? 9 : 0), t, 0.07);
-    e.filter.frequency.setTargetAtTime(250 + s * 24 + (boosting ? 420 : 0), t, 0.08);
-    e.gain.gain.setTargetAtTime(this.muted ? 0.0001 : 0.045 + s * 0.0022 + (boosting ? 0.02 : 0), t, 0.08);
+    if (!ctx || !e || ctx.state === 'closed') return;
+    const rawT = ctx.currentTime;
+    const t = Number.isFinite(rawT) ? Math.max(0, rawT) : 0;
+    const s = clampNumber(Math.abs(speed), 0, 26, 0);
+    try {
+      e.osc1.frequency.setTargetAtTime(52 + s * 3.4 + (boosting ? 18 : 0), t, 0.07);
+      e.osc2.frequency.setTargetAtTime(26 + s * 1.7 + (boosting ? 9 : 0), t, 0.07);
+      e.filter.frequency.setTargetAtTime(250 + s * 24 + (boosting ? 420 : 0), t, 0.08);
+      e.gain.gain.setTargetAtTime(this.muted ? 0.0001 : 0.045 + s * 0.0022 + (boosting ? 0.02 : 0), t, 0.08);
+    } catch {
+      // Ignore automation failures on a closing context.
+    }
   }
 
   vehicleStop(): void {
     const ctx = this.ctx;
     const e = this.engine;
-    if (!ctx || !e) return;
     this.engine = null;
+    if (!ctx || !e || ctx.state === 'closed') return;
     try {
-      const t = ctx.currentTime;
+      const rawT = ctx.currentTime;
+      const t = Number.isFinite(rawT) ? Math.max(0, rawT) : 0;
       e.gain.gain.cancelScheduledValues(t);
       e.gain.gain.setTargetAtTime(0.0001, t, 0.06);
       e.osc1.stop(t + 0.35);
@@ -909,10 +1110,11 @@ export class SoundSystem {
   startMusic(): void {
     const ctx = this.ctx;
     const out = this.musicBus;
-    if (!ctx || !out || this.musicOn) return;
+    if (!ctx || !out || this.musicOn || ctx.state === 'closed') return;
     this.musicOn = true;
     try {
-      const t = ctx.currentTime;
+      const rawT = ctx.currentTime;
+      const t = Number.isFinite(rawT) ? Math.max(0, rawT) : 0;
       const padGain = ctx.createGain();
       padGain.gain.value = 0.0001;
       padGain.gain.setTargetAtTime(0.055, t, 2.5);
@@ -1001,9 +1203,9 @@ export class SoundSystem {
   stopMusic(): void {
     const ctx = this.ctx;
     const m = this.musicNodes;
-    if (!ctx || !m) return;
     this.musicNodes = null;
     this.musicOn = false;
+    if (!m) return;
     try {
       m.stop();
     } catch {
@@ -1018,9 +1220,11 @@ export class SoundSystem {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.detachUnlockListeners();
     this.vehicleStop();
     this.stopMusic();
-    this.engine = null;
+    const ctx = this.ctx;
     try {
       for (const chain of this.spatialChains) {
         chain.input.disconnect();
@@ -1028,7 +1232,10 @@ export class SoundSystem {
         chain.gain.disconnect();
         chain.panner.disconnect();
       }
-      this.spatialChains.length = 0;
+    } catch {
+      // Ignore.
+    }
+    try {
       this.reverbSend?.disconnect();
       this.convOpen?.disconnect();
       this.convCorridor?.disconnect();
@@ -1037,14 +1244,6 @@ export class SoundSystem {
     } catch {
       // Ignore.
     }
-    this.spatialChains = [];
-    this.reverbSend = null;
-    this.convOpen = null;
-    this.convCorridor = null;
-    this.wetOpenGain = null;
-    this.wetCorridorGain = null;
-    this.impulseOpen = null;
-    this.impulseCorridor = null;
     try {
       this.compressor?.disconnect();
       this.sfxBus?.disconnect();
@@ -1053,8 +1252,17 @@ export class SoundSystem {
     } catch {
       // Ignore.
     }
-    this.ctx = null;
-    this.noiseBuf = null;
+    if (ctx) {
+      try {
+        if (ctx.state !== 'closed') {
+          const maybe = ctx.close() as unknown as Promise<void> | undefined;
+          if (maybe && typeof maybe.catch === 'function') maybe.catch(() => {});
+        }
+      } catch {
+        // Ignore.
+      }
+    }
+    this.clearGraph();
     this.worldReady = false;
     this.listenerReady = false;
     this.occlusionCache.reset();

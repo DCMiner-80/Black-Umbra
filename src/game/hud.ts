@@ -32,6 +32,8 @@ export interface HudLiveInfo {
   localYaw: number;
   zoomed: boolean;
   inVehicle: boolean;
+  /** True when a living player on foot can press E to enter a nearby free Raider. */
+  nearVehicle: boolean;
   vehicleSpeed: number;
   vehicleBoost: number;
   vehicleHealth: number;
@@ -108,6 +110,7 @@ const HUD_HTML = /* html */ `
     </div>
     <div class="bu-damage-layer" data-ref="damageLayer"></div>
     <div class="bu-lock-msg" data-ref="lockMsg"></div>
+    <div class="bu-vehicle-prompt" data-ref="vehiclePrompt"><kbd>E</kbd><span>ENTER RAIDER</span></div>
   </div>
 
   <div class="bu-bottomleft">
@@ -330,7 +333,7 @@ export class Hud {
       'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
       'respawn', 'respawnKicker', 'respawnCount', 'respawnSub', 'scoreboard', 'controlsHint', 'fps', 'mutedTag',
       'fatalMsg', 'briefCode', 'briefMode', 'briefTitle', 'briefDesc', 'briefObjective', 'briefRoster',
-      'compassTrack', 'compassBearing', 'godBadge',
+      'compassTrack', 'compassBearing', 'godBadge', 'vehiclePrompt',
     ];
     for (const n of names) this.refs[n] = this.q(n);
     this.buildCompass();
@@ -1031,6 +1034,7 @@ export class Hud {
       root.style.setProperty('--ch-gap', `${gap.toFixed(1)}px`);
       const chOpacity = local?.alive && (local.vehicleId || local.weapon !== 'voidblade') ? '1' : '0';
       root.style.setProperty('--ch-opacity', chOpacity);
+      this.refs.vehiclePrompt.classList.toggle('show', Boolean(info.nearVehicle) && !local?.vehicleId && snap.phase === 'playing' && !this.resultsActive);
     }
 
     // FPS.
@@ -1221,6 +1225,35 @@ export class Hud {
     }
     if (snap.mode === 'oddball' && snap.ball && !(snap.ball.carrier === local.id)) drawMarker(snap.ball.x, snap.ball.z, '#c0a0ad', snap.ball.state === 'carried');
     if (snap.mode === 'koth' && snap.hill) drawMarker(snap.hill.x, snap.hill.z, '#d6b37a', true);
+
+    // Vehicle markers: rendered on the radar rim when out of range so a Raider is
+    // easy to find on the larger arenas.
+    for (const v of snap.vehicles) {
+      if (v.destroyedAt !== null) continue;
+      const pr = project(v.x, v.z);
+      let vx = pr.x - cx;
+      let vy = pr.y - cy;
+      const vlen = Math.hypot(vx, vy);
+      const vmax = R - 5;
+      if (vlen > vmax) {
+        vx = (vx / vlen) * vmax;
+        vy = (vy / vlen) * vmax;
+      }
+      ctx.save();
+      ctx.translate(cx + vx, cy + vy);
+      ctx.strokeStyle = '#d6b37a';
+      ctx.fillStyle = 'rgba(214, 179, 122, 0.24)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, -4.6);
+      ctx.lineTo(4.6, 0);
+      ctx.lineTo(0, 4.6);
+      ctx.lineTo(-4.6, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Players.
     for (const p of snap.players) {

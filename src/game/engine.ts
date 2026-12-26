@@ -13,7 +13,7 @@ import type {
   VehicleSnapshot,
   WeaponId,
 } from '../../shared/types';
-import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS, EQUIPMENT } from '../../shared/weapons';
+import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS, EQUIPMENT, VEHICLE_ENTER_RANGE } from '../../shared/weapons';
 import { TUNING_CONFIG } from '../../shared/tuning';
 import {
   createMoveState,
@@ -26,7 +26,7 @@ import {
   type MoveState,
 } from '../../shared/movement';
 import { resolveMap } from '../../shared/maps';
-import { clamp, lerpAngle, raycastColliders as raycastColliders2D, resolveCircleVsColliders } from '../../shared/collision';
+import { clamp, lerpAngle, raycastColliders as raycastColliders2D, resolveCircleVsCollidersAtHeight } from '../../shared/collision';
 import { World } from './world';
 import { FxSystem } from './effects';
 import { PickupManager, ObjectiveViews } from './entities';
@@ -244,6 +244,8 @@ export class GameEngine {
     mantleFinished: false,
   };
   private keys = new Set<string>();
+  /** Physical keys currently held, so WASD/arrow aliases release independently. */
+  private rawKeys = new Set<string>();
   private fireHeld = false;
   private zoomHeld = false;
   private edges: PendingEdges = ZERO_EDGES();
@@ -585,6 +587,7 @@ export class GameEngine {
     this.moveCtx.colliders = this.map.colliders;
     this.moveCtx.halfSize = this.map.halfSize;
     this.moveCtx.speedMultiplier = 1;
+    this.moveCtx.ramps = this.map.ramps;
     this.audio.setAcousticWorld(this.map.colliders, this.map.halfSize);
     this.pickups = new PickupManager(this.scene, this.factory);
     this.objectives = new ObjectiveViews(this.scene, this.factory, this.map.halfSize);
@@ -1222,14 +1225,12 @@ export class GameEngine {
 
   private enterBattle(): void {
     this.audio.ensure();
-    this.audio.resume();
     this.audio.startMusic();
     this.requestPointer();
   }
 
   private resumeBattle(): void {
     this.audio.ensure();
-    this.audio.resume();
     if (!this.audio.ready) this.audio.startMusic();
     if (this.fallbackActive) {
       this.activateFallback(false);
@@ -1256,7 +1257,6 @@ export class GameEngine {
     this.hud.setPaused(false);
     this.hud.setLocked(true);
     this.audio.ensure();
-    this.audio.resume();
     this.audio.startMusic();
     if (!this.controlsShown) {
       this.controlsShown = true;
@@ -1329,7 +1329,6 @@ export class GameEngine {
       this.hud.setPaused(false);
       this.hud.setLocked(true);
       this.audio.ensure();
-      this.audio.resume();
       this.audio.startMusic();
       if (!this.controlsShown) {
         this.controlsShown = true;
@@ -1354,6 +1353,7 @@ export class GameEngine {
   private onWindowBlur(): void {
     if (this.inputLive()) {
       this.keys.clear();
+      this.rawKeys.clear();
       this.fireHeld = false;
       this.zoomHeld = false;
       this.edges = ZERO_EDGES();
@@ -1367,6 +1367,7 @@ export class GameEngine {
 
   private clearInputs(): void {
     this.keys.clear();
+    this.rawKeys.clear();
     this.fireHeld = false;
     this.zoomHeld = false;
     this.edges = ZERO_EDGES();
@@ -1379,9 +1380,18 @@ export class GameEngine {
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable;
   }
 
+  /** Arrow keys mirror WASD so vehicles and movement work on either layout. */
+  private keyAlias(code: string): string {
+    if (code === 'ArrowUp') return 'KeyW';
+    if (code === 'ArrowDown') return 'KeyS';
+    if (code === 'ArrowLeft') return 'KeyA';
+    if (code === 'ArrowRight') return 'KeyD';
+    return code;
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
     if (this.disposed || this.isTypingTarget(e)) return;
-    const code = e.code;
+    const code = this.keyAlias(e.code);
     if (e.metaKey || e.ctrlKey) return;
     if (code === 'Escape') {
       if (this.fallbackActive) {
@@ -1418,6 +1428,7 @@ export class GameEngine {
     const handled = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyQ', 'KeyG', 'KeyF', 'KeyE', 'KeyX', 'KeyZ', 'Digit1', 'Digit2', 'ShiftLeft', 'ShiftRight'];
     if (!handled.includes(code)) return;
     e.preventDefault();
+    this.rawKeys.add(e.code);
     this.keys.add(code);
     if (!playing || !alive) return;
     switch (code) {
@@ -1434,7 +1445,8 @@ export class GameEngine {
   }
 
   private onKeyUp(e: KeyboardEvent): void {
-    const code = e.code;
+    const raw = e.code;
+    const code = this.keyAlias(raw);
     if (code === 'Tab') {
       if (this.scoreboardShown) {
         this.scoreboardShown = false;
@@ -1442,7 +1454,15 @@ export class GameEngine {
       }
       return;
     }
-    this.keys.delete(code);
+    this.rawKeys.delete(raw);
+    let heldByAlias = false;
+    for (const held of this.rawKeys) {
+      if (this.keyAlias(held) === code) {
+        heldByAlias = true;
+        break;
+      }
+    }
+    if (!heldByAlias) this.keys.delete(code);
   }
 
   private onMouseMove(e: MouseEvent): void {
@@ -1769,10 +1789,10 @@ export class GameEngine {
         x += s.vx * extra;
         z += s.vz * extra;
         if (this.map) {
-          // Only ground-level players need the XZ collider push; players standing on
-          // crates or mantling must keep their extrapolated position.
-          if (s.y <= 0.1 && !s.mantling) {
-            const res = resolveCircleVsColliders(x, z, 0.32, this.map.colliders);
+          // Height-aware push: keep ground players out of walls without shoving
+          // players who are under a tunnel ceiling or on an upper deck.
+          if (!s.mantling) {
+            const res = resolveCircleVsCollidersAtHeight(x, z, 0.32, s.y, TUNING_CONFIG.movement.playerHeight, this.map.colliders);
             x = res.x;
             z = res.z;
           }
@@ -1994,12 +2014,21 @@ export class GameEngine {
       const shakeY = (Math.random() - 0.5) * this.shake * 0.16;
       const camX = veh.x - fx * 6.4 + shakeX;
       const camZ = veh.z - fz * 6.4 + (Math.random() - 0.5) * this.shake * 0.16;
-      const camY = 3.15 + Math.sin(this.time * 7) * 0.025 * Math.min(1, Math.abs(veh.speed) / 10) + shakeY;
+      const desiredCamY = 3.15 + Math.sin(this.time * 7) * 0.025 * Math.min(1, Math.abs(veh.speed) / 10) + shakeY;
+      // Lower the chase camera under tunnel ceilings / raised decks so it never
+      // pokes through overhead geometry while driving inside a tunnel.
+      const camCeil = Math.min(this.ceilingLimitAt(camX, camZ, 0.35), this.ceilingLimitAt(veh.x, veh.z, 0.6));
+      const camY = Number.isFinite(camCeil) ? Math.max(1.4, Math.min(desiredCamY, camCeil - 0.32)) : desiredCamY;
       camera.position.set(camX, camY, camZ);
       // Look along the turret pitch so the crosshair matches where the cannon fires.
       const cp = Math.cos(this.vehiclePitch);
       const sp = Math.sin(this.vehiclePitch);
-      _a.set(veh.x + fx * (18 * cp - 6.4), 3.15 + 18 * sp, veh.z + fz * (18 * cp - 6.4));
+      const lookX = veh.x + fx * (18 * cp - 6.4);
+      const lookZ = veh.z + fz * (18 * cp - 6.4);
+      const baseLookY = 3.15 + 18 * sp;
+      const lookCeil = Math.min(this.ceilingLimitAt(lookX, lookZ, 0.2), this.ceilingLimitAt(veh.x + fx * 3, veh.z + fz * 3, 0.4));
+      const lookY = Number.isFinite(lookCeil) ? Math.min(baseLookY, Math.max(camY - 0.9, lookCeil - 0.32)) : baseLookY;
+      _a.set(lookX, lookY, lookZ);
       camera.up.set(0, 1, 0);
       camera.lookAt(_a);
       camera.rotation.z += (-this.boostSteerVisual(veh) * 0.035) + (Math.random() - 0.5) * this.shake * 0.02;
@@ -2243,14 +2272,44 @@ export class GameEngine {
     void serverNow;
   }
 
+  /** Lowest overhead slab bottom over a point, or Infinity in the open. */
+  private ceilingLimitAt(x: number, z: number, radius: number): number {
+    const colliders = this.map?.colliders;
+    if (!colliders) return Infinity;
+    let limit = Infinity;
+    for (const c of colliders) {
+      const bottom = c.pos[1] - c.size[1] / 2;
+      const top = c.pos[1] + c.size[1] / 2;
+      if (bottom < 1.4 || top < 2.0) continue;
+      if (x < c.pos[0] - c.size[0] / 2 - radius || x > c.pos[0] + c.size[0] / 2 + radius) continue;
+      if (z < c.pos[2] - c.size[2] / 2 - radius || z > c.pos[2] + c.size[2] / 2 + radius) continue;
+      if (bottom < limit) limit = bottom;
+    }
+    return limit;
+  }
+
   private updateHudLive(dt: number, serverNow: number, active: boolean): void {
     const local = this.local;
     const veh = local?.vehicleId ? this.vehicles.get(local.vehicleId) : null;
+    // Enter-vehicle prompt: on foot, alive, inside interaction range of a free Raider.
+    let nearVehicle = false;
+    if (local && local.alive && !local.vehicleId && !local.hasFlag && !local.hasBall && this.snapshot?.phase === 'playing') {
+      let best = VEHICLE_ENTER_RANGE + 0.35;
+      for (const r of this.vehicles.values()) {
+        if (r.driverId || r.current.destroyedAt !== null) continue;
+        const d = Math.hypot(r.x - this.pred.x, r.z - this.pred.z);
+        if (d <= best) {
+          best = d;
+          nearVehicle = true;
+        }
+      }
+    }
     const info: HudLiveInfo = {
       serverNow,
       localYaw: veh ? veh.yaw : this.localYaw,
       zoomed: this.effectiveZoomed,
       inVehicle: Boolean(veh),
+      nearVehicle,
       vehicleSpeed: veh?.speed ?? 0,
       vehicleBoost: veh?.boost ?? 0,
       vehicleHealth: veh?.health ?? 0,

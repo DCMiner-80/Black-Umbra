@@ -4,7 +4,7 @@
 //
 // stepMovement() is allocation-free. All tuning values are read live from TUNING_CONFIG.
 
-import type { MapCollider } from './types';
+import type { MapCollider, MapRampDef } from './types';
 import { TUNING_CONFIG } from './tuning';
 
 export interface MoveState {
@@ -51,6 +51,8 @@ export interface MoveContext {
   colliders: MapCollider[];
   halfSize: number;
   speedMultiplier: number;
+  /** Optional walkable ramps (multi-level maps). */
+  ramps?: MapRampDef[];
 }
 
 export interface MoveEvents {
@@ -67,6 +69,8 @@ const SUPPORT_TOLERANCE = 0.08;
 const WALK_OFF_DROP = 0.06;
 const MAX_STEP = 0.2;
 const EDGE_EPS = 0.001;
+/** Largest downward snap a ramp may carry a grounded player across one step. */
+const RAMP_DESCENT_SNAP = 0.8;
 
 export function createMoveState(x = 0, y = 0, z = 0, onGround = true, vy = 0): MoveState {
   return {
@@ -136,6 +140,93 @@ export function resetMoveEvents(events: MoveEvents): void {
   events.mantleFinished = false;
 }
 
+/** Height of one ramp at a point, with an optional footprint edge allowance. */
+function rampHeightFor(r: MapRampDef, x: number, z: number, edge: number): number {
+  let along: number;
+  let across: number;
+  if (r.dir === '+x') {
+    along = x - r.x;
+    across = z - r.z;
+  } else if (r.dir === '-x') {
+    along = -(x - r.x);
+    across = z - r.z;
+  } else if (r.dir === '+z') {
+    along = z - r.z;
+    across = x - r.x;
+  } else {
+    along = -(z - r.z);
+    across = x - r.x;
+  }
+  const halfW = r.width / 2;
+  const halfL = r.length / 2;
+  if (Math.abs(across) > halfW + edge) return 0;
+  if (along < -halfL - edge || along > halfL + edge) return 0;
+  // Support queries include a short flat lip at the top (the same edge allowance
+  // used for platforms). It lets the player's feet reach deck height before the
+  // body circle contacts the deck face, so flush ramps step onto decks cleanly.
+  const run = Math.max(1e-4, r.length - edge);
+  const t = (along + halfL) / run;
+  const clamped = t < 0 ? 0 : t > 1 ? 1 : t;
+  return (r.baseY ?? 0) + r.rise * clamped;
+}
+
+/** Highest ramp surface at a point (no edge allowance), or 0 when off all ramps. */
+export function rampHeightAt(x: number, z: number, ramps?: MapRampDef[]): number {
+  if (!ramps || ramps.length === 0) return 0;
+  let best = 0;
+  for (let i = 0; i < ramps.length; i++) {
+    const h = rampHeightFor(ramps[i], x, z, 0);
+    if (h > best) best = h;
+  }
+  return best;
+}
+
+/** Highest ramp surface under the player's circle (same edge allowance as platforms). */
+function rampSupportAt(x: number, z: number, radius: number, ramps?: MapRampDef[]): number {
+  if (!ramps || ramps.length === 0) return 0;
+  const edge = radius * 0.72;
+  let best = 0;
+  for (let i = 0; i < ramps.length; i++) {
+    const h = rampHeightFor(ramps[i], x, z, edge);
+    if (h > best) best = h;
+  }
+  return best;
+}
+
+/** True when the circle overlaps any ramp footprint (including its edge allowance). */
+function rampEdgeAt(x: number, z: number, radius: number, ramps?: MapRampDef[]): boolean {
+  if (!ramps || ramps.length === 0) return false;
+  const edge = radius * 0.72;
+  for (let i = 0; i < ramps.length; i++) {
+    const r = ramps[i];
+    let along: number;
+    let across: number;
+    if (r.dir === '+x') {
+      along = x - r.x;
+      across = z - r.z;
+    } else if (r.dir === '-x') {
+      along = -(x - r.x);
+      across = z - r.z;
+    } else if (r.dir === '+z') {
+      along = z - r.z;
+      across = x - r.x;
+    } else {
+      along = -(z - r.z);
+      across = x - r.x;
+    }
+    if (Math.abs(across) <= r.width / 2 + edge && along >= -r.length / 2 - edge && along <= r.length / 2 + edge) return true;
+  }
+  return false;
+}
+
+/** Keep the player grounded while a ramp descends under the feet. */
+function holdRampDescent(state: MoveState, support: number, radius: number, ramps?: MapRampDef[]): boolean {
+  if (state.y - support > RAMP_DESCENT_SNAP) return false;
+  if (rampSupportAt(state.x, state.z, radius, ramps) <= 0 && !rampEdgeAt(state.x, state.z, radius, ramps)) return false;
+  state.y = support;
+  return true;
+}
+
 /** Highest standable surface under the player's circle that is not above maxHeight. */
 export function supportHeightAt(
   x: number,
@@ -143,6 +234,7 @@ export function supportHeightAt(
   radius: number,
   colliders: MapCollider[],
   maxHeight = Infinity,
+  ramps?: MapRampDef[],
 ): number {
   // A player can stand while their centre is inside the footprint expanded by a
   // generous edge radius. This keeps clamber destinations near ledges stable.
@@ -162,6 +254,14 @@ export function supportHeightAt(
     const dx = x - nx;
     const dz = z - nz;
     if (dx * dx + dz * dz <= edgeSq) best = top;
+  }
+  if (ramps && ramps.length > 0) {
+    for (let i = 0; i < ramps.length; i++) {
+      const h = rampHeightFor(ramps[i], x, z, edge);
+      // Only surfaces at or below maxHeight can support the player from here.
+      if (h > maxHeight + 1e-6 || h <= best) continue;
+      best = h;
+    }
   }
   return best;
 }
@@ -382,6 +482,7 @@ export function stepMovement(
   const radius = cfg.playerRadius;
   const height = cfg.playerHeight;
   const colliders = ctx.colliders;
+  const ramps = ctx.ramps;
   const mult = Number.isFinite(ctx.speedMultiplier) && ctx.speedMultiplier > 0 ? ctx.speedMultiplier : 1;
   const lim = Math.max(0, ctx.halfSize - radius - 0.02);
   const step = Math.min(dt, 0.1);
@@ -462,6 +563,9 @@ export function stepMovement(
   state.lastCrouch = cmd.crouch;
 
   // ----- Auto ledge clamber: probe before horizontal integration. -----
+  // On a ramp, skip clamber so the slope carries the player smoothly to the top
+  // instead of snapping onto the deck partway up.
+  const rampSurface = rampSupportAt(state.x, state.z, radius, ramps);
   if (
     !state.sliding &&
     !startedSlide &&
@@ -471,6 +575,7 @@ export function stepMovement(
     state.onGround &&
     state.mantleCooldown <= 0 &&
     (wishX !== 0 || wishZ !== 0) &&
+    !(rampSurface > 0.05 && rampSurface >= state.y - 0.25 && rampSurface <= state.y + 0.45) &&
     tryStartMantle(state, wishX, wishZ, radius, ctx.halfSize, colliders)
   ) {
     events.mantleStarted = true;
@@ -485,10 +590,16 @@ export function stepMovement(
 
   // ----- Ground support bookkeeping (walk off edges -> airborne). -----
   if (state.onGround && !state.sliding) {
-    const supportNow = supportHeightAt(state.x, state.z, radius, colliders, state.y + 0.45);
+    const supportNow = supportHeightAt(state.x, state.z, radius, colliders, state.y + 0.45, ramps);
     if (supportNow < state.y - WALK_OFF_DROP) {
-      state.onGround = false;
-      state.vy = 0;
+      // A ramp may carry the player downhill without flickering airborne between
+      // 30 Hz server ticks. Only snap when still over the ramp and the drop is small.
+      if (holdRampDescent(state, supportNow, radius, ramps)) {
+        state.vy = 0;
+      } else {
+        state.onGround = false;
+        state.vy = 0;
+      }
     } else {
       state.y = supportNow;
       state.vy = 0;
@@ -630,7 +741,7 @@ export function stepMovement(
     let newY = oldY + state.vy * step;
     if (state.vy <= 0) {
       // Only land on platforms whose top is not above where we started this step.
-      const support = supportHeightAt(state.x, state.z, radius, colliders, oldY + 0.02);
+      const support = supportHeightAt(state.x, state.z, radius, colliders, oldY + 0.02, ramps);
       if (newY <= support + EDGE_EPS && oldY >= support - EDGE_EPS) {
         const impact = Math.max(0, -state.vy);
         state.y = support;
@@ -655,11 +766,13 @@ export function stepMovement(
     }
   } else {
     state.vy = 0;
-    // Re-check support after horizontal movement (edge of a crate top, etc.).
-    const support = supportHeightAt(state.x, state.z, radius, colliders, state.y + 0.45);
+    // Re-check support after horizontal movement (edge of a crate top, ramp slope, etc.).
+    const support = supportHeightAt(state.x, state.z, radius, colliders, state.y + 0.45, ramps);
     if (support < state.y - WALK_OFF_DROP) {
-      state.onGround = false;
-      state.vy = 0;
+      if (!holdRampDescent(state, support, radius, ramps)) {
+        state.onGround = false;
+        state.vy = 0;
+      }
     } else if (Math.abs(support - state.y) > 1e-5) {
       state.y = support;
     }

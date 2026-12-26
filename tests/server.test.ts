@@ -398,9 +398,10 @@ describe('custom lobby and match flow over WebSocket', () => {
       );
       const pMoved = player(moved.snapshot, alice.id)!;
       expect(pMoved.z).toBeGreaterThan(startZ);
-      // Frostline half-size is 42 and player radius is 0.42.
-      expect(Math.abs(pMoved.x)).toBeLessThanOrEqual(42 - 0.42);
-      expect(Math.abs(pMoved.z)).toBeLessThanOrEqual(42 - 0.42);
+      // Bounds match the Frostline arena and player radius.
+      const frostHalf = resolveMap('frostline').halfSize - 0.42;
+      expect(Math.abs(pMoved.x)).toBeLessThanOrEqual(frostHalf);
+      expect(Math.abs(pMoved.z)).toBeLessThanOrEqual(frostHalf);
 
       // Fire: pulse rifle burst consumes 3 rounds and emits a shot event.
       const fireMark = alice.mark();
@@ -709,7 +710,7 @@ describe('Match unit lifecycle (fast synthetic clock)', () => {
     expect(cd.players.every((p) => p.alive)).toBe(true);
     expect(cd.players.every((p) => p.weapon === 'pulse' && p.secondary === 'sidearm')).toBe(true);
     expect(cd.pickups.length).toBeGreaterThan(5);
-    expect(cd.vehicles.length).toBe(2);
+    expect(cd.vehicles.length).toBe(map.vehicles.length);
     expect(cd.flags).toBeNull();
     expect(cd.ball).toBeNull();
     expect(cd.hill).toBeNull();

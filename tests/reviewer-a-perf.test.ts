@@ -27,7 +27,7 @@ const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), 'utf
 
 /** Extract a function/method body by matching braces from its first `{`. */
 function bodyOf(rel: string, marker: string): string {
-  const src = read(rel);
+  const src = read(rel).replace(/\r\n/g, '\n');
   const start = src.indexOf(marker);
   if (start < 0) throw new Error(`${rel}: marker not found: ${marker}`);
   const open = src.indexOf('{', start);

@@ -67,7 +67,30 @@ export interface MapCollider {
   pos: Vec3;
   /** Width, height, depth. */
   size: Vec3;
-  style?: 'wall' | 'rock' | 'tower' | 'crate' | 'cover' | 'building' | 'ice' | 'metal';
+  /**
+   * Visual style. `platform` is an elevated walkable slab (deck/bridge, arbitrary y);
+   * `tunnel` is heavy tunnel architecture (walls/ceiling, arbitrary y).
+   */
+  style?: 'wall' | 'rock' | 'tower' | 'crate' | 'cover' | 'building' | 'ice' | 'metal' | 'platform' | 'tunnel';
+}
+
+/**
+ * Walkable ramp between ground and an upper level. The footprint is axis-aligned.
+ * `dir` points from the low edge to the high edge; height rises from `baseY` to
+ * `baseY + rise` along that direction. `width` is across the slope, `length` is
+ * the horizontal run along the slope.
+ */
+export interface MapRampDef {
+  id: string;
+  /** Footprint center. */
+  x: number;
+  z: number;
+  width: number;
+  length: number;
+  rise: number;
+  dir: '+x' | '-x' | '+z' | '-z';
+  baseY?: number;
+  style?: 'metal' | 'stone' | 'ice' | 'concrete';
 }
 
 export interface WeaponPadDef {
@@ -92,6 +115,8 @@ export interface MapDef {
   theme: MapTheme;
   halfSize: number;
   colliders: MapCollider[];
+  /** Optional walkable ramps for multi-level maps. */
+  ramps?: MapRampDef[];
   spawns: { alpha: Vec3[]; bravo: Vec3[] };
   weaponPads: WeaponPadDef[];
   vehicles: VehicleSpawnDef[];

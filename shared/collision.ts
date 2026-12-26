@@ -54,6 +54,90 @@ export function resolveCircleVsColliders(
   return { x: px, z: pz, hit };
 }
 
+const FEET_TOLERANCE = 0.08;
+const OVERHEAD_TOLERANCE = 0.02;
+
+/** True when a box can block a body occupying [feetY, feetY + height]. */
+function blocksAtHeight(c: MapCollider, feetY: number, height: number): boolean {
+  const top = c.pos[1] + c.size[1] / 2;
+  const bottom = c.pos[1] - c.size[1] / 2;
+  // Walkable top below/at the feet (platform the body stands on): ignore.
+  if (top <= feetY + FEET_TOLERANCE) return false;
+  // Completely overhead (deck, tunnel ceiling): ignore.
+  if (bottom >= feetY + height - OVERHEAD_TOLERANCE) return false;
+  return true;
+}
+
+/**
+ * Height-aware circle push-out. Skips colliders the body stands on top of or fits
+ * completely underneath, so vehicles and players can pass under tunnel ceilings and
+ * raised decks while still colliding with walls and low cover.
+ */
+export function resolveCircleVsCollidersAtHeight(
+  x: number,
+  z: number,
+  radius: number,
+  feetY: number,
+  height: number,
+  colliders: MapCollider[],
+): CircleHit {
+  let px = x;
+  let pz = z;
+  let hit = false;
+  for (let pass = 0; pass < 2; pass++) {
+    for (const c of colliders) {
+      if (!blocksAtHeight(c, feetY, height)) continue;
+      const minX = c.pos[0] - c.size[0] / 2;
+      const maxX = c.pos[0] + c.size[0] / 2;
+      const minZ = c.pos[2] - c.size[2] / 2;
+      const maxZ = c.pos[2] + c.size[2] / 2;
+      const nearestX = Math.max(minX, Math.min(px, maxX));
+      const nearestZ = Math.max(minZ, Math.min(pz, maxZ));
+      const dx = px - nearestX;
+      const dz = pz - nearestZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= radius * radius) continue;
+      hit = true;
+      if (distSq > 1e-8) {
+        const dist = Math.sqrt(distSq);
+        const push = radius - dist;
+        px += (dx / dist) * push;
+        pz += (dz / dist) * push;
+      } else {
+        // Center is inside the box: exit through the nearest face.
+        const dl = px - minX;
+        const dr = maxX - px;
+        const dt = pz - minZ;
+        const db = maxZ - pz;
+        const m = Math.min(dl, dr, dt, db);
+        if (m === dl) px = minX - radius;
+        else if (m === dr) px = maxX + radius;
+        else if (m === dt) pz = minZ - radius;
+        else pz = maxZ + radius;
+      }
+    }
+  }
+  return { x: px, z: pz, hit };
+}
+
+/** Height-aware free-space test inside the arena bounds. */
+export function circleFreeAtHeight(
+  x: number,
+  z: number,
+  radius: number,
+  feetY: number,
+  height: number,
+  halfSize: number,
+  colliders: MapCollider[],
+): boolean {
+  if (Math.abs(x) > halfSize - radius || Math.abs(z) > halfSize - radius) return false;
+  for (const c of colliders) {
+    if (!blocksAtHeight(c, feetY, height)) continue;
+    if (circleHitsCollider(x, z, radius, c)) return false;
+  }
+  return true;
+}
+
 export function circleHitsCollider(x: number, z: number, radius: number, c: MapCollider): boolean {
   const minX = c.pos[0] - c.size[0] / 2;
   const maxX = c.pos[0] + c.size[0] / 2;
@@ -135,6 +219,71 @@ export function segmentBlocked(
   const dist = Math.hypot(dx, dz);
   if (dist < 1e-6) return false;
   return raycastColliders(x1, z1, dx, dz, dist, colliders) < dist - 1e-4;
+}
+
+/**
+ * Height-aware ground-segment test. Only colliders that intersect the body
+ * slab [feetY, feetY + height] block, and each footprint is inflated by
+ * `radius` so a path keeps body clearance from corners. Overhead decks and
+ * tunnel ceilings are ignored.
+ */
+export function segmentBlockedAtHeight(
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+  feetY: number,
+  height: number,
+  colliders: MapCollider[],
+  radius = 0,
+): boolean {
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-6) return false;
+  const rdx = dx / dist;
+  const rdz = dz / dist;
+  let best = dist;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    if (!blocksAtHeight(c, feetY, height)) continue;
+    const minX = c.pos[0] - c.size[0] / 2 - radius;
+    const maxX = c.pos[0] + c.size[0] / 2 + radius;
+    const minZ = c.pos[2] - c.size[2] / 2 - radius;
+    const maxZ = c.pos[2] + c.size[2] / 2 + radius;
+    let tmin = 0;
+    let tmax = best;
+    if (Math.abs(rdx) < 1e-8) {
+      if (x1 < minX || x1 > maxX) continue;
+    } else {
+      let t1 = (minX - x1) / rdx;
+      let t2 = (maxX - x1) / rdx;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+    if (Math.abs(rdz) < 1e-8) {
+      if (z1 < minZ || z1 > maxZ) continue;
+    } else {
+      let t1 = (minZ - z1) / rdz;
+      let t2 = (maxZ - z1) / rdz;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+    if (tmin >= 0 && tmin < best) best = tmin;
+  }
+  return best < dist - 1e-4;
 }
 
 /** 3D ray against an axis-aligned box collider (used for hit tests on targets). */
