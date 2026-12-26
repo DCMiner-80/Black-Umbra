@@ -47,10 +47,19 @@ For local play, the new build uses http://localhost:3010. Port 3001 is the old p
 
 ## Developer God Mode
 
-God mode is for the developer and is locked by a server-side key. Set a private `DEVELOPER_GOD_KEY` before you start the game server, for example:
+God mode is for the developer and is locked by a server-side key. Set a private `DEVELOPER_GOD_KEY` before you start the game server. Run these commands from the project folder, the folder that contains `package.json`.
+
+macOS, Linux or Git Bash:
 
 ```bash
 DEVELOPER_GOD_KEY="your-private-key" npm start
+```
+
+Windows PowerShell:
+
+```powershell
+$env:DEVELOPER_GOD_KEY="your-private-key"
+npm start
 ```
 
 1. Open the new build link above, or open http://localhost:3010 when you run the new build on your own computer.
@@ -65,9 +74,13 @@ The server checks the key and blocks all damage to that player, including vehicl
 
 ## Install
 
+Run all commands from the project folder, the folder that contains `package.json`. If you see `ENOENT: no such file or directory, open 'C:\\WINDOWS\\system32\\package.json'`, you are in the wrong folder. Change to the game folder first, for example `cd C:\path\to\Black-Umbra`.
+
 ```bash
 npm install
 ```
+
+On Windows PowerShell, the same commands work. Use `$env:NAME="value"` to set a variable for the current window.
 
 ## Run (development)
 
