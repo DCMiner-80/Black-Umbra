@@ -44,7 +44,7 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 /** Constant-time developer key check. An unset server key always locks developer mode. */
 function developerKeyMatches(candidate: unknown): boolean {
-  const expected = (process.env.DEVELOPER_GOD_KEY ?? '').trim();
+  const expected = (process.env.DEVELOPER_MODE_KEY ?? '').trim();
   if (!expected || typeof candidate !== 'string') return false;
   const supplied = candidate.trim();
   if (!supplied || supplied.length > 256) return false;
@@ -67,8 +67,8 @@ interface ClientSession {
   voice: { muted: boolean; speaking: boolean };
   lastChatAt: number;
   lastChatText: string;
-  /** Server-verified developer god mode; never set by client-controlled input. */
-  devGod: boolean;
+  /** Server-verified Developer Mode; never set by client-controlled input. */
+  developerMode: boolean;
 }
 
 interface MemberInternal {
@@ -238,7 +238,7 @@ export class RoomManager {
       voice: { muted: true, speaking: false },
       lastChatAt: 0,
       lastChatText: '',
-      devGod: false,
+      developerMode: false,
     };
     this.sessions.set(id, session);
     this.send(session, { type: 'welcome', id, profile, serverTime: Date.now() });
@@ -317,10 +317,10 @@ export class RoomManager {
         const key = (msg as { key?: unknown }).key;
         const enabled = (msg as { enabled?: unknown }).enabled === true;
         const unlocked = developerKeyMatches(key);
-        session.devGod = unlocked ? enabled : false;
+        session.developerMode = unlocked ? enabled : false;
         const room = session.roomId ? this.rooms.get(session.roomId) : null;
-        if (room?.match) room.match.setGodMode(session.id, session.devGod);
-        this.send(session, { type: 'devMode', unlocked, enabled: session.devGod });
+        if (room?.match) room.match.setDeveloperMode(session.id, session.developerMode);
+        this.send(session, { type: 'devMode', unlocked, enabled: session.developerMode });
         break;
       }
       case 'voiceSignal': {
@@ -1232,7 +1232,7 @@ export class RoomManager {
       ...(m.isBot ? { botDifficulty: m.botDifficulty ?? room.settings.botDifficulty } : {}),
       connected: true,
       botControlled: false,
-      devGod: m.isBot ? false : this.sessionFor(room, m.id)?.devGod === true,
+      developerMode: m.isBot ? false : this.sessionFor(room, m.id)?.developerMode === true,
     }));
 
     room.mapName = map.name;
@@ -1260,9 +1260,12 @@ export class RoomManager {
       recipients.push({ session: s, member: h });
     }
     for (const { session } of recipients) this.send(session, { type: 'room', room: state });
-    for (const { session } of recipients) {
-      const snapshot = match.buildSnapshot(session.id);
-      this.send(session, { type: 'matchStart', room: state, snapshot });
+    if (recipients.length > 0) {
+      const baseSnapshot = match.buildSnapshot(recipients[0].session.id);
+      for (const { session } of recipients) {
+        const snapshot = session.id === baseSnapshot.youId ? baseSnapshot : { ...baseSnapshot, youId: session.id };
+        this.send(session, { type: 'matchStart', room: state, snapshot });
+      }
     }
     match.clearEvents();
     void now;
@@ -1320,9 +1323,17 @@ export class RoomManager {
     }
     for (const h of humans) {
       const s = this.sessionFor(room, h.id);
+      if (s) match.setPing(h.id, s.ping);
+    }
+    // buildSnapshot differs per recipient only by youId. Build once, then send
+    // shallow copies with each human's own id instead of rebuilding the full
+    // snapshot for every player on every tick.
+    const baseSnapshot = match.buildSnapshot(humans[0].id);
+    for (const h of humans) {
+      const s = this.sessionFor(room, h.id);
       if (!s) continue;
-      match.setPing(h.id, s.ping);
-      this.send(s, { type: 'snapshot', snapshot: match.buildSnapshot(h.id) });
+      const snapshot = h.id === baseSnapshot.youId ? baseSnapshot : { ...baseSnapshot, youId: h.id };
+      this.send(s, { type: 'snapshot', snapshot });
     }
     match.clearEvents();
   }

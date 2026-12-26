@@ -26,7 +26,7 @@ import {
   type MoveState,
 } from '../../shared/movement';
 import { resolveMap } from '../../shared/maps';
-import { clamp, lerpAngle, normalizeAngle, raycastColliders as raycastColliders2D, resolveCircleVsCollidersAtHeight } from '../../shared/collision';
+import { clamp, lerpAngle, normalizeAngle, raycastColliders as raycastColliders2D, resolveCircleVsCollidersAtHeight, type CircleHit } from '../../shared/collision';
 import { World } from './world';
 import { FxSystem } from './effects';
 import { PickupManager, ObjectiveViews } from './entities';
@@ -52,10 +52,12 @@ import {
   createRaiderModel,
   createWeaponModel,
   disposeModelGeometry,
+  type PoseInput,
   type RaiderModel,
   type WeaponModelInfo,
 } from './models';
 import { PostFX, createEnvironmentMap, type PostFXFrame } from './postfx';
+import { resolveRenderProfile } from './pbr/renderQuality';
 import { makeSoftSprite } from './textures';
 
 export interface EngineCallbacks {
@@ -72,12 +74,20 @@ interface PlayerRunner {
   model: PlayerModel;
   samples: PlayerSample[];
   pos: THREE.Vector3;
+  pose: PoseInput;
   speed: number;
   firingUntil: number;
   lookKey: string;
   weapon: WeaponId | null;
   labelVisible: boolean;
   current: PlayerSnapshot;
+}
+
+interface PlayerInterp {
+  pos: THREE.Vector3;
+  yaw: number;
+  pitch: number;
+  s: PlayerSnapshot | null;
 }
 
 interface VehicleSample {
@@ -133,6 +143,20 @@ const _v = new THREE.Vector3();
 /** Mouse steering gain relative to look sensitivity, and how fast the virtual wheel re-centers. */
 const VEHICLE_MOUSE_STEER_GAIN = 2.4;
 const VEHICLE_MOUSE_STEER_RETURN = 3.2;
+
+// Adaptive internal resolution keeps weak GPUs fluid without changing CSS/HUD size.
+const MIN_RENDER_SCALE = 0.65;
+const RENDER_SCALE_DOWN_STEP = 0.1;
+const RENDER_SCALE_UP_STEP = 0.05;
+const PERF_WINDOW_SECONDS = 0.85;
+const PERF_SLOW_FRAME_SECONDS = 0.028;
+const PERF_FAST_FRAME_SECONDS = 0.018;
+const PERF_SLOW_WINDOWS_TO_DROP = 2;
+const PERF_FAST_WINDOWS_TO_RAISE = 2;
+const PERF_CHANGE_COOLDOWN_SECONDS = 1.4;
+const PERF_DOWNSCALE_PAUSE_SECONDS = 20;
+const PERF_EVAL_MIN_GAIN = 0.04;
+const PERF_MAX_SAMPLE_SECONDS = 1.5;
 
 /** Nearest wall ahead at weapon height. Colliders below the muzzle or under the player's feet are skipped. */
 function raycastColliders(
@@ -233,6 +257,23 @@ export class GameEngine {
   private runners = new Map<string, PlayerRunner>();
   private vehicles = new Map<string, VehicleRunner>();
   private revealed = new Map<string, number>();
+  private readonly runnerSeen = new Set<string>();
+  private readonly vehicleSeen = new Set<string>();
+  private readonly playerSample: PlayerInterp = { pos: _v, yaw: 0, pitch: 0, s: null };
+  private readonly hudLive: HudLiveInfo = {
+    serverNow: 0,
+    localYaw: 0,
+    zoomed: false,
+    inVehicle: false,
+    nearVehicle: false,
+    vehicleSpeed: 0,
+    vehicleBoost: 0,
+    vehicleHealth: 0,
+    vehicleMaxHealth: 280,
+    fps: 60,
+    revealed: this.revealed,
+    bloom: 0,
+  };
 
   // Local state.
   private localYaw = 0;
@@ -283,7 +324,6 @@ export class GameEngine {
   private viewModels = new Map<WeaponId, WeaponModelInfo>();
   private muzzleFlash = new THREE.Group();
   private muzzleFlashMats: THREE.MeshBasicMaterial[] = [];
-  private muzzleLight!: THREE.PointLight;
   private activeViewModel: WeaponId | null = null;
   private readonly rig = new WeaponRig();
   private readonly rigPose: RigPose = createRigPose();
@@ -320,6 +360,7 @@ export class GameEngine {
   private prevReloading = false;
   private prevWeapon: WeaponId | null = null;
   private prevVehicleId: string | null = null;
+  private vehicleAudioActive = false;
   private prevPhase: GameSnapshot['phase'] | null = null;
   private effectiveZoomed = false;
 
@@ -333,6 +374,19 @@ export class GameEngine {
   private fps = 60;
   private fpsAccum = 0;
   private fpsFrames = 0;
+  private shadowTick = 0;
+  private shadowDirty = true;
+  private renderScale = 1;
+  private perfAccum = 0;
+  private perfFrames = 0;
+  private perfSlowWindows = 0;
+  private perfFastWindows = 0;
+  private perfCooldown = 0;
+  private perfDownscalePause = 0;
+  private perfEvalActive = false;
+  private perfEvalPrevScale = 1;
+  private perfEvalBaseline = 0;
+  private readonly remotePushScratch: CircleHit = { x: 0, z: 0, hit: false };
   private radarAccum = 0;
   private toastUntil = 0;
   private lastHurtSfx = -10000;
@@ -407,9 +461,6 @@ export class GameEngine {
     this.muzzleFlash.add(flashCore);
     this.muzzleFlash.visible = false;
     this.viewGroup.add(this.muzzleFlash);
-    this.muzzleLight = new THREE.PointLight('#ffd9a0', 0, 12, 2);
-    this.muzzleLight.position.set(0.3, -0.1, -1.1);
-    this.camera.add(this.muzzleLight);
 
     // Renderer.
     try {
@@ -419,6 +470,8 @@ export class GameEngine {
       renderer.toneMappingExposure = 1.04;
       renderer.shadowMap.enabled = settings.quality !== 'low';
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      // Shadow maps refresh every second rendered frame instead of doubling every geometry pass.
+      renderer.shadowMap.autoUpdate = false;
       renderer.domElement.className = 'bu-canvas';
       renderer.domElement.setAttribute('aria-label', 'BLACK UMBRA game view');
       container.appendChild(renderer.domElement);
@@ -520,6 +573,7 @@ export class GameEngine {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.audio.vehicleStop();
+    this.vehicleAudioActive = false;
     this.audio.dispose();
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
@@ -594,7 +648,10 @@ export class GameEngine {
   private initWorld(snapshot: GameSnapshot): void {
     this.map = resolveMap(snapshot.settings.mapId, snapshot.settings.customMap);
     if (!this.renderer) return;
+    this.resetDynamicResolution();
+    this.applyRenderPixelRatio();
     this.world = new World(this.scene, this.map, this.settings.quality);
+    this.shadowDirty = true;
     this.setupPostFX();
     this.hud.setBases(this.map.bases);
     this.fx = new FxSystem(this.scene, this.factory);
@@ -636,8 +693,117 @@ export class GameEngine {
   // =========================================================================
 
   private currentPixelRatio(): number {
-    const q = this.settings.quality;
-    return q === 'low' ? 1 : q === 'medium' ? Math.min(window.devicePixelRatio || 1, 1.35) : Math.min(window.devicePixelRatio || 1, 1.75);
+    const cap = resolveRenderProfile(this.settings.quality).maxPixelRatio;
+    const base = Math.min(window.devicePixelRatio || 1, cap);
+    return Math.max(0.5, base * this.renderScale);
+  }
+
+  /** Apply only the internal render size; CSS layout, camera and shadow maps stay unchanged. */
+  private applyRenderPixelRatio(): void {
+    const renderer = this.renderer;
+    if (!renderer) return;
+    const dpr = this.currentPixelRatio();
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(this.viewW, this.viewH, false);
+    this.postfx?.setSize(this.viewW, this.viewH, dpr);
+  }
+
+  private clearPerfWindow(): void {
+    this.perfAccum = 0;
+    this.perfFrames = 0;
+    this.perfSlowWindows = 0;
+    this.perfFastWindows = 0;
+    this.perfEvalActive = false;
+    this.perfCooldown = 0;
+  }
+
+  private resetDynamicResolution(): void {
+    this.renderScale = 1;
+    this.perfDownscalePause = 0;
+    this.perfEvalPrevScale = 1;
+    this.perfEvalBaseline = 0;
+    this.clearPerfWindow();
+  }
+
+  /**
+   * Dynamic resolution: trade internal pixels for frame rate only when sustained
+   * real frame time is slow. Two slow windows are required per step, changes are
+   * throttled, and a downscale that does not improve frame time is reverted.
+   */
+  private updateDynamicResolution(rawDt: number, active: boolean): void {
+    if (!active || this.briefingOpen || document.hidden) {
+      this.clearPerfWindow();
+      return;
+    }
+    // Ignore multi-second pauses (hidden tab, OS stall) instead of treating them as load.
+    if (!(rawDt > 0) || rawDt > PERF_MAX_SAMPLE_SECONDS) {
+      this.perfAccum = 0;
+      this.perfFrames = 0;
+      this.perfSlowWindows = 0;
+      this.perfFastWindows = 0;
+      return;
+    }
+    const sample = Math.min(1, rawDt);
+    if (this.perfCooldown > 0) this.perfCooldown = Math.max(0, this.perfCooldown - sample);
+    if (this.perfDownscalePause > 0) this.perfDownscalePause = Math.max(0, this.perfDownscalePause - sample);
+    this.perfAccum += sample;
+    this.perfFrames++;
+    if (this.perfAccum < PERF_WINDOW_SECONDS) return;
+    const avg = this.perfAccum / this.perfFrames;
+    this.perfAccum = 0;
+    this.perfFrames = 0;
+
+    // Measure the window after a downscale step. If lower resolution did not help
+    // (30 Hz refresh cap or CPU-bound frame), restore the previous scale and pause trials.
+    if (this.perfEvalActive) {
+      this.perfEvalActive = false;
+      const gain = this.perfEvalBaseline > 0 ? (this.perfEvalBaseline - avg) / this.perfEvalBaseline : 0;
+      if (gain < PERF_EVAL_MIN_GAIN) {
+        this.renderScale = this.perfEvalPrevScale;
+        this.perfDownscalePause = PERF_DOWNSCALE_PAUSE_SECONDS;
+        this.perfSlowWindows = 0;
+        this.perfFastWindows = 0;
+        this.perfCooldown = PERF_CHANGE_COOLDOWN_SECONDS;
+        this.applyRenderPixelRatio();
+        return;
+      }
+    }
+
+    const canChange = this.perfCooldown <= 0;
+    if (avg > PERF_SLOW_FRAME_SECONDS && this.renderScale > MIN_RENDER_SCALE + 0.001) {
+      this.perfFastWindows = 0;
+      if (this.perfDownscalePause > 0) {
+        this.perfSlowWindows = 0;
+      } else {
+        this.perfSlowWindows++;
+        if (this.perfSlowWindows >= PERF_SLOW_WINDOWS_TO_DROP && canChange) {
+          const prev = this.renderScale;
+          const next = Math.max(MIN_RENDER_SCALE, Math.round((this.renderScale - RENDER_SCALE_DOWN_STEP) * 100) / 100);
+          if (next < prev - 0.001) {
+            this.renderScale = next;
+            this.perfSlowWindows = 0;
+            this.perfCooldown = PERF_CHANGE_COOLDOWN_SECONDS;
+            this.perfEvalActive = true;
+            this.perfEvalPrevScale = prev;
+            this.perfEvalBaseline = avg;
+            this.applyRenderPixelRatio();
+          }
+        }
+      }
+    } else if (avg < PERF_FAST_FRAME_SECONDS && this.renderScale < 0.999) {
+      this.perfFastWindows++;
+      this.perfSlowWindows = 0;
+      if (this.perfFastWindows >= PERF_FAST_WINDOWS_TO_RAISE && canChange) {
+        this.renderScale = Math.min(1, Math.round((this.renderScale + RENDER_SCALE_UP_STEP) * 100) / 100);
+        this.perfFastWindows = 0;
+        this.perfSlowWindows = 0;
+        this.perfCooldown = PERF_CHANGE_COOLDOWN_SECONDS;
+        this.applyRenderPixelRatio();
+      }
+    } else {
+      this.perfSlowWindows = 0;
+      this.perfFastWindows = 0;
+    }
   }
 
   private setupPostFX(): void {
@@ -676,7 +842,8 @@ export class GameEngine {
   // =========================================================================
 
   private syncPlayers(snapshot: GameSnapshot, now: number): void {
-    const seen = new Set<string>();
+    const seen = this.runnerSeen;
+    seen.clear();
     for (const p of snapshot.players) {
       if (p.id === snapshot.youId) continue;
       seen.add(p.id);
@@ -693,6 +860,7 @@ export class GameEngine {
           model,
           samples: [],
           pos: new THREE.Vector3(p.x, p.y, p.z),
+          pose: { alive: true, movingSpeed: 0, firing: 0, reloading: false, vehicleId: null, time: 0 },
           speed: 0,
           firingUntil: 0,
           lookKey: this.lookKey(p),
@@ -728,7 +896,8 @@ export class GameEngine {
   }
 
   private syncVehicles(snapshot: GameSnapshot): void {
-    const seen = new Set<string>();
+    const seen = this.vehicleSeen;
+    seen.clear();
     for (const v of snapshot.vehicles) {
       seen.add(v.id);
       let r = this.vehicles.get(v.id);
@@ -869,6 +1038,7 @@ export class GameEngine {
       this.vehicleCamYaw = yaw;
       this.localYaw = yaw;
       this.audio.vehicleStart();
+      this.vehicleAudioActive = true;
       this.rig.reset();
     } else if (!local.vehicleId && this.prevVehicleId) {
       this.vehicleMouseSteer = 0;
@@ -876,6 +1046,7 @@ export class GameEngine {
       this.vehicleCamReady = false;
       this.vehicleLookCeil = Infinity;
       this.audio.vehicleStop();
+      this.vehicleAudioActive = false;
     }
     this.prevVehicleId = local.vehicleId;
 
@@ -913,6 +1084,7 @@ export class GameEngine {
     this.audio.setUrgent(false);
     this.urgent = false;
     this.audio.vehicleStop();
+    this.vehicleAudioActive = false;
     this.hud.setCountdown(null);
     this.hud.setScoreboardVisible(false);
     this.scoreboardShown = false;
@@ -962,7 +1134,6 @@ export class GameEngine {
           // Multi-stage recoil: snappy viewmodel kick here, bounded camera kick inside the rig.
           this.rig.addShot(ev.weapon, !this.local?.vehicleId);
           this.muzzleUntil = nowPerf + 65;
-          this.muzzleLight.intensity = 22 * TUNING_CONFIG.pbr.dynamicLightScale;
           if (this.local?.vehicleId) this.shake = Math.min(1, this.shake + 0.1);
         } else {
           const r = this.runners.get(ev.playerId);
@@ -1319,6 +1490,7 @@ export class GameEngine {
     this.clearInputs();
     this.sendNeutral();
     this.audio.vehicleStop();
+    this.vehicleAudioActive = false;
     if (this.renderer && document.pointerLockElement === this.renderer.domElement) {
       try {
         document.exitPointerLock();
@@ -1385,6 +1557,7 @@ export class GameEngine {
   }
 
   private onWindowBlur(): void {
+    this.clearPerfWindow();
     if (this.inputLive()) {
       this.keys.clear();
       this.rawKeys.clear();
@@ -1640,8 +1813,8 @@ export class GameEngine {
     this.lastFrameMs = nowMs;
     this.time += dt;
 
-    // FPS smoothing.
-    this.fpsAccum += dt;
+    // FPS smoothing uses real elapsed time, not the clamped simulation step.
+    this.fpsAccum += Math.min(1, rawDt);
     this.fpsFrames++;
     if (this.fpsAccum >= 0.35) {
       this.fps = this.fpsFrames / this.fpsAccum;
@@ -1701,6 +1874,17 @@ export class GameEngine {
 
     this.updateLiveSystems(dt, serverNow);
     this.updateHudLive(dt, serverNow, active);
+    this.updateDynamicResolution(rawDt, active);
+
+    // Refresh shadow maps every second rendered frame, or every fourth frame under load.
+    if (renderer.shadowMap.enabled) {
+      this.shadowTick++;
+      const shadowCadence = this.fps < 34 ? 4 : 2;
+      if (this.shadowDirty || this.shadowTick % shadowCadence === 0) {
+        renderer.shadowMap.needsUpdate = true;
+        this.shadowDirty = false;
+      }
+    }
 
     if (this.postfx) {
       const local = this.local;
@@ -1820,14 +2004,25 @@ export class GameEngine {
   // Remote entities
   // =========================================================================
 
-  private samplePlayers(r: PlayerRunner, renderTime: number): { pos: THREE.Vector3; yaw: number; pitch: number; s: PlayerSnapshot } {
+  private samplePlayers(r: PlayerRunner, renderTime: number): PlayerInterp {
+    const out = this.playerSample;
     const samples = r.samples;
     if (samples.length === 1) {
       const s = samples[0].s;
-      return { pos: _v.set(s.x, s.y, s.z), yaw: s.yaw, pitch: s.pitch, s };
+      out.pos.set(s.x, s.y, s.z);
+      out.yaw = s.yaw;
+      out.pitch = s.pitch;
+      out.s = s;
+      return out;
     }
-    // Find bracketing samples around renderTime.
-    let nextIdx = samples.findIndex((x) => x.t >= renderTime);
+    // Find bracketing samples around renderTime without allocating a closure.
+    let nextIdx = -1;
+    for (let i = 0; i < samples.length; i++) {
+      if (samples[i].t >= renderTime) {
+        nextIdx = i;
+        break;
+      }
+    }
     if (nextIdx === -1) {
       // Extrapolate from latest sample.
       const latest = samples[samples.length - 1];
@@ -1843,7 +2038,7 @@ export class GameEngine {
           // Height-aware push: keep ground players out of walls without shoving
           // players who are under a tunnel ceiling or on an upper deck.
           if (!s.mantling) {
-            const res = resolveCircleVsCollidersAtHeight(x, z, 0.32, s.y, TUNING_CONFIG.movement.playerHeight, this.map.colliders);
+            const res = resolveCircleVsCollidersAtHeight(x, z, 0.32, s.y, TUNING_CONFIG.movement.playerHeight, this.map.colliders, this.remotePushScratch);
             x = res.x;
             z = res.z;
           }
@@ -1854,11 +2049,19 @@ export class GameEngine {
         y = Math.max(0, s.y + s.vy * extra - 0.5 * TUNING_CONFIG.movement.gravity * extra * extra);
         if (y < 0.01) y = 0;
       }
-      return { pos: _v.set(x, y, z), yaw: s.yaw, pitch: s.pitch, s };
+      out.pos.set(x, y, z);
+      out.yaw = s.yaw;
+      out.pitch = s.pitch;
+      out.s = s;
+      return out;
     }
     if (nextIdx === 0) {
       const s = samples[0].s;
-      return { pos: _v.set(s.x, s.y, s.z), yaw: s.yaw, pitch: s.pitch, s };
+      out.pos.set(s.x, s.y, s.z);
+      out.yaw = s.yaw;
+      out.pitch = s.pitch;
+      out.s = s;
+      return out;
     }
     const prev = samples[nextIdx - 1];
     const next = samples[nextIdx];
@@ -1871,14 +2074,20 @@ export class GameEngine {
     if (jump) {
       const useNext = alpha >= 0.999;
       const ss = useNext ? b : a;
-      return { pos: _v.set(ss.x, ss.y, ss.z), yaw: ss.yaw, pitch: ss.pitch, s: ss };
+      out.pos.set(ss.x, ss.y, ss.z);
+      out.yaw = ss.yaw;
+      out.pitch = ss.pitch;
+      out.s = ss;
+      return out;
     }
     const x = a.x + (b.x - a.x) * alpha;
     const z = a.z + (b.z - a.z) * alpha;
     const y = a.y + (b.y - a.y) * alpha;
-    const yaw = lerpAngle(a.yaw, b.yaw, alpha);
-    const pitch = a.pitch + (b.pitch - a.pitch) * alpha;
-    return { pos: _v.set(x, y, z), yaw, pitch, s: alpha < 0.5 ? a : b };
+    out.pos.set(x, y, z);
+    out.yaw = lerpAngle(a.yaw, b.yaw, alpha);
+    out.pitch = a.pitch + (b.pitch - a.pitch) * alpha;
+    out.s = alpha < 0.5 ? a : b;
+    return out;
   }
 
   private updateRemotePlayers(dt: number, renderTime: number, serverNow: number): void {
@@ -1887,9 +2096,11 @@ export class GameEngine {
     let width = this.viewW;
     let height = this.viewH;
     for (const r of this.runners.values()) {
-      const interp = this.samplePlayers(r, renderTime);
+      this.samplePlayers(r, renderTime);
+      const interp = this.playerSample;
       const pos = interp.pos;
       const s = interp.s;
+      if (!s) continue;
       const prevX = r.pos.x;
       const prevZ = r.pos.z;
       const moved = Math.hypot(pos.x - prevX, pos.z - prevZ);
@@ -1908,20 +2119,14 @@ export class GameEngine {
           r.weapon = s.weapon;
           r.model.setWeapon(s.weapon);
         }
-        r.model.update(
-          dt,
-          {
-            alive: true,
-            movingSpeed: r.speed,
-            firing: nowPerf < r.firingUntil ? 1 : 0,
-            reloading: s.reloading,
-            vehicleId: s.vehicleId,
-            time: this.time,
-          },
-          s.health,
-          s.maxShield,
-          s.shield,
-        );
+        const pose = r.pose;
+        pose.alive = true;
+        pose.movingSpeed = r.speed;
+        pose.firing = nowPerf < r.firingUntil ? 1 : 0;
+        pose.reloading = s.reloading;
+        pose.vehicleId = s.vehicleId;
+        pose.time = this.time;
+        r.model.update(dt, pose, s.health, s.maxShield, s.shield);
       } else if (!alive) {
         // Allow the death fall animation to run, then keep the body on the ground.
         if (r.weapon !== null) {
@@ -1929,7 +2134,14 @@ export class GameEngine {
           r.model.setWeapon(null);
         }
         r.model.root.visible = true;
-        r.model.update(dt, { alive: false, movingSpeed: 0, firing: 0, reloading: false, vehicleId: null, time: this.time }, s.health, s.maxShield, s.shield);
+        const pose = r.pose;
+        pose.alive = false;
+        pose.movingSpeed = 0;
+        pose.firing = 0;
+        pose.reloading = false;
+        pose.vehicleId = null;
+        pose.time = this.time;
+        r.model.update(dt, pose, s.health, s.maxShield, s.shield);
       } else {
         r.model.root.visible = false;
       }
@@ -2264,7 +2476,6 @@ export class GameEngine {
       this.muzzleFlash.scale.setScalar(fs);
       for (const m of this.muzzleFlashMats) m.opacity = 0.5 + Math.random() * 0.3;
     }
-    this.muzzleLight.intensity *= Math.exp(-22 * dt);
 
     // Wall-clipping guard: throttled height-aware probe at weapon height. The
     // retract distance comes from the active weapon's muzzle reach, so long
@@ -2342,15 +2553,16 @@ export class GameEngine {
       this.audio.setUrgent(false);
     }
 
-    // Vehicle engine audio.
+    // Vehicle engine audio. Stop only once after leaving a vehicle instead of every on-foot frame.
     if (local?.vehicleId && this.inputLive()) {
       const v = this.vehicles.get(local.vehicleId);
       if (v) this.audio.vehicleUpdate(v.speed, v.boost > 0.15);
-    } else if (!local?.vehicleId) {
+    } else if (!local?.vehicleId && this.vehicleAudioActive) {
       this.audio.vehicleStop();
+      this.vehicleAudioActive = false;
     }
 
-    // Muzzle light decay handled in camera; crosshair bloom follows motion, landing and recoil bloom.
+    // Crosshair bloom follows motion, landing and recoil bloom.
     const targetBloom = clamp(
       (this.rigPose.movingBob > 0.2 ? 0.26 : 0) +
       (performance.now() - this.lastLocalShotPerf < 180 ? 0.42 : 0) +
@@ -2397,20 +2609,19 @@ export class GameEngine {
         }
       }
     }
-    const info: HudLiveInfo = {
-      serverNow,
-      localYaw: veh ? veh.yaw : this.localYaw,
-      zoomed: this.effectiveZoomed,
-      inVehicle: Boolean(veh),
-      nearVehicle,
-      vehicleSpeed: veh?.speed ?? 0,
-      vehicleBoost: veh?.boost ?? 0,
-      vehicleHealth: veh?.health ?? 0,
-      vehicleMaxHealth: veh?.maxHealth ?? 280,
-      fps: this.fps,
-      revealed: this.revealed,
-      bloom: this.crosshairBloom,
-    };
+    const info = this.hudLive;
+    info.serverNow = serverNow;
+    info.localYaw = veh ? veh.yaw : this.localYaw;
+    info.zoomed = this.effectiveZoomed;
+    info.inVehicle = Boolean(veh);
+    info.nearVehicle = nearVehicle;
+    info.vehicleSpeed = veh?.speed ?? 0;
+    info.vehicleBoost = veh?.boost ?? 0;
+    info.vehicleHealth = veh?.health ?? 0;
+    info.vehicleMaxHealth = veh?.maxHealth ?? 280;
+    info.fps = this.fps;
+    info.revealed = this.revealed;
+    info.bloom = this.crosshairBloom;
     this.hud.updateLive(dt, info);
     // Local shield flare/break/recharge overlay (DOM pooled inside ShieldFeedback).
     this.shieldFx.update(dt, local?.shield ?? 0, local?.maxShield ?? 1, Boolean(local?.alive));
@@ -2430,10 +2641,9 @@ export class GameEngine {
     const h = Math.max(200, this.container.clientHeight || window.innerHeight || 720);
     this.viewW = w;
     this.viewH = h;
-    const dpr = this.currentPixelRatio();
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h, false);
-    this.postfx?.setSize(w, h, dpr);
+    this.applyRenderPixelRatio();
+    this.clearPerfWindow();
+    this.shadowDirty = true;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }

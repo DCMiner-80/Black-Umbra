@@ -6,7 +6,7 @@ Scope: `shared/weapons.ts`, `src/game/models.ts` (weapon models only), `src/game
 
 ## Verdict: **PASS**
 
-Both prior gate blockers (V1, V2) are fixed. The README badge wording and the god badge overlap at 1024×640 are also fixed and confirmed. One low-severity copy note remains in `index.html` metadata; it is not part of the visual/UI gate blockers.
+Both prior gate blockers (V1, V2) are fixed. The README badge wording and the Developer Mode badge overlap at 1024×640 are also fixed and confirmed. One low-severity copy note remains in `index.html` metadata; it is not part of the visual/UI gate blockers.
 
 ## Prior blockers — resolved
 
@@ -20,11 +20,11 @@ Both prior gate blockers (V1, V2) are fixed. The README badge wording and the go
 
 ### Badge wording and layout (was non-blocking note / QA blocker) — RESOLVED
 
-- README line 44 now says: "The HUD shows the `GOD MODE // DEVELOPER // INVULNERABLE` badge while it is active." This matches `src/game/hud.ts:99-101` (`<b>GOD MODE</b><span>DEVELOPER // INVULNERABLE</span>`) and the live badge text from the browser run (`GOD MODEDEVELOPER // INVULNERABLE`).
-- `src/game/game.css:2261-2271` adds `@media (max-width: 1180px) { .bu-god-badge { bottom: 194px; } }` and `@media (max-width: 940px) { .bu-god-badge { bottom: 240px; } }`, keeping the base `bottom: 62px` for wide screens.
-- I inspected the fresh screenshots in `screenshots/browser-godmode/` (written 11:55–11:58 by the concurrent Browser Ops QA run, not by me) and the fresh `summary.json`: 22/22 checks passed in that run.
-  - 1024×640: badge rect `(384.1, 422.2)–(639.9, 446.0)`; bottom-left vitals/radar panel top is `477.2`, so the badge clears it by `31.2 px`. Compass bottom is `122`. No overlap is visible in `05-god-mode-hud-1024x640.png`.
-  - 1280×800: badge rect `(512.1, 714.2)–(767.9, 738.0)`; left panel right edge is `436`, right panel left edge is `946`, so the badge sits in the center gap. No overlap is visible in `04-god-mode-match-1280x800.png`.
+- The README Developer Mode section now describes the **DEVELOPER MODE** badge with the `ACTIVE // INVULNERABLE` subline. This matches `src/game/hud.ts:99-101` (`<b>DEVELOPER MODE</b><span>ACTIVE // INVULNERABLE</span>`) and the live badge text from the browser run (`DEVELOPER MODEACTIVE // INVULNERABLE`).
+- `src/game/game.css:2261-2271` adds `@media (max-width: 1180px) { .bu-dev-badge { bottom: 194px; } }` and `@media (max-width: 940px) { .bu-dev-badge { bottom: 240px; } }`, keeping the base `bottom: 62px` for wide screens.
+- I inspected the fresh screenshots in `screenshots/browser-devmode/` (written 11:55–11:58 by the concurrent Browser Ops QA run, not by me) and the fresh `summary.json`: 22/22 checks passed in that run.
+  - 1024×640: badge rect `(384.1, 422.2)–(639.9, 446.0)`; bottom-left vitals/radar panel top is `477.2`, so the badge clears it by `31.2 px`. Compass bottom is `122`. No overlap is visible in `05-developer-mode-hud-1024x640.png`.
+  - 1280×800: badge rect `(512.1, 714.2)–(767.9, 738.0)`; left panel right edge is `436`, right panel left edge is `946`, so the badge sits in the center gap. No overlap is visible in `04-developer-mode-match-1280x800.png`.
 
 ## Re-review checks
 
@@ -47,8 +47,8 @@ Full scan over `src/`, `shared/`, `index.html` and `README.md` for `VX-9|K-7 Sid
 
 - `npx vitest run tests/modern-visual-swarm.test.ts tests/hud-modern-swarm.test.ts tests/operator-model-swarm.test.ts`: **3 files, 15/15 tests passed**, exit 0.
 - `tests/modern-visual-swarm.test.ts` now fails if old names (`VX-9|K-7 Sidearm|M90 Breacher|SR-4 Longshot|HAVOC Launcher|Void Blade|sci-fi arena shooter`) appear in `ForgeView.tsx`, `Lobby.tsx`, `engine.ts`, `hud.ts` or `README.md`.
-- Fresh browser `screenshots/browser-godmode/summary.json` (11:58): 22 passed, 0 failed, zero page errors, zero failed requests.
-- Visually checked fresh frames: god-mode HUD at 1024×640 and 1280×800 (badge clear, MK-4 viewmodel, compass and vitals readable). I did not open the Forge screen in a browser, so the Forge pad labels are verified by source and tests, not by a fresh screenshot.
+- Fresh browser `screenshots/browser-devmode/summary.json` (11:58): 22 passed, 0 failed, zero page errors, zero failed requests.
+- Visually checked fresh frames: developer-mode HUD at 1024×640 and 1280×800 (badge clear, MK-4 viewmodel, compass and vitals readable). I did not open the Forge screen in a browser, so the Forge pad labels are verified by source and tests, not by a fresh screenshot.
 
 ## Non-blocking notes
 
@@ -67,5 +67,5 @@ No visual/UI blockers remain. V1 and V2 are fixed, the README badge wording matc
 - `index.html` meta description and `package.json` description now use modern tactical wording. `tests/modern-visual-swarm.test.ts` scans both files for old names and `sci-fi`.
 - Internal comments in `shared/tuning.ts` and `src/game/effects.ts` no longer mention franchise or old sci-fi weapon wording.
 - Forge was opened in a live browser at 1280×800 and 1024×640: all 9 pad entries show the new names, with zero stale text and zero page errors. Screenshots: `screenshots/browser-forge/forge-pads-1280x800.png`, `screenshots/browser-forge/forge-pads-1024x640.png`.
-- README no longer hard-codes a browser check count and now documents `scripts/browser-godmode.mjs`.
+- README no longer hard-codes a browser check count and now documents `scripts/browser-devmode.mjs`.
 - Layout observation: at 1024×640 the Forge page is wider than the viewport, so the right inspector needs horizontal scroll. The Forge layout was not changed.

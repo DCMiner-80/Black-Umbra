@@ -6,11 +6,14 @@ BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more 
 
 - Original modern tactical style: tactical sprint with a weapon-lowered carry pose, compass HUD, restrained military color grade, and modern weapon models.
 - Modern weapon names: MK-4 Carbine, P9 Sidearm, M12 Breacher, SR-7 Longshot, LAW Launcher, Tactical Knife and Raider Twin Cannon.
+- Drivable Raider vehicle with mouse and keyboard steering, boost, cannon fire and hull damage.
 - 5 game modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
-- 3 arenas (Umbra Basin, Citadel Nine, Frostline) plus custom maps from the Forge editor.
-- 3D graphics with Three.js: PBR textures, bloom, shadows and a sky shader for each theme.
+- 3 arenas (Umbra Basin, Citadel Nine, Frostline) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor.
+- 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available.
 - Theater mode that saves your matches and plays them back.
+- Server-verified Developer Mode for testing, locked by a private server key.
+- Performance work for both GPU and CPU: batched world geometry, lighter shadows and post-processing, adaptive render resolution, HUD DOM reuse, fewer per-frame allocations, lighter audio voice handling and server bot/snapshot optimizations.
 - Built with React 19, TypeScript, Vite, Three.js and a Node WebSocket server.
 
 The look and feel are an original take on modern tactical shooters. The game does not use Call of Duty names, logos, slogans, assets, maps or UI.
@@ -21,58 +24,13 @@ Play the current build here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-
 
 This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. To run the new build on your own computer, use the local steps below.
 
-For local play, the new build uses http://localhost:3010. Port 3001 is the old port. If a localhost link shows the old game, an old local server is still running there. Stop it, pull the latest code, run `npm run build`, then `npm start` again. The Freebuff preview stays on its reserved port 3000. Local runs use port 3010, so they do not conflict with the old game on port 3001.
-
-## Controls
-
-- `W A S D` — move. Hold forward on the ground while not aiming, firing, or reloading to build into a tactical sprint.
-- Mouse — aim.
-- `Left click` — fire weapon.
-- `Right click` — throw a frag grenade. You start with 5 frags, and each throw has a 650 ms cooldown.
-- `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights.
-- `Q` — alternate frag grenade key.
-- `G` — throw a plasma grenade.
-- `R` — reload.
-- `Space` — jump (boost in the Raider).
-- `C` — crouch. Press it while moving to slide.
-- `F` — melee strike.
-- `E` — enter or exit the Raider vehicle.
-- `X` — deploy bubble shield.
-- `1` / `2` / mouse wheel — swap weapons.
-- `Z` — drop the flag or skull.
-- `V` (hold) — push-to-talk for voice chat.
-- `M` — mute or unmute audio.
-- `Tab` — scoreboard.
-- `Esc` — pause or release the mouse.
-
-## Developer God Mode
-
-God mode is for the developer and is locked by a server-side key. Set a private `DEVELOPER_GOD_KEY` before you start the game server. Run these commands from the project folder, the folder that contains `package.json`.
-
-macOS, Linux or Git Bash:
-
-```bash
-DEVELOPER_GOD_KEY="your-private-key" npm start
-```
-
-Windows PowerShell:
-
-```powershell
-$env:DEVELOPER_GOD_KEY="your-private-key"
-npm start
-```
-
-On Windows, `start-local.cmd` and `start-local.ps1` ask for the key once and save it to `.env.local` in the project folder. The server loads `DEVELOPER_GOD_KEY` from that gitignored file automatically when the environment variable is not set, so later starts keep god mode unlocked. To change or remove the saved key, edit or delete `.env.local`. Never commit or share that file. You can also put `DEVELOPER_GOD_KEY=your-private-key` in `.env.local` yourself.
-
-1. Open the new build link above, or open http://localhost:3010 when you run the new build on your own computer.
-2. Open **Settings → Developer**.
-3. Enter the same private key and turn on **God Mode (testing only)**.
-
-The server checks the key and blocks all damage to that player, including vehicle damage. The HUD shows the `GOD MODE // DEVELOPER // INVULNERABLE` badge while it is active. Other players cannot enable it without the key. If `DEVELOPER_GOD_KEY` is not set, god mode stays locked. God mode also turns off if the developer disconnects, and bots cannot receive it. Do not commit or share your key. Clear the key field or turn the toggle off to disable god mode right away.
+For local play, the new build uses `http://localhost:3010`. Port 3001 is the old port. If a localhost link shows the old game, an old local server is still running there. Stop it, pull the latest code, run `npm run build`, then `npm start` again. The Freebuff preview stays on its reserved port 3000. Local runs use port 3010, so they do not conflict with the old game on port 3001.
 
 ## Requirements
 
 - Node.js 20.19 or newer (22.12+ also works) and npm.
+- A modern browser with WebGL 2 support for the 3D game.
+- Playwright Chromium is only needed for the browser tests (`npx playwright install chromium`).
 
 ## Install
 
@@ -99,19 +57,120 @@ npm run build
 npm start
 ```
 
-`npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on port 3010 by default. Open http://localhost:3010.
+`npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on port 3010 by default. Open `http://localhost:3010`.
 
 ## One-click local start on Windows
 
 If you are on Windows, the game folder has a launcher for you. You do not need to type the npm commands yourself.
 
 1. Open the game folder. If you already have the project, run `git pull` first to get the newest files.
-2. Double-click `start-local.cmd`. Or, in PowerShell inside the game folder, run `\.\start-local.cmd`.
-3. The launcher installs packages if needed, builds the game, and asks for a private developer key. The key input is hidden. Leave it blank to play without god mode.
-4. The game starts at http://localhost:3010 and opens in your browser. Use the same key in **Settings → Developer** to turn on god mode.
-5. Keep the launcher window open while you play. Press `Ctrl+C` in that window to stop the server.
+2. Double-click `start-local.cmd`. Or, in PowerShell inside the game folder, run `.\start-local.cmd`.
+3. The launcher installs packages if needed, builds the game, and asks for a private Developer Mode key the first time. The key input is hidden. You can leave it blank to play with Developer Mode locked.
+4. When a key is entered, the launcher saves it to `.env.local` in the project folder. That file is gitignored, and later launches load the key automatically without asking again.
+5. The game starts at `http://localhost:3010` and opens in your browser. Use the same key in **Settings → Developer** to turn on Developer Mode.
+6. Keep the launcher window open while you play. Press `Ctrl+C` in that window to stop the server.
 
-The launcher always runs from its own folder, so it will not hit the `C:\WINDOWS\system32` error.
+The launcher stops an existing local BLACK UMBRA server on port 3010 before it starts the new one. It also always runs from its own folder, so it will not hit the `C:\WINDOWS\system32` error.
+
+If you manage `.env.local` yourself, use this format:
+
+```bash
+DEVELOPER_MODE_KEY=your-private-key
+```
+
+You can edit or delete `.env.local` at any time to change or remove the saved key. Never commit or share that file.
+
+## Controls
+
+- `W A S D` — move. Hold forward on the ground while not aiming, firing, or reloading to build into a tactical sprint.
+- Mouse — aim. While driving the Raider, mouse X steers the vehicle and mouse Y keeps the camera pitch.
+- `Left click` — fire weapon. In the Raider, fires the twin cannon.
+- `Right click` — throw a frag grenade. You start with 5 frags, and each throw has a 650 ms cooldown.
+- `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights.
+- `Q` — alternate frag grenade key.
+- `G` — throw a plasma grenade.
+- `R` — reload.
+- `Space` — jump on foot, or boost in the Raider.
+- `C` — crouch. Press it while moving to slide.
+- `F` — melee strike.
+- `E` — enter or exit the Raider vehicle.
+- `X` — deploy bubble shield.
+- `1` / `2` / mouse wheel — swap weapons.
+- `Z` — drop the flag or skull.
+- `V` (hold) — push-to-talk for voice chat.
+- `M` — mute or unmute audio.
+- `Tab` — scoreboard.
+- `Esc` — pause or release the mouse.
+
+Raider driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the cannon, and `E` exits.
+
+## Developer Mode
+
+Developer Mode is a testing tool for the project owner. It is locked by a private server-side key. Set `DEVELOPER_MODE_KEY` before you start the game server. Run these commands from the project folder, the folder that contains `package.json`.
+
+macOS, Linux or Git Bash:
+
+```bash
+DEVELOPER_MODE_KEY="your-private-key" npm start
+```
+
+Windows PowerShell:
+
+```powershell
+$env:DEVELOPER_MODE_KEY="your-private-key"
+npm start
+```
+
+On Windows, `start-local.cmd` and `start-local.ps1` ask for the key once and save it to `.env.local` in the project folder. The server loads `DEVELOPER_MODE_KEY` from that gitignored file automatically when the environment variable is not set, so later starts keep Developer Mode unlocked. An environment variable that is already set takes priority over `.env.local`. To change or remove the saved key, edit or delete `.env.local`. Never commit or share that file. You can also put `DEVELOPER_MODE_KEY=your-private-key` in `.env.local` yourself.
+
+1. Open the new build link above, or open `http://localhost:3010` when you run the new build on your own computer.
+2. Open **Settings → Developer**.
+3. Enter the same private key and turn on **Developer Mode (testing only)**.
+
+The server checks the key and blocks all damage to that player, including vehicle damage. The HUD shows the **DEVELOPER MODE** badge with the `ACTIVE // INVULNERABLE` subline while it is active. Other players cannot enable it without the key. If `DEVELOPER_MODE_KEY` is not set, Developer Mode stays locked and the Settings panel shows `Set DEVELOPER_MODE_KEY on the server to unlock`. Developer Mode also turns off if the developer disconnects, and bots cannot receive it. Clear the key field or turn the toggle off to disable Developer Mode right away. A wrong key shows `Developer access locked — key not accepted` and revokes any active access; a valid key shows `Server verified — Developer Mode active` when enabled.
+
+Do not commit or share your key. The key is kept in browser storage and travels in a WebSocket message, so use HTTPS/WSS and a private browser profile on a shared or public server.
+
+## Performance
+
+The game has been optimized for both GPU and CPU. The largest gains come from:
+
+- **World rendering:** static and animated world meshes are merged or instanced by material and shadow setting; additive glows and contact shadows are batched; repeated static props use instancing.
+- **Lights and shadows:** fewer always-on point lights, no separate muzzle point light, fewer small shadow casters, smaller shadow maps and throttled shadow-map refreshes (every second frame normally, every fourth frame under heavy load).
+- **Post-processing and resolution:** high-DPI render caps, adaptive internal resolution that steps down to 0.65 when frames are slow and backs off if lowering resolution does not help, half-resolution bloom, lower-resolution ambient occlusion, upper-frame reflection skipping, and the sky drawn after opaque geometry so covered pixels are rejected.
+- **HUD and UI:** roster rows, weapon slots and vitals reuse existing DOM nodes; unchanged values skip DOM writes; compass/crosshair/radar updates are cached; nameplate styles only update when values change; the compact voice panel no longer blurs the WebGL canvas.
+- **CPU and audio:** fewer per-frame engine allocations, cached render sets and scratch objects, per-voice audio timers replaced by a preallocated expiry queue, lighter remote gunfire voices, throttled vehicle audio updates, and a single vehicle-audio stop on exit.
+- **Server:** bots share one cached navigation graph per map, pathfinding skips redundant visibility checks, bot tick context and pickup data are built once per tick, and each room builds one snapshot per tick for all human players instead of rebuilding it per player.
+
+Run the repeatable performance benchmark from the project folder after `npm run build`:
+
+```bash
+node scripts/browser-perf.mjs
+```
+
+The benchmark starts its own temporary production server on a free port (it refuses to use port 3010), runs a headless Chromium session through the menu into a Slayer match on Umbra Basin, and saves JSON results under `screenshots/perf/` unless `PERF_OUT_DIR` is set. It measures idle and moving/firing frame times, FPS, draw calls, triangles, snapshot rate, browser/server CPU time, JS heap and WebGL object counts.
+
+Options:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PERF_QUALITY` | `low` | `low`, `medium` or `high` quality tier |
+| `PERF_VIEWPORT` | `1280x720` | Browser viewport in `WIDTHxHEIGHT` format |
+| `PERF_BOTS` | `0` | Keep this many lobby bots after removing extra bots (it cannot add bots above the lobby default) |
+| `PERF_IDLE_MS` | `6000` | Idle measurement window in milliseconds |
+| `PERF_ACTION_MS` | `8000` | Moving and firing measurement window in milliseconds |
+| `PERF_WARMUP_MS` | `3000` | Warmup time before measurement in milliseconds |
+| `PERF_PORT` | `3011` | Preferred temporary server port (3010 is rejected) |
+| `PERF_OUT_DIR` | `screenshots/perf` | Folder for JSON results |
+
+Examples:
+
+```bash
+PERF_QUALITY=high node scripts/browser-perf.mjs
+PERF_QUALITY=medium PERF_VIEWPORT=1920x1080 PERF_BOTS=6 PERF_PORT=3016 node scripts/browser-perf.mjs
+```
+
+Headless Chromium in this benchmark uses software WebGL (SwiftShader), not your hardware GPU. Compare relative results and draw-call counts, not absolute FPS, against your real browser. Draw calls and frame-time reductions are the best signals of real GPU improvement.
 
 ## Test
 
@@ -121,10 +180,29 @@ npm run typecheck     # TypeScript check
 npm run test:browser  # headless browser smoke play test
 ```
 
-The browser test needs Playwright Chromium and the dev server. Install Chromium once with `npx playwright install chromium`. Then start `npm run dev` in one terminal and run `npm run test:browser` in another. The test opens two players, plays a full match on Umbra Basin, and checks the menu, lobby, voice, HUD, shooting, movement, results and Theater.
+The browser smoke test needs Playwright Chromium and the dev server. Install Chromium once with `npx playwright install chromium`. Then start `npm run dev` in one terminal and run `npm run test:browser` in another. The test opens two players, plays a full match on Umbra Basin, and checks the menu, lobby, voice, HUD, shooting, movement, results and Theater.
 
-Extra browser playtests for the operator model, HUD controls, right-click frag grenades and developer god mode live in `scripts/browser-grenades.mjs`, `scripts/browser-operator-visual.mjs`, `scripts/browser-operator-closeup.mjs` and `scripts/browser-godmode.mjs`. Run one against a served build with `BASE_URL=<your-server-url> node scripts/browser-grenades.mjs` after `npm run build && npm start` (use the same pattern for the operator scripts). The god-mode playtest starts its own temporary server with a random key, so it needs no key setup:
+Extra browser playtests cover the operator model, HUD controls, right-click frag grenades, vehicles and Developer Mode:
+
+- `scripts/browser-grenades.mjs`
+- `scripts/browser-operator-visual.mjs`
+- `scripts/browser-operator-closeup.mjs`
+- `scripts/browser-vehicles.mjs`
+- `scripts/browser-devmode.mjs`
+- `scripts/browser-perf.mjs`
+
+Run a playtest against a served build with `BASE_URL=<your-server-url> node scripts/browser-grenades.mjs` after `npm run build && npm start` (use the same pattern for the other scripts that accept `BASE_URL`). The Developer Mode playtest starts its own temporary server with a random key, so it needs no key setup:
 
 ```bash
-node scripts/browser-godmode.mjs
+node scripts/browser-devmode.mjs
 ```
+
+Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts if you want their screenshots in a different folder. The performance benchmark is described in the Performance section above.
+
+## Troubleshooting
+
+- **Wrong folder error (`C:\WINDOWS\system32\package.json`):** run commands from the folder that contains `package.json`, or use the Windows launcher, which changes to its own folder automatically.
+- **Old game still loads on localhost:** make sure the server you open is on `http://localhost:3010`, stop any old server on another port, pull the latest code, run `npm run build`, then `npm start` or `start-local.cmd`.
+- **Code changes do not show up:** the local server serves the built files in `dist/`. Run `npm run build` and restart the server.
+- **Developer Mode stays locked:** check that the running server has `DEVELOPER_MODE_KEY` set or that `.env.local` contains `DEVELOPER_MODE_KEY=your-private-key`, then restart the server. Enter the same key in **Settings → Developer** with no extra spaces. The Freebuff preview stays locked until the project owner sets a key on its server.
+- **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.

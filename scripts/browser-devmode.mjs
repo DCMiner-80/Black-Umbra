@@ -1,6 +1,6 @@
-// Developer god mode browser QA.
-// Spawns its own production server with an ephemeral random DEVELOPER_GOD_KEY, verifies the
-// Settings -> Developer flow, checks server-granted god mode in a live match, and confirms the
+// Developer Mode browser QA.
+// Spawns its own production server with an ephemeral random DEVELOPER_MODE_KEY, verifies the
+// Settings -> Developer flow, checks server-granted Developer Mode in a live match, and confirms the
 // frag damage test hurts a normal player but not the verified developer. The key is never printed
 // or written to disk.
 import { chromium } from 'playwright';
@@ -10,7 +10,7 @@ import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
-const SHOTS = process.env.SHOTS_DIR || 'screenshots/browser-godmode';
+const SHOTS = process.env.SHOTS_DIR || 'screenshots/browser-devmode';
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const results = [];
@@ -79,7 +79,7 @@ async function startTempServer() {
       NODE_ENV: 'production',
       HOST: '127.0.0.1',
       PORT: String(serverPort),
-      DEVELOPER_GOD_KEY: devKey,
+      DEVELOPER_MODE_KEY: devKey,
     },
   });
   serverProc.on('error', (err) => { serverStderr += String(err); });
@@ -125,7 +125,7 @@ const initScript = () => {
     minHealth: Infinity,
     minShield: Infinity,
     everDead: false,
-    sawGodMode: false,
+    sawDeveloperMode: false,
     wire: [],
   };
   class ProbeSocket extends NativeSocket {
@@ -189,14 +189,14 @@ const initScript = () => {
               shield: pl.shield,
               maxShield: pl.maxShield,
               frags: pl.frags,
-              godMode: Boolean(pl.godMode),
+              developerMode: Boolean(pl.developerMode),
             }));
             p.me = p.players.find((x) => x.id === s.youId) ?? null;
             if (p.phase === 'playing' && p.me) {
               p.minHealth = Math.min(p.minHealth, p.me.health);
               p.minShield = Math.min(p.minShield, p.me.shield);
               p.everDead = p.everDead || !p.me.alive;
-              p.sawGodMode = p.sawGodMode || p.me.godMode;
+              p.sawDeveloperMode = p.sawDeveloperMode || p.me.developerMode;
             }
           }
         } catch {
@@ -235,7 +235,7 @@ async function resetProbeVitals(page) {
     p.minHealth = Infinity;
     p.minShield = Infinity;
     p.everDead = false;
-    p.sawGodMode = false;
+    p.sawDeveloperMode = false;
   });
 }
 
@@ -252,7 +252,7 @@ async function readProbe(page) {
       minHealth: Number.isFinite(p.minHealth) ? p.minHealth : null,
       minShield: Number.isFinite(p.minShield) ? p.minShield : null,
       everDead: Boolean(p.everDead),
-      sawGodMode: Boolean(p.sawGodMode),
+      sawDeveloperMode: Boolean(p.sawDeveloperMode),
     };
   });
 }
@@ -266,7 +266,7 @@ async function readHud(page) {
       return { left: +r.left.toFixed(1), top: +r.top.toFixed(1), right: +r.right.toFixed(1), bottom: +r.bottom.toFixed(1), width: +r.width.toFixed(1), height: +r.height.toFixed(1) };
     };
     const hud = document.querySelector('.bu-game-root > .bu-hud');
-    const badge = document.querySelector('[data-ref="godBadge"]');
+    const badge = document.querySelector('[data-ref="devBadge"]');
     const bcs = badge ? getComputedStyle(badge) : null;
     const num = (el) => {
       const v = parseInt(el?.textContent ?? '', 10);
@@ -283,7 +283,7 @@ async function readHud(page) {
       fragLabel: document.querySelector('[data-ref="fragCount"]')?.parentElement?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
       weapon: text('[data-ref="weaponName"]'),
       compass: text('[data-ref="compassBearing"]'),
-      godBadge: {
+      devBadge: {
         exists: Boolean(badge),
         shown: Boolean(badge?.classList.contains('show')),
         display: bcs?.display ?? '',
@@ -517,7 +517,7 @@ async function leaveMatch(page) {
 
 function layoutOk(hud, label) {
   const v = hud.viewport;
-  const b = hud.godBadge;
+  const b = hud.devBadge;
   const inside = (r) => Boolean(r && r.left >= -1 && r.top >= -1 && r.right <= v.width + 1 && r.bottom <= v.height + 1 && r.width > 0 && r.height > 0);
   const overlap = (a, c) => Boolean(a && c && a.left < c.right && a.right > c.left && a.top < c.bottom && a.bottom > c.top);
   const badgeOk = b.shown && b.display !== 'none' && inside(b.rect) && !overlap(b.rect, hud.bottomLeftRect) && !overlap(b.rect, hud.bottomRightRect) && !overlap(b.rect, hud.compassRect);
@@ -536,7 +536,7 @@ function layoutOk(hud, label) {
 
 async function main() {
   const base = await startTempServer();
-  console.log(`INFO  ephemeral god-mode server ready on ${base} (key hidden)`);
+  console.log(`INFO  ephemeral developer-mode server ready on ${base} (key hidden)`);
 
   browser = await chromium.launch({
     headless: true,
@@ -567,16 +567,16 @@ async function main() {
   let dev = await openSettings(page);
   await dev.scrollIntoViewIfNeeded().catch(() => {});
   const initialStatus = await devStatus(page);
-  check('Settings has a Developer section with locked prompt before any key', /Set DEVELOPER_GOD_KEY on the server to unlock/i.test(initialStatus), initialStatus);
+  check('Settings has a Developer section with locked prompt before any key', /Set DEVELOPER_MODE_KEY on the server to unlock/i.test(initialStatus), initialStatus);
 
   const keyInput = dev.locator('input[aria-label="Developer key"]');
-  const godToggle = dev.locator('button[role="switch"][aria-label="God Mode (testing only)"]');
-  check('Developer key input is a password field and God Mode toggle starts off', (await keyInput.getAttribute('type')) === 'password' && (await godToggle.getAttribute('aria-checked')) === 'false', `type=${await keyInput.getAttribute('type')} checked=${await godToggle.getAttribute('aria-checked')}`);
+  const devToggle = dev.locator('button[role="switch"][aria-label="Developer Mode (testing only)"]');
+  check('Developer key input is a password field and Developer Mode toggle starts off', (await keyInput.getAttribute('type')) === 'password' && (await devToggle.getAttribute('aria-checked')) === 'false', `type=${await keyInput.getAttribute('type')} checked=${await devToggle.getAttribute('aria-checked')}`);
 
   await keyInput.fill(wrongKey);
-  await godToggle.click();
+  await devToggle.click();
   const wrongStatus = await waitDevStatus(page, /Developer access locked — key not accepted/i, 6000);
-  check('Wrong developer key is rejected by the server', wrongStatus.ok && (await godToggle.getAttribute('aria-checked')) === 'true', `status="${wrongStatus.value ?? await devStatus(page)}" toggle=${await godToggle.getAttribute('aria-checked')}`);
+  check('Wrong developer key is rejected by the server', wrongStatus.ok && (await devToggle.getAttribute('aria-checked')) === 'true', `status="${wrongStatus.value ?? await devStatus(page)}" toggle=${await devToggle.getAttribute('aria-checked')}`);
   await shot(page, '02-settings-wrong-key-locked-1280x800');
 
   await closeSettings(page);
@@ -584,13 +584,13 @@ async function main() {
   await sleep(400);
 
   // ---------- 2. Wrong-key match: no badge, frag at feet causes normal damage ----------
-  const normalMatch = await enterZeroBotMatch(page, 'God QA Normal');
+  const normalMatch = await enterZeroBotMatch(page, 'Developer Mode QA Normal');
   check('Normal match starts with one human and zero bots', normalMatch.playing && /^0\s*\//.test(normalMatch.botHead), `code=${normalMatch.code} bots=${normalMatch.botHead}`);
   await sleep(2600); // let spawn protection expire
   await ensurePointerLock(page);
   const normalHud0 = await readHud(page);
   const normalProbe0 = await readProbe(page);
-  check('Wrong key grants no god mode badge or snapshot flag in match', !normalHud0.godBadge.shown && normalHud0.godBadge.display === 'none' && normalProbe0.me?.godMode === false && !normalProbe0.sawGodMode, `badge=${normalHud0.godBadge.shown}/${normalHud0.godBadge.display}, snapshotGod=${normalProbe0.me?.godMode}`);
+  check('Wrong key grants no Developer Mode badge or snapshot flag in match', !normalHud0.devBadge.shown && normalHud0.devBadge.display === 'none' && normalProbe0.me?.developerMode === false && !normalProbe0.sawDeveloperMode, `badge=${normalHud0.devBadge.shown}/${normalHud0.devBadge.display}, snapshotDeveloperMode=${normalProbe0.me?.developerMode}`);
 
   const normalApproach = await approachOuterWallAndLookDown(page);
   const normalThrow = await throwFragAtFeet(page);
@@ -599,7 +599,7 @@ async function main() {
     (normalThrow.minHealth !== null && normalThrow.minHealth < 69.5) ||
     normalThrow.everDead
   );
-  check('Own frag at the wall damages a normal player (no god mode)', normalDamaged, JSON.stringify({ approach: normalApproach, throw: normalThrow }));
+  check('Own frag at the wall damages a normal player (no Developer Mode)', normalDamaged, JSON.stringify({ approach: normalApproach, throw: normalThrow }));
   check('Frag throw decremented the HUD frag count in the normal match', normalThrow.dropped && normalThrow.fragAfter === normalThrow.fragBefore - 1, `frag ${normalThrow.fragBefore} -> ${normalThrow.fragAfter}`);
 
   const leftNormal = await leaveMatch(page);
@@ -611,82 +611,82 @@ async function main() {
   dev = await openSettings(page);
   await dev.scrollIntoViewIfNeeded().catch(() => {});
   await dev.locator('input[aria-label="Developer key"]').fill(devKey);
-  const activeStatus = await waitDevStatus(page, /Server verified — god mode active/i, 6000);
-  check('Correct developer key verifies and enables god mode', activeStatus.ok, `status="${activeStatus.value ?? await devStatus(page)}"`);
+  const activeStatus = await waitDevStatus(page, /Server verified — Developer Mode active/i, 6000);
+  check('Correct developer key verifies and enables Developer Mode', activeStatus.ok, `status="${activeStatus.value ?? await devStatus(page)}"`);
   await shot(page, '03-settings-developer-active-1280x800');
   await closeSettings(page);
   await page.setViewportSize({ width: 1024, height: 640 });
   await sleep(400);
 
-  // ---------- 4. God mode match: badge visible, frag at feet causes no damage ----------
-  const godMatch = await enterZeroBotMatch(page, 'God QA Active');
-  check('God-mode match starts with one human and zero bots', godMatch.playing, `code=${godMatch.code} bots=${godMatch.botHead}`);
+  // ---------- 4. Developer Mode match: badge visible, frag at feet causes no damage ----------
+  const devMatch = await enterZeroBotMatch(page, 'Developer Mode QA Active');
+  check('Developer Mode match starts with one human and zero bots', devMatch.playing, `code=${devMatch.code} bots=${devMatch.botHead}`);
   await resetProbeVitals(page);
   await sleep(2600); // let spawn protection expire so any real damage would land
   await ensurePointerLock(page);
   const badgeSeen = await waitFor(async () => {
     const h = await readHud(page);
-    return h.godBadge.shown && h.godBadge.display !== 'none' ? h : null;
+    return h.devBadge.shown && h.devBadge.display !== 'none' ? h : null;
   }, 6000, 150);
-  const godProbe0 = await readProbe(page);
-  check('Developer god mode badge appears from server snapshot in a live match', badgeSeen.ok && godProbe0.me?.godMode === true && godProbe0.sawGodMode, `badge=${badgeSeen.ok} class=${(badgeSeen.value ?? await readHud(page)).godBadge.rect ? 'shown' : 'none'} text="${(await readHud(page)).godBadge.text}" snapshotGod=${godProbe0.me?.godMode}`);
+  const devProbe0 = await readProbe(page);
+  check('Developer Mode badge appears from server snapshot in a live match', badgeSeen.ok && devProbe0.me?.developerMode === true && devProbe0.sawDeveloperMode, `badge=${badgeSeen.ok} class=${(badgeSeen.value ?? await readHud(page)).devBadge.rect ? 'shown' : 'none'} text="${(await readHud(page)).devBadge.text}" snapshotDeveloperMode=${devProbe0.me?.developerMode}`);
 
-  const godApproach = await approachOuterWallAndLookDown(page);
-  const godThrow = await throwFragAtFeet(page);
-  const fullVitals = (godThrow.minHealth === null || godThrow.minHealth >= 69.9) && (godThrow.minShield === null || godThrow.minShield >= 69.9);
-  check('Own frag at the wall does NOT damage the verified developer', godThrow.dropped && fullVitals && !godThrow.everDead && godThrow.alive, JSON.stringify({ approach: godApproach, throw: godThrow }));
-  check('God mode surviving player keeps full shield and health', godThrow.shield === 70 && godThrow.health === 70 && godThrow.alive, `shield=${godThrow.shield} health=${godThrow.health} alive=${godThrow.alive}`);
+  const devApproach = await approachOuterWallAndLookDown(page);
+  const devThrow = await throwFragAtFeet(page);
+  const fullVitals = (devThrow.minHealth === null || devThrow.minHealth >= 69.9) && (devThrow.minShield === null || devThrow.minShield >= 69.9);
+  check('Own frag at the wall does NOT damage the verified developer', devThrow.dropped && fullVitals && !devThrow.everDead && devThrow.alive, JSON.stringify({ approach: devApproach, throw: devThrow }));
+  check('Developer Mode surviving player keeps full shield and health', devThrow.shield === 70 && devThrow.health === 70 && devThrow.alive, `shield=${devThrow.shield} health=${devThrow.health} alive=${devThrow.alive}`);
 
   const hud1280 = await readHud(page);
   // Capture the HUD/screenshot at 1280x800 for visual review, then check the compact 1024x640 layout too.
   await page.setViewportSize({ width: 1280, height: 800 });
   await sleep(1700);
   const hudWide = await readHud(page);
-  await shot(page, '04-god-mode-match-1280x800');
+  await shot(page, '04-developer-mode-match-1280x800');
   const lay1280 = layoutOk(hudWide, '1280x800');
-  check('God badge and HUD fit without overlap at 1280x800', lay1280.ok, JSON.stringify(lay1280));
+  check('Developer Mode badge and HUD fit without overlap at 1280x800', lay1280.ok, JSON.stringify(lay1280));
   await page.setViewportSize({ width: 1024, height: 640 });
   await sleep(1700);
   const hudSmall = await readHud(page);
-  await shot(page, '05-god-mode-hud-1024x640');
+  await shot(page, '05-developer-mode-hud-1024x640');
   const lay1024 = layoutOk(hudSmall, '1024x640');
-  check('God badge and HUD fit without overlap at 1024x640', lay1024.ok, JSON.stringify(lay1024));
+  check('Developer Mode badge and HUD fit without overlap at 1024x640', lay1024.ok, JSON.stringify(lay1024));
   void hud1280;
 
-  const leftGod = await leaveMatch(page);
-  check('Leaving the god-mode match returns to the main menu', leftGod);
+  const leftDev = await leaveMatch(page);
+  check('Leaving the developer-mode match returns to the main menu', leftDev);
 
   // ---------- 5. Toggle off and clear key ----------
   await page.setViewportSize({ width: 1280, height: 800 });
   await sleep(500);
   dev = await openSettings(page);
   await dev.scrollIntoViewIfNeeded().catch(() => {});
-  const toggleNow = dev.locator('button[role="switch"][aria-label="God Mode (testing only)"]');
+  const toggleNow = dev.locator('button[role="switch"][aria-label="Developer Mode (testing only)"]');
   if ((await toggleNow.getAttribute('aria-checked')) === 'true') await toggleNow.click();
   const disabledStatus = await waitDevStatus(page, /Server verified — toggle to enable/i, 6000);
-  check('Turning God Mode off verifies as disabled on the server', disabledStatus.ok && (await toggleNow.getAttribute('aria-checked')) === 'false', `status="${disabledStatus.value ?? await devStatus(page)}" toggle=${await toggleNow.getAttribute('aria-checked')}`);
+  check('Turning Developer Mode off verifies as disabled on the server', disabledStatus.ok && (await toggleNow.getAttribute('aria-checked')) === 'false', `status="${disabledStatus.value ?? await devStatus(page)}" toggle=${await toggleNow.getAttribute('aria-checked')}`);
 
   await dev.locator('input[aria-label="Developer key"]').fill('');
-  const clearedStatus = await waitDevStatus(page, /Set DEVELOPER_GOD_KEY on the server to unlock/i, 6000);
+  const clearedStatus = await waitDevStatus(page, /Set DEVELOPER_MODE_KEY on the server to unlock/i, 6000);
   check('Clearing the developer key revokes access and resets the prompt', clearedStatus.ok, `status="${clearedStatus.value ?? await devStatus(page)}"`);
   await shot(page, '06-settings-developer-cleared-1280x800');
   await closeSettings(page);
 
-  // ---------- 6. Next match after clearing must have no badge and no god flag ----------
+  // ---------- 6. Next match after clearing must have no badge and no Developer Mode flag ----------
   await page.setViewportSize({ width: 1024, height: 640 });
   await sleep(400);
-  const revokedMatch = await enterZeroBotMatch(page, 'God QA Revoked');
+  const revokedMatch = await enterZeroBotMatch(page, 'Developer Mode QA Revoked');
   await resetProbeVitals(page);
   await sleep(1200);
   const revokedHud = await readHud(page);
   const revokedProbe = await readProbe(page);
-  check('After toggle-off/clear, a new match has no god badge or split flag', revokedMatch.playing && !revokedHud.godBadge.shown && revokedHud.godBadge.display === 'none' && revokedProbe.me?.godMode === false && !revokedProbe.sawGodMode, `badge=${revokedHud.godBadge.shown}/${revokedHud.godBadge.display} snapshotGod=${revokedProbe.me?.godMode} saw=${revokedProbe.sawGodMode}`);
-  await shot(page, '07-match-no-god-1024x640');
+  check('After toggle-off/clear, a new match has no Developer Mode badge or split flag', revokedMatch.playing && !revokedHud.devBadge.shown && revokedHud.devBadge.display === 'none' && revokedProbe.me?.developerMode === false && !revokedProbe.sawDeveloperMode, `badge=${revokedHud.devBadge.shown}/${revokedHud.devBadge.display} snapshotDeveloperMode=${revokedProbe.me?.developerMode} saw=${revokedProbe.sawDeveloperMode}`);
+  await shot(page, '07-match-no-developer-mode-1024x640');
 
   // ---------- 7. Secret and browser health ----------
   const leakedInConsole = consoleSamples.some((line) => line.includes(devKey));
   check('Developer key never appears in browser console or page errors', !leakedInConsole && pageErrors.length === 0, `consoleLeak=${leakedInConsole} errors=${pageErrors.slice(0, 4).join(' | ')}`);
-  check('No failed network requests during the god-mode flow', netErrors.length === 0, netErrors.slice(0, 4).join(' | '));
+  check('No failed network requests during the developer-mode flow', netErrors.length === 0, netErrors.slice(0, 4).join(' | '));
 
   // Keep the server logs free of the key too.
   check('Developer key never appears in temporary server stderr', !serverStderr.includes(devKey));

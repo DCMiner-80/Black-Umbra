@@ -943,6 +943,15 @@ export class PlayerModel {
   private deathLerp = 0;
   private wasAlive = true;
   private flash = 0;
+  private lastShieldPct = -1;
+  private lastHealthPct = -1;
+  private shieldBarTeam: Team | null = null;
+  private labelShown = false;
+  private labelEnemy: boolean | null = null;
+  private labelX = Number.NaN;
+  private labelY = Number.NaN;
+  private labelScale = Number.NaN;
+  private labelOpacity = Number.NaN;
   private shieldMat: THREE.MeshBasicMaterial;
   private readonly armBaseL: V3 = [0.68, 0.2, 0.62];
   private readonly armBaseR: V3 = [0.62, -0.14, -0.36];
@@ -1205,6 +1214,14 @@ export class PlayerModel {
     mergeGroup(this.armR);
     mergeGroup(this.body);
 
+    // Keep shadow-pass draws low: only the bulk cloth and armor pieces cast shadows.
+    // Tiny straps, radios, gloves, pouches, visors and the shield bubble stay out.
+    this.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = mesh.castShadow && (mesh.material === camo || mesh.material === apparel || mesh.material === olive || mesh.material === tan);
+    });
+
     // Tag accent/team meshes so live look changes (infection, profile edits) recolour them.
     this.bindSlots();
 
@@ -1234,6 +1251,9 @@ export class PlayerModel {
     this.labelEl.appendChild(this.nameEl);
     this.labelEl.appendChild(bars);
     this.labelEl.appendChild(arrow);
+    this.labelEl.dataset.team = look.team;
+    this.shieldBarEl.style.background = TEAM_COLORS[look.team];
+    this.shieldBarTeam = look.team;
     labelLayer.appendChild(this.labelEl);
   }
 
@@ -1260,7 +1280,8 @@ export class PlayerModel {
 
   setLook(look: PlayerLook): void {
     let changed = false;
-    if (look.team !== this.team || look.infected !== this.infected) {
+    const teamChanged = look.team !== this.team;
+    if (teamChanged || look.infected !== this.infected) {
       this.team = look.team;
       this.infected = look.infected;
       this.teamMat = this.f.teamMat(look.team, look.infected, false);
@@ -1274,6 +1295,10 @@ export class PlayerModel {
       changed = true;
     }
     if (changed) this.refreshSlots();
+    if (teamChanged) {
+      this.shieldBarTeam = this.team;
+      this.shieldBarEl.style.background = TEAM_COLORS[this.team];
+    }
     this.nameEl.textContent = `${look.emblem ? look.emblem + ' ' : ''}${look.name}`;
     this.labelEl.dataset.team = look.team;
   }
@@ -1286,6 +1311,12 @@ export class PlayerModel {
     if (!id) return;
     const w = createWeaponModel(this.f, id, 'world').group;
     w.scale.setScalar(0.72);
+    w.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+    });
     this.weaponMount.add(w);
   }
 
@@ -1361,12 +1392,23 @@ export class PlayerModel {
       this.shieldBubble.visible = false;
     }
 
-    // Nameplate bars.
+    // Nameplate bars: skip unchanged width/colour writes so DOM style work stays low.
     const sp = maxShield > 0 ? Math.max(0, Math.min(1, shield / maxShield)) : 0;
     const hp = Math.max(0, Math.min(1, health / 70));
-    this.shieldBarEl.style.width = `${sp * 100}%`;
-    this.healthBarEl.style.width = `${hp * 100}%`;
-    this.shieldBarEl.style.background = TEAM_COLORS[this.team];
+    const spPct = Math.round(sp * 100);
+    const hpPct = Math.round(hp * 100);
+    if (spPct !== this.lastShieldPct) {
+      this.lastShieldPct = spPct;
+      this.shieldBarEl.style.width = `${spPct}%`;
+    }
+    if (hpPct !== this.lastHealthPct) {
+      this.lastHealthPct = hpPct;
+      this.healthBarEl.style.width = `${hpPct}%`;
+    }
+    if (this.shieldBarTeam !== this.team) {
+      this.shieldBarTeam = this.team;
+      this.shieldBarEl.style.background = TEAM_COLORS[this.team];
+    }
   }
 
   updateLabel(
@@ -1382,12 +1424,17 @@ export class PlayerModel {
   ): void {
     const el = this.labelEl;
     if (!alive) {
-      el.style.display = 'none';
+      if (this.labelShown) {
+        el.style.display = 'none';
+        this.labelShown = false;
+      }
       return;
     }
-    this.labelEl.dataset.team = this.team;
-    this.labelEl.classList.toggle('enemy', enemy);
-    this.labelEl.classList.toggle('ally', !enemy);
+    if (this.labelEnemy !== enemy) {
+      this.labelEnemy = enemy;
+      el.classList.toggle('enemy', enemy);
+      el.classList.toggle('ally', !enemy);
+    }
     void localTeam;
     _v.set(x, y + 2.12, z);
     const dx = x - camera.position.x;
@@ -1395,26 +1442,51 @@ export class PlayerModel {
     const dz = z - camera.position.z;
     const dist = Math.hypot(dx, dy, dz);
     if (dist > 62) {
-      el.style.display = 'none';
+      if (this.labelShown) {
+        el.style.display = 'none';
+        this.labelShown = false;
+      }
       return;
     }
     camera.getWorldDirection(_camDir);
     _to.copy(_v).sub(camera.position);
     if (_to.dot(_camDir) <= 0) {
-      el.style.display = 'none';
+      if (this.labelShown) {
+        el.style.display = 'none';
+        this.labelShown = false;
+      }
       return;
     }
     _v.project(camera);
     if (_v.z > 1 || _v.z < -1 || Math.abs(_v.x) > 1.08 || Math.abs(_v.y) > 1.12) {
-      el.style.display = 'none';
+      if (this.labelShown) {
+        el.style.display = 'none';
+        this.labelShown = false;
+      }
       return;
     }
     const sx = (_v.x * 0.5 + 0.5) * width;
     const sy = (-_v.y * 0.5 + 0.5) * height;
     const scale = Math.max(0.72, Math.min(1.05, 1.12 - dist / 140));
-    el.style.display = 'flex';
-    el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
-    el.style.opacity = dist > 50 ? `${Math.max(0.35, 1 - (dist - 50) / 16)}` : '1';
+    const opacity = dist > 50 ? Math.max(0.35, 1 - (dist - 50) / 16) : 1;
+    const tx = Math.round(sx * 10);
+    const ty = Math.round(sy * 10);
+    const sc = Math.round(scale * 1000);
+    const op = Math.round(opacity * 100);
+    if (!this.labelShown) {
+      el.style.display = 'flex';
+      this.labelShown = true;
+    }
+    if (tx !== this.labelX || ty !== this.labelY || sc !== this.labelScale) {
+      this.labelX = tx;
+      this.labelY = ty;
+      this.labelScale = sc;
+      el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
+    }
+    if (op !== this.labelOpacity) {
+      this.labelOpacity = op;
+      el.style.opacity = opacity === 1 ? '1' : String(opacity);
+    }
   }
 
   dispose(): void {

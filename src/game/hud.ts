@@ -18,8 +18,37 @@ const COMPASS_CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 const COMPASS_PX_PER_DEG = 4;
 const COMPASS_CENTER_PX = 190;
 const COMPASS_BASE_PX = 360 * COMPASS_PX_PER_DEG;
+const ROSTER_TEAMS: readonly Team[] = ['alpha', 'bravo'];
+const RADAR_SIZE = 180;
+const RADAR_CENTER = RADAR_SIZE / 2;
+const RADAR_RADIUS = 80;
+const RADAR_RANGE = 22;
+const RADAR_SCALE = RADAR_RADIUS / RADAR_RANGE;
+const RADAR_RINGS = [0.33, 0.66, 1] as const;
 
 type KillEvent = Extract<GameEvent, { type: 'kill' }>;
+
+interface RosterRow {
+  root: HTMLDivElement;
+  emblem: HTMLSpanElement;
+  name: HTMLSpanElement;
+  kd: HTMLSpanElement;
+  ballTag: HTMLSpanElement | null;
+  flagTag: HTMLSpanElement | null;
+  epoch: number;
+  emblemText: string;
+  emblemColor: string;
+  nameText: string;
+  kdText: string;
+  dead: boolean;
+  local: boolean;
+}
+
+interface TimedItem {
+  el: HTMLElement;
+  until: number;
+  faded?: boolean;
+}
 
 export interface HudCallbacks {
   onEnterBattle: () => void;
@@ -98,8 +127,8 @@ const HUD_HTML = /* html */ `
 
   <div class="bu-medals" data-ref="medals"></div>
   <div class="bu-popups" data-ref="popups"></div>
-  <div class="bu-god-badge" data-ref="godBadge" title="Developer-only invulnerability is active">
-    <b>GOD MODE</b><span>DEVELOPER // INVULNERABLE</span>
+  <div class="bu-dev-badge" data-ref="devBadge" title="Developer-only invulnerability is active">
+    <b>DEVELOPER MODE</b><span>ACTIVE // INVULNERABLE</span>
   </div>
 
   <div class="bu-center">
@@ -290,13 +319,111 @@ export class Hud {
   private attackName = 'ALPHA';
   private defendName = 'BRAVO';
 
+  // Cached non-ref nodes (queried once at construction, never per frame).
+  private teamLabelAlpha: HTMLElement;
+  private teamLabelBravo: HTMLElement;
+  private shieldBar: HTMLElement;
+  private fragItem: HTMLElement;
+  private plasmaItem: HTMLElement;
+  private bubbleItem: HTMLElement;
+  private weaponPanel: HTMLElement;
+  private hitmarkerEl: HTMLElement;
+  private damageVignette: HTMLElement;
+  private shieldBreakFlash: HTMLElement;
+  private slotPrimaryName: HTMLElement;
+  private slotSecondaryName: HTMLElement;
+  private toastEl: HTMLElement | null = null;
+
+  // Roster nodes are reused across snapshots and moved only when order changes.
+  private readonly rosterRows: Record<Team, Map<string, RosterRow>> = { alpha: new Map(), bravo: new Map() };
+  private readonly rosterTitles: Record<Team, HTMLDivElement | null> = { alpha: null, bravo: null };
+  private readonly rosterTitleText: Record<Team, string> = { alpha: '', bravo: '' };
+  private rosterEpoch = 0;
+
+  // Change-gated DOM writes. These objects are allocated once at construction.
+  private readonly topCache = {
+    themeMode: null as GameMode | null,
+    modeLine: '',
+    scoreAlpha: '',
+    scoreBravo: '',
+    barAlpha: '',
+    barBravo: '',
+    driving: false,
+    timerUrgent: false,
+    objArrowAngle: Number.POSITIVE_INFINITY,
+    objDist: '',
+    objText: '',
+    objExtra: '',
+    objArrowVisible: null as boolean | null,
+    reloadWidth: '',
+    reloadLabel: '',
+    reloadPct: -1,
+    reloadTenths: -1,
+    vehSpeed: -1,
+    vehHullPct: -1,
+    vehHullNum: -1,
+    vehHullLow: false,
+    vehBoostPct: -1,
+    lowHealth: false,
+    scoped: false,
+    ads: false,
+    deadLocal: false,
+    ballCarrier: false,
+    flagCarrier: false,
+    crosshairGapTenths: -1,
+    crosshairOpacity: '',
+    vehiclePrompt: false,
+    respawnShown: false,
+    respawnKicker: '',
+    respawnSub: '',
+    damageFlash: false,
+    shieldFlash: false,
+    announceShown: false,
+    weaponLocked: false,
+    weaponLowAmmo: false,
+    lockedNote: '',
+    weaponRole: '',
+    weaponName: '',
+    ammoCur: '',
+    ammoMax: '',
+    primaryName: '',
+    secondaryName: '',
+    slotActive: false,
+    weaponId: '',
+  };
+  private readonly vitalsCache = {
+    emblem: '',
+    emblemColor: '',
+    name: '',
+    ping: '',
+    shieldWidth: '',
+    healthWidth: '',
+    shieldNum: '',
+    healthNum: '',
+    shieldOver: false,
+    shieldEmpty: false,
+    frags: '',
+    plasmas: '',
+    bubble: '',
+    fragEmpty: false,
+    plasmaEmpty: false,
+    bubbleEmpty: false,
+    infected: false,
+    localColor: '',
+  };
+
+  // Radar 2D context, backdrop gradient and projection scratch are reusable.
+  private radarCtx: CanvasRenderingContext2D | null = null;
+  private radarGradient: CanvasGradient | null = null;
+  private readonly radarPoint = { x: 0, y: 0, dist: 0 };
+
   // Live timers / queues.
-  private killfeedItems: { el: HTMLElement; until: number }[] = [];
+  private killfeedItems: TimedItem[] = [];
   private announceQueue: { text: string; subtitle?: string; tone: string; dur: number }[] = [];
   private announceBusyUntil = 0;
-  private medalItems: { el: HTMLElement; until: number }[] = [];
-  private popupItems: { el: HTMLElement; until: number }[] = [];
-  private dmgItems: { el: HTMLElement; until: number }[] = [];
+  private medalItems: TimedItem[] = [];
+  private popupItems: TimedItem[] = [];
+  private dmgItems: TimedItem[] = [];
   private hitmarkerUntil = 0;
   private damageFlashUntil = 0;
   private shieldFlashUntil = 0;
@@ -333,9 +460,22 @@ export class Hud {
       'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
       'respawn', 'respawnKicker', 'respawnCount', 'respawnSub', 'scoreboard', 'controlsHint', 'fps', 'mutedTag',
       'fatalMsg', 'briefCode', 'briefMode', 'briefTitle', 'briefDesc', 'briefObjective', 'briefRoster',
-      'compassTrack', 'compassBearing', 'godBadge', 'vehiclePrompt',
+      'compassTrack', 'compassBearing', 'devBadge', 'vehiclePrompt',
     ];
     for (const n of names) this.refs[n] = this.q(n);
+    this.teamLabelAlpha = this.root.querySelector('.bu-score.alpha .bu-team-label') as HTMLElement;
+    this.teamLabelBravo = this.root.querySelector('.bu-score.bravo .bu-team-label') as HTMLElement;
+    this.shieldBar = this.root.querySelector('.bu-bar.shield') as HTMLElement;
+    this.fragItem = this.refs.fragCount.parentElement as HTMLElement;
+    this.plasmaItem = this.refs.plasmaCount.parentElement as HTMLElement;
+    this.bubbleItem = this.refs.bubbleCount.parentElement as HTMLElement;
+    this.weaponPanel = this.root.querySelector('.bu-weapon-panel') as HTMLElement;
+    this.weaponPanel.style.setProperty('--weapon-color', HUD_WEAPON_ACCENT);
+    this.hitmarkerEl = this.root.querySelector('.bu-hitmarker') as HTMLElement;
+    this.damageVignette = this.root.querySelector('.bu-fx-vignette.damage') as HTMLElement;
+    this.shieldBreakFlash = this.root.querySelector('.bu-shieldbreak-flash') as HTMLElement;
+    this.slotPrimaryName = this.refs.slotPrimary.querySelector('b') as HTMLElement;
+    this.slotSecondaryName = this.refs.slotSecondary.querySelector('b') as HTMLElement;
     this.buildCompass();
 
     this.root.querySelectorAll<HTMLButtonElement>('button[data-action]').forEach((btn) => {
@@ -448,11 +588,12 @@ export class Hud {
     this.refs.lockMsg.textContent = message;
     this.refs.lockMsg.classList.add('show');
     this.lockMsgUntil = performance.now() + 2800;
-    let toast = this.root.querySelector('.bu-toast') as HTMLElement | null;
+    let toast = this.toastEl;
     if (!toast) {
       toast = document.createElement('div');
       toast.className = 'bu-toast';
       this.root.appendChild(toast);
+      this.toastEl = toast;
     }
     toast.textContent = message;
     toast.classList.add('show');
@@ -508,82 +649,177 @@ export class Hud {
       this.attackName = 'ALPHA';
       this.defendName = 'BRAVO';
     }
-    this.root.style.setProperty('--alpha-color', this.attackColor);
-    this.root.style.setProperty('--bravo-color', this.defendColor);
-    this.root.dataset.mode = snapshot.mode;
+    if (this.topCache.themeMode !== snapshot.mode) {
+      this.topCache.themeMode = snapshot.mode;
+      this.root.style.setProperty('--alpha-color', this.attackColor);
+      this.root.style.setProperty('--bravo-color', this.defendColor);
+      this.root.dataset.mode = snapshot.mode;
+      this.teamLabelAlpha.textContent = this.attackName;
+      this.teamLabelBravo.textContent = this.defendName;
+    }
 
     // Top score bar.
     const def = MODES[snapshot.mode];
-    this.refs.modeLine.textContent = snapshot.mode === 'slayer'
+    const modeLine = snapshot.mode === 'slayer'
       ? `${def.name.toUpperCase()} · FIRST TO ${snapshot.targetScore}`
       : snapshot.mode === 'infection'
         ? `INFECTION · ${snapshot.targetScore > 0 ? 'ELIMINATE ALL SURVIVORS' : 'SURVIVE'}`
         : `${def.name.toUpperCase()} · FIRST TO ${snapshot.targetScore} ${def.goalLabel}`;
-    this.refs.scoreAlpha.textContent = String(Math.floor(snapshot.score.alpha));
-    this.refs.scoreBravo.textContent = String(Math.floor(snapshot.score.bravo));
+    if (modeLine !== this.topCache.modeLine) {
+      this.topCache.modeLine = modeLine;
+      this.refs.modeLine.textContent = modeLine;
+    }
+    const scoreAlpha = String(Math.floor(snapshot.score.alpha));
+    if (scoreAlpha !== this.topCache.scoreAlpha) {
+      this.topCache.scoreAlpha = scoreAlpha;
+      this.refs.scoreAlpha.textContent = scoreAlpha;
+    }
+    const scoreBravo = String(Math.floor(snapshot.score.bravo));
+    if (scoreBravo !== this.topCache.scoreBravo) {
+      this.topCache.scoreBravo = scoreBravo;
+      this.refs.scoreBravo.textContent = scoreBravo;
+    }
     const target = Math.max(1, snapshot.targetScore);
-    this.refs.barAlpha.style.width = `${Math.max(0, Math.min(1, snapshot.score.alpha / target)) * 100}%`;
-    this.refs.barBravo.style.width = `${Math.max(0, Math.min(1, snapshot.score.bravo / target)) * 100}%`;
-    (this.root.querySelector('.bu-score.alpha .bu-team-label') as HTMLElement).textContent = this.attackName;
-    (this.root.querySelector('.bu-score.bravo .bu-team-label') as HTMLElement).textContent = this.defendName;
+    const barAlpha = `${Math.max(0, Math.min(1, snapshot.score.alpha / target)) * 100}%`;
+    if (barAlpha !== this.topCache.barAlpha) {
+      this.topCache.barAlpha = barAlpha;
+      this.refs.barAlpha.style.width = barAlpha;
+    }
+    const barBravo = `${Math.max(0, Math.min(1, snapshot.score.bravo / target)) * 100}%`;
+    if (barBravo !== this.topCache.barBravo) {
+      this.topCache.barBravo = barBravo;
+      this.refs.barBravo.style.width = barBravo;
+    }
 
     this.rebuildRosters(snapshot);
     this.updateObjectives(snapshot, local);
     this.updateVitals(local);
     this.updateWeaponPanel(snapshot, local, serverNow);
     this.updateRespawn(snapshot, local, serverNow);
-    this.root.classList.toggle('driving', Boolean(local?.vehicleId));
+    const driving = Boolean(local?.vehicleId);
+    if (driving !== this.topCache.driving) {
+      this.topCache.driving = driving;
+      this.root.classList.toggle('driving', driving);
+    }
     this.scoreboardDirty = true;
     if (this.scoreboardVisible) this.rebuildScoreboard();
   }
 
   private rebuildRosters(snapshot: GameSnapshot): void {
-    const build = (team: Team, container: HTMLElement) => {
-      const players = snapshot.players
-        .filter((p) => p.team === team)
-        .sort((a, b) => b.score - a.score || b.kills - a.kills);
-      container.replaceChildren();
-      const title = document.createElement('div');
+    this.rosterEpoch++;
+    const epoch = this.rosterEpoch;
+    this.updateRoster('alpha', snapshot, epoch);
+    this.updateRoster('bravo', snapshot, epoch);
+  }
+
+  private updateRoster(team: Team, snapshot: GameSnapshot, epoch: number): void {
+    const container = team === 'alpha' ? this.refs.rosterAlpha : this.refs.rosterBravo;
+    const players = snapshot.players
+      .filter((p) => p.team === team)
+      .sort((a, b) => b.score - a.score || b.kills - a.kills);
+    let title = this.rosterTitles[team];
+    if (!title) {
+      title = document.createElement('div');
       title.className = 'bu-roster-title';
-      title.textContent = `${team === 'alpha' ? this.attackName : this.defendName} · ${players.length}`;
       container.appendChild(title);
-      for (const p of players) {
-        const row = document.createElement('div');
-        row.className = 'bu-roster-row';
-        if (!p.alive) row.classList.add('dead');
-        if (p.id === snapshot.youId) row.classList.add('local');
-        const em = document.createElement('span');
-        em.className = 'bu-rr-emblem';
-        em.textContent = p.emblem || '▲';
-        em.style.color = p.color;
+      this.rosterTitles[team] = title;
+    }
+    const titleText = `${team === 'alpha' ? this.attackName : this.defendName} · ${players.length}`;
+    if (this.rosterTitleText[team] !== titleText) {
+      this.rosterTitleText[team] = titleText;
+      title.textContent = titleText;
+    }
+    const rows = this.rosterRows[team];
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
+      let row = rows.get(p.id);
+      if (!row) {
+        const root = document.createElement('div');
+        root.className = 'bu-roster-row';
+        const emblem = document.createElement('span');
+        emblem.className = 'bu-rr-emblem';
         const name = document.createElement('span');
         name.className = 'bu-rr-name';
-        name.textContent = p.name + (p.isBot ? '' : ' ●');
         const kd = document.createElement('span');
         kd.className = 'bu-rr-kd';
-        kd.textContent = p.alive ? `${p.kills}` : '×';
-        row.append(em, name, kd);
-        if (p.hasBall) {
+        root.append(emblem, name, kd);
+        row = {
+          root, emblem, name, kd, ballTag: null, flagTag: null, epoch: 0,
+          emblemText: '', emblemColor: '', nameText: '', kdText: '', dead: false, local: false,
+        };
+        rows.set(p.id, row);
+      }
+      row.epoch = epoch;
+      const emblemText = p.emblem || '▲';
+      if (row.emblemText !== emblemText) {
+        row.emblemText = emblemText;
+        row.emblem.textContent = emblemText;
+      }
+      if (row.emblemColor !== p.color) {
+        row.emblemColor = p.color;
+        row.emblem.style.color = p.color;
+      }
+      const nameText = p.name + (p.isBot ? '' : ' ●');
+      if (row.nameText !== nameText) {
+        row.nameText = nameText;
+        row.name.textContent = nameText;
+      }
+      const kdText = p.alive ? `${p.kills}` : '×';
+      if (row.kdText !== kdText) {
+        row.kdText = kdText;
+        row.kd.textContent = kdText;
+      }
+      const dead = !p.alive;
+      if (row.dead !== dead) {
+        row.dead = dead;
+        row.root.classList.toggle('dead', dead);
+      }
+      const local = p.id === snapshot.youId;
+      if (row.local !== local) {
+        row.local = local;
+        row.root.classList.toggle('local', local);
+      }
+      if (p.hasBall) {
+        if (!row.ballTag) {
           const tag = document.createElement('span');
           tag.className = 'bu-rr-tag';
           tag.textContent = '◉';
-          row.appendChild(tag);
+          row.root.insertBefore(tag, row.flagTag);
+          row.ballTag = tag;
         }
-        if (p.hasFlag) {
+      } else if (row.ballTag) {
+        row.ballTag.remove();
+        row.ballTag = null;
+      }
+      if (p.hasFlag) {
+        if (!row.flagTag) {
           const tag = document.createElement('span');
           tag.className = 'bu-rr-tag flag';
           tag.textContent = '⚑';
-          row.appendChild(tag);
+          row.root.appendChild(tag);
+          row.flagTag = tag;
         }
-        container.appendChild(row);
+      } else if (row.flagTag) {
+        row.flagTag.remove();
+        row.flagTag = null;
       }
-    };
-    build('alpha', this.refs.rosterAlpha);
-    build('bravo', this.refs.rosterBravo);
+      const wantedAt = i + 1;
+      if (container.children[wantedAt] !== row.root) {
+        container.insertBefore(row.root, container.children[wantedAt] ?? null);
+      }
+    }
+    for (const [id, row] of rows) {
+      if (row.epoch !== epoch) {
+        row.root.remove();
+        rows.delete(id);
+      }
+    }
   }
 
   private updateObjectives(snapshot: GameSnapshot, local: PlayerSnapshot | null): void {
-    const playersById = new Map(snapshot.players.map((p) => [p.id, p]));
+    const playersById = snapshot.mode === 'ctf' || snapshot.mode === 'oddball'
+      ? new Map(snapshot.players.map((p) => [p.id, p]))
+      : null;
     let text = '';
     let extra = '';
     let arrowTarget: { x: number; z: number } | null = null;
@@ -600,7 +836,7 @@ export class Hud {
             const f = snapshot.flags![t];
             if (f.state === 'home') return 'AT BASE';
             if (f.state === 'dropped') return 'DROPPED';
-            return `${playersById.get(f.carrier ?? '')?.name.toUpperCase() ?? 'ENEMY'} HAS IT`;
+            return `${playersById?.get(f.carrier ?? '')?.name.toUpperCase() ?? 'ENEMY'} HAS IT`;
           };
           if (local?.hasFlag) {
             const ownHome = snapshot.flags[local.team].state === 'home';
@@ -621,7 +857,7 @@ export class Hud {
       }
       case 'oddball': {
         if (snapshot.ball) {
-          const carrier = snapshot.ball.carrier ? playersById.get(snapshot.ball.carrier) : null;
+          const carrier = snapshot.ball.carrier ? playersById?.get(snapshot.ball.carrier) ?? null : null;
           if (local?.hasBall) {
             text = 'HOLD THE SKULL — WEAPONS LOCKED';
           } else if (carrier) {
@@ -646,8 +882,8 @@ export class Hud {
         break;
       }
       case 'infection': {
-        const survivors = snapshot.players.filter((p) => p.team === 'alpha');
-        const aliveSurvivors = survivors.filter((p) => p.alive).length;
+        let aliveSurvivors = 0;
+        for (const p of snapshot.players) if (p.team === 'alpha' && p.alive) aliveSurvivors++;
         if (local?.team === 'bravo' || local?.infected) {
           text = 'HUNT THE SURVIVORS';
           extra = `${aliveSurvivors} SURVIVOR${aliveSurvivors === 1 ? '' : 'S'} REMAIN${aliveSurvivors ? '' : 'S'} · ELIMINATE THEM ALL`;
@@ -658,13 +894,26 @@ export class Hud {
         break;
       }
     }
-    this.refs.objText.textContent = text;
-    this.refs.objExtra.textContent = extra;
+    if (this.topCache.objText !== text) {
+      this.topCache.objText = text;
+      this.refs.objText.textContent = text;
+    }
+    if (this.topCache.objExtra !== extra) {
+      this.topCache.objExtra = extra;
+      this.refs.objExtra.textContent = extra;
+    }
     this.objArrowTarget = arrowTarget;
     if (!arrowTarget) {
-      this.refs.objArrow.style.display = 'none';
-      this.refs.objDist.textContent = '';
-    } else {
+      if (this.topCache.objArrowVisible !== false) {
+        this.topCache.objArrowVisible = false;
+        this.refs.objArrow.style.display = 'none';
+      }
+      if (this.topCache.objDist !== '') {
+        this.topCache.objDist = '';
+        this.refs.objDist.textContent = '';
+      }
+    } else if (this.topCache.objArrowVisible !== true) {
+      this.topCache.objArrowVisible = true;
       this.refs.objArrow.style.display = 'inline-block';
     }
   }
@@ -673,96 +922,213 @@ export class Hud {
 
   private updateVitals(local: PlayerSnapshot | null): void {
     if (!local) {
-      this.refs.godBadge.classList.remove('show');
+      this.refs.devBadge.classList.remove('show');
       return;
     }
-    this.refs.godBadge.classList.toggle('show', Boolean(local.godMode));
-    this.refs.emblem.textContent = local.emblem || '▲';
-    this.refs.emblem.style.color = local.color;
-    this.refs.playerName.textContent = local.name.toUpperCase();
-    this.refs.ping.textContent = local.ping > 0 ? `${Math.round(local.ping)}ms` : '';
+    this.refs.devBadge.classList.toggle('show', Boolean(local.developerMode));
+    const c = this.vitalsCache;
+    const emblemText = local.emblem || '▲';
+    if (c.emblem !== emblemText) {
+      c.emblem = emblemText;
+      this.refs.emblem.textContent = emblemText;
+    }
+    if (c.emblemColor !== local.color) {
+      c.emblemColor = local.color;
+      this.refs.emblem.style.color = local.color;
+    }
+    const playerName = local.name.toUpperCase();
+    if (c.name !== playerName) {
+      c.name = playerName;
+      this.refs.playerName.textContent = playerName;
+    }
+    const ping = local.ping > 0 ? `${Math.round(local.ping)}ms` : '';
+    if (c.ping !== ping) {
+      c.ping = ping;
+      this.refs.ping.textContent = ping;
+    }
     const maxS = Math.max(1, local.maxShield);
     const sPct = local.infected && local.maxShield <= 0 ? 0 : Math.max(0, Math.min(1, local.shield / maxS));
     const hPct = Math.max(0, Math.min(1, local.health / 70));
-    this.refs.shieldFill.style.width = `${sPct * 100}%`;
-    this.refs.healthFill.style.width = `${hPct * 100}%`;
-    this.refs.shieldNum.textContent = String(Math.max(0, Math.ceil(local.shield)));
-    this.refs.healthNum.textContent = String(Math.max(0, Math.ceil(local.health)));
-    const bar = this.root.querySelector('.bu-bar.shield') as HTMLElement;
-    bar.classList.toggle('over', local.maxShield > 70);
-    bar.classList.toggle('empty', local.shield <= 0 && !(local.infected && local.maxShield <= 0));
-    this.refs.fragCount.textContent = String(local.frags);
-    this.refs.plasmaCount.textContent = String(local.plasmas);
-    this.refs.bubbleCount.textContent = local.equipment ? '1' : '0';
-    const fragItem = this.refs.fragCount.parentElement;
-    const plasmaItem = this.refs.plasmaCount.parentElement;
-    const bubbleItem = this.refs.bubbleCount.parentElement;
-    fragItem?.classList.toggle('empty', local.frags <= 0);
-    plasmaItem?.classList.toggle('empty', local.plasmas <= 0);
-    bubbleItem?.classList.toggle('empty', !local.equipment);
-    this.root.classList.toggle('infected-local', local.infected);
-    this.root.style.setProperty('--local-color', local.color);
+    const shieldWidth = `${sPct * 100}%`;
+    if (c.shieldWidth !== shieldWidth) {
+      c.shieldWidth = shieldWidth;
+      this.refs.shieldFill.style.width = shieldWidth;
+    }
+    const healthWidth = `${hPct * 100}%`;
+    if (c.healthWidth !== healthWidth) {
+      c.healthWidth = healthWidth;
+      this.refs.healthFill.style.width = healthWidth;
+    }
+    const shieldNum = String(Math.max(0, Math.ceil(local.shield)));
+    if (c.shieldNum !== shieldNum) {
+      c.shieldNum = shieldNum;
+      this.refs.shieldNum.textContent = shieldNum;
+    }
+    const healthNum = String(Math.max(0, Math.ceil(local.health)));
+    if (c.healthNum !== healthNum) {
+      c.healthNum = healthNum;
+      this.refs.healthNum.textContent = healthNum;
+    }
+    const shieldOver = local.maxShield > 70;
+    if (c.shieldOver !== shieldOver) {
+      c.shieldOver = shieldOver;
+      this.shieldBar.classList.toggle('over', shieldOver);
+    }
+    const shieldEmpty = local.shield <= 0 && !(local.infected && local.maxShield <= 0);
+    if (c.shieldEmpty !== shieldEmpty) {
+      c.shieldEmpty = shieldEmpty;
+      this.shieldBar.classList.toggle('empty', shieldEmpty);
+    }
+    const frags = String(local.frags);
+    if (c.frags !== frags) {
+      c.frags = frags;
+      this.refs.fragCount.textContent = frags;
+    }
+    const plasmas = String(local.plasmas);
+    if (c.plasmas !== plasmas) {
+      c.plasmas = plasmas;
+      this.refs.plasmaCount.textContent = plasmas;
+    }
+    const bubble = local.equipment ? '1' : '0';
+    if (c.bubble !== bubble) {
+      c.bubble = bubble;
+      this.refs.bubbleCount.textContent = bubble;
+    }
+    const fragEmpty = local.frags <= 0;
+    if (c.fragEmpty !== fragEmpty) {
+      c.fragEmpty = fragEmpty;
+      this.fragItem.classList.toggle('empty', fragEmpty);
+    }
+    const plasmaEmpty = local.plasmas <= 0;
+    if (c.plasmaEmpty !== plasmaEmpty) {
+      c.plasmaEmpty = plasmaEmpty;
+      this.plasmaItem.classList.toggle('empty', plasmaEmpty);
+    }
+    const bubbleEmpty = !local.equipment;
+    if (c.bubbleEmpty !== bubbleEmpty) {
+      c.bubbleEmpty = bubbleEmpty;
+      this.bubbleItem.classList.toggle('empty', bubbleEmpty);
+    }
+    if (c.infected !== local.infected) {
+      c.infected = local.infected;
+      this.root.classList.toggle('infected-local', local.infected);
+    }
+    if (c.localColor !== local.color) {
+      c.localColor = local.color;
+      this.root.style.setProperty('--local-color', local.color);
+    }
   }
 
   private updateWeaponPanel(snapshot: GameSnapshot, local: PlayerSnapshot | null, serverNow: number): void {
     if (!local) return;
-    const hasObjective = Boolean(local.hasBall || local.hasFlag);
-    const panel = this.root.querySelector('.bu-weapon-panel') as HTMLElement;
-    panel.classList.toggle('locked', hasObjective);
-    this.refs.lockedNote.textContent = local.hasBall ? 'ODDBALL CARRIER — WEAPONS LOCKED' : 'FLAG CARRIER — WEAPONS LOCKED';
+    const c = this.topCache;
+    const panel = this.weaponPanel;
+    const locked = Boolean(local.hasBall || local.hasFlag);
+    if (c.weaponLocked !== locked) {
+      c.weaponLocked = locked;
+      panel.classList.toggle('locked', locked);
+    }
+    const lockedNote = local.hasBall ? 'ODDBALL CARRIER — WEAPONS LOCKED' : 'FLAG CARRIER — WEAPONS LOCKED';
+    if (c.lockedNote !== lockedNote) {
+      c.lockedNote = lockedNote;
+      this.refs.lockedNote.textContent = lockedNote;
+    }
     const w = WEAPONS[local.weapon];
-    this.refs.weaponRole.textContent = w.role.toUpperCase();
-    this.refs.weaponName.textContent = w.name.toUpperCase();
-    this.refs.ammoCur.textContent = w.id === 'voidblade' ? '∞' : String(local.ammo);
-    this.refs.ammoMax.textContent = w.id === 'voidblade' ? 'MELEE' : `/ ${w.magazine}`;
-    panel.style.setProperty('--weapon-color', HUD_WEAPON_ACCENT);
-    panel.classList.toggle('low-ammo', w.id !== 'voidblade' && local.ammo <= Math.max(1, Math.floor(w.magazine * 0.2)));
-    const sec = WEAPONS[local.secondary];
-    this.refs.slotPrimary.innerHTML = '';
-    this.refs.slotPrimary.append(this.kbdNode('1'), this.textNode(w.shortName));
-    this.refs.slotPrimary.classList.add('active');
-    this.refs.slotSecondary.innerHTML = '';
-    this.refs.slotSecondary.append(this.kbdNode('2'), this.textNode(sec.shortName));
-    this.refs.slotSecondary.classList.remove('active');
+    if (c.weaponId !== local.weapon) {
+      c.weaponId = local.weapon;
+      // A weapon swap restarts the reload view even if no non-reloading snapshot arrived.
+      c.reloadPct = -1;
+      c.reloadTenths = -1;
+    }
+    const role = w.role.toUpperCase();
+    if (c.weaponRole !== role) {
+      c.weaponRole = role;
+      this.refs.weaponRole.textContent = role;
+    }
+    const weaponName = w.name.toUpperCase();
+    if (c.weaponName !== weaponName) {
+      c.weaponName = weaponName;
+      this.refs.weaponName.textContent = weaponName;
+    }
+    const ammoCur = w.id === 'voidblade' ? '∞' : String(local.ammo);
+    if (c.ammoCur !== ammoCur) {
+      c.ammoCur = ammoCur;
+      this.refs.ammoCur.textContent = ammoCur;
+    }
+    const ammoMax = w.id === 'voidblade' ? 'MELEE' : `/ ${w.magazine}`;
+    if (c.ammoMax !== ammoMax) {
+      c.ammoMax = ammoMax;
+      this.refs.ammoMax.textContent = ammoMax;
+    }
+    const lowAmmo = w.id !== 'voidblade' && local.ammo <= Math.max(1, Math.floor(w.magazine * 0.2));
+    if (c.weaponLowAmmo !== lowAmmo) {
+      c.weaponLowAmmo = lowAmmo;
+      panel.classList.toggle('low-ammo', lowAmmo);
+    }
+    if (!c.slotActive) {
+      c.slotActive = true;
+      this.refs.slotPrimary.classList.add('active');
+      this.refs.slotSecondary.classList.remove('active');
+    }
+    const primaryName = w.shortName;
+    if (c.primaryName !== primaryName) {
+      c.primaryName = primaryName;
+      this.slotPrimaryName.textContent = primaryName;
+    }
+    const secondaryName = WEAPONS[local.secondary].shortName;
+    if (c.secondaryName !== secondaryName) {
+      c.secondaryName = secondaryName;
+      this.slotSecondaryName.textContent = secondaryName;
+    }
     // Reload progress updated live, but reset label here.
     if (!local.reloading) {
-      this.refs.reloadFill.style.width = '0%';
-      this.refs.reloadLabel.textContent = '';
+      if (c.reloadWidth !== '0%') {
+        c.reloadWidth = '0%';
+        this.refs.reloadFill.style.width = '0%';
+      }
+      if (c.reloadLabel !== '') {
+        c.reloadLabel = '';
+        this.refs.reloadLabel.textContent = '';
+      }
+      c.reloadPct = -1;
+      c.reloadTenths = -1;
     }
     void snapshot;
     void serverNow;
   }
 
-  private kbdNode(text: string): HTMLElement {
-    const k = document.createElement('kbd');
-    k.textContent = text;
-    return k;
-  }
-
-  private textNode(text: string): HTMLElement {
-    const b = document.createElement('b');
-    b.textContent = text;
-    return b;
-  }
-
   private updateRespawn(snapshot: GameSnapshot, local: PlayerSnapshot | null, serverNow: number): void {
+    const c = this.topCache;
     const show = Boolean(local && !local.alive && snapshot.phase === 'playing' && !this.resultsActive);
-    this.refs.respawn.classList.toggle('show', show);
+    if (c.respawnShown !== show) {
+      c.respawnShown = show;
+      this.refs.respawn.classList.toggle('show', show);
+    }
     if (!show) {
       this.lastRespawnNum = -1;
       return;
     }
     if (!local) return;
+    let kicker: string;
+    let sub: string;
     if (snapshot.mode === 'infection' && local.team === 'alpha') {
-      this.refs.respawnKicker.textContent = 'INFECTED';
-      this.refs.respawnSub.textContent = 'CONVERSION INBOUND · YOU WILL JOIN THE HORDE';
+      kicker = 'INFECTED';
+      sub = 'CONVERSION INBOUND · YOU WILL JOIN THE HORDE';
     } else if (snapshot.mode === 'infection' && local.infected) {
-      this.refs.respawnKicker.textContent = 'REDEPLOYING';
-      this.refs.respawnSub.textContent = 'INFECTED LOADOUT · TACTICAL KNIFE · UNSTOPPABLE';
+      kicker = 'REDEPLOYING';
+      sub = 'INFECTED LOADOUT · TACTICAL KNIFE · UNSTOPPABLE';
     } else {
-      this.refs.respawnKicker.textContent = 'REDEPLOYING';
+      kicker = 'REDEPLOYING';
       const w1 = WEAPONS[local.weapon];
-      this.refs.respawnSub.textContent = `${w1.shortName} LOADOUT · BUBBLE SHIELD READY · AUTO-DEPLOY`;
+      sub = `${w1.shortName} LOADOUT · BUBBLE SHIELD READY · AUTO-DEPLOY`;
+    }
+    if (c.respawnKicker !== kicker) {
+      c.respawnKicker = kicker;
+      this.refs.respawnKicker.textContent = kicker;
+    }
+    if (c.respawnSub !== sub) {
+      c.respawnSub = sub;
+      this.refs.respawnSub.textContent = sub;
     }
     const num = Math.max(0, Math.ceil(((local.respawnAt ?? serverNow + 1000) - serverNow) / 1000));
     if (num !== this.lastRespawnNum) {
@@ -900,8 +1266,7 @@ export class Hud {
   }
 
   hitmarker(kind: 'hit' | 'shield' | 'head' | 'kill'): void {
-    const hm = this.root.querySelector('.bu-hitmarker') as HTMLElement;
-    hm.className = `bu-hitmarker show ${kind}`;
+    this.hitmarkerEl.className = `bu-hitmarker show ${kind}`;
     this.hitmarkerUntil = performance.now() + (kind === 'kill' ? 320 : 170);
   }
 
@@ -932,6 +1297,7 @@ export class Hud {
     const snap = this.lastSnapshot;
     const local = this.local;
     const root = this.root;
+    const c = this.topCache;
 
     // Tactical compass: yaw 0 looks toward -Z (north), clockwise bearing increases to the right.
     const rawBearing = (((-info.localYaw * 180) / Math.PI) % 360 + 360) % 360;
@@ -963,12 +1329,19 @@ export class Hud {
         this.lastTimerText = tt;
         this.refs.timer.textContent = tt;
       }
-      this.refs.timer.classList.toggle('urgent', snap.phase === 'playing' && secs <= 30);
+      const timerUrgent = snap.phase === 'playing' && secs <= 30;
+      if (timerUrgent !== c.timerUrgent) {
+        c.timerUrgent = timerUrgent;
+        this.refs.timer.classList.toggle('urgent', timerUrgent);
+      }
 
       // Respawn countdown seconds.
       if (local && !local.alive && snap.phase === 'playing') {
         const el = this.refs.respawn;
-        if (!el.classList.contains('show')) el.classList.add('show');
+        if (!c.respawnShown) {
+          c.respawnShown = true;
+          el.classList.add('show');
+        }
         const num = Math.max(0, Math.ceil(((local.respawnAt ?? info.serverNow + 1000) - info.serverNow) / 1000));
         if (num !== this.lastRespawnNum) {
           this.lastRespawnNum = num;
@@ -988,11 +1361,17 @@ export class Hud {
         const rf = dx * forwardX + dz * forwardZ;
         const rr = dx * rightX + dz * rightZ;
         const angle = Math.atan2(rr, rf);
-        this.refs.objArrow.style.transform = `rotate(${angle}rad)`;
+        if (Math.abs(angle - c.objArrowAngle) > 0.0005) {
+          c.objArrowAngle = angle;
+          this.refs.objArrow.style.transform = `rotate(${angle}rad)`;
+        }
         let label = `${Math.round(dist)}M`;
         if (snap.mode === 'koth' && snap.hill && dist <= snap.hill.radius) label = 'IN HILL';
         if (snap.mode === 'ctf' && local.hasFlag) label = 'BASE';
-        this.refs.objDist.textContent = label;
+        if (label !== c.objDist) {
+          c.objDist = label;
+          this.refs.objDist.textContent = label;
+        }
       }
 
       // Weapon reload progress.
@@ -1001,40 +1380,112 @@ export class Hud {
           const w = WEAPONS[local.weapon];
           const remain = Math.max(0, local.reloadEnd - info.serverNow);
           const pct = Math.max(0, Math.min(1, 1 - remain / (w.reloadTime * 1000)));
-          this.refs.reloadFill.style.width = `${pct * 100}%`;
-          this.refs.reloadLabel.textContent = `RELOADING ${Math.max(0, remain / 1000).toFixed(1)}s`;
+          const pctInt = Math.round(pct * 100);
+          if (pctInt !== c.reloadPct) {
+            c.reloadPct = pctInt;
+            c.reloadWidth = `${pctInt}%`;
+            this.refs.reloadFill.style.width = c.reloadWidth;
+          }
+          const tenths = Math.max(0, Math.ceil(remain / 100));
+          if (tenths !== c.reloadTenths) {
+            c.reloadTenths = tenths;
+            const label = `RELOADING ${(tenths / 10).toFixed(1)}s`;
+            c.reloadLabel = label;
+            this.refs.reloadLabel.textContent = label;
+          }
         } else {
-          this.refs.reloadFill.style.width = '0%';
-          if (this.refs.reloadLabel.textContent) this.refs.reloadLabel.textContent = '';
+          if (c.reloadWidth !== '0%') {
+            c.reloadWidth = '0%';
+            this.refs.reloadFill.style.width = '0%';
+          }
+          if (c.reloadLabel !== '') {
+            c.reloadLabel = '';
+            this.refs.reloadLabel.textContent = '';
+          }
+          c.reloadPct = -1;
+          c.reloadTenths = -1;
         }
       }
 
       // Vehicle HUD.
       if (local?.vehicleId) {
-        this.refs.vehSpeed.textContent = String(Math.round(Math.abs(info.vehicleSpeed) * 3.6));
+        const speed = Math.round(Math.abs(info.vehicleSpeed) * 3.6);
+        if (speed !== c.vehSpeed) {
+          c.vehSpeed = speed;
+          this.refs.vehSpeed.textContent = String(speed);
+        }
         const hp = Math.max(0, Math.min(1, info.vehicleHealth / Math.max(1, info.vehicleMaxHealth)));
-        this.refs.vehHullFill.style.width = `${hp * 100}%`;
-        this.refs.vehHullNum.textContent = String(Math.max(0, Math.ceil(info.vehicleHealth)));
-        this.refs.vehHullFill.classList.toggle('low', hp < 0.32);
-        this.refs.vehBoostFill.style.width = `${Math.max(0, Math.min(1, info.vehicleBoost)) * 100}%`;
+        const hpTenths = Math.round(hp * 1000) / 10;
+        if (hpTenths !== c.vehHullPct) {
+          c.vehHullPct = hpTenths;
+          this.refs.vehHullFill.style.width = `${hpTenths}%`;
+        }
+        const hull = Math.max(0, Math.ceil(info.vehicleHealth));
+        if (hull !== c.vehHullNum) {
+          c.vehHullNum = hull;
+          this.refs.vehHullNum.textContent = String(hull);
+        }
+        const hullLow = hp < 0.32;
+        if (hullLow !== c.vehHullLow) {
+          c.vehHullLow = hullLow;
+          this.refs.vehHullFill.classList.toggle('low', hullLow);
+        }
+        const boostTenths = Math.round(Math.max(0, Math.min(1, info.vehicleBoost)) * 1000) / 10;
+        if (boostTenths !== c.vehBoostPct) {
+          c.vehBoostPct = boostTenths;
+          this.refs.vehBoostFill.style.width = `${boostTenths}%`;
+        }
       }
 
       // Damage indicators, objective icon visibility, low health, vehicle mode.
-      root.classList.toggle('low-health', Boolean(local && local.alive && local.health <= 28));
+      const lowHealth = Boolean(local && local.alive && local.health <= 28);
+      if (lowHealth !== c.lowHealth) {
+        c.lowHealth = lowHealth;
+        root.classList.toggle('low-health', lowHealth);
+      }
       const canZoomView = Boolean(local && local.alive && info.zoomed && snap.phase === 'playing' && !this.resultsActive && info.inVehicle === false);
       const scoped = Boolean(canZoomView && local && local.weapon === 'sniper' && !local.vehicleId);
-      root.classList.toggle('scoped', scoped);
-      root.classList.toggle('ads', Boolean(canZoomView && local && local.weapon !== 'sniper' && !local.vehicleId));
-      root.classList.toggle('dead-local', Boolean(local && !local.alive));
-      root.classList.toggle('ball-carrier', Boolean(local?.hasBall));
-      root.classList.toggle('flag-carrier', Boolean(local?.hasFlag));
+      if (scoped !== c.scoped) {
+        c.scoped = scoped;
+        root.classList.toggle('scoped', scoped);
+      }
+      const ads = Boolean(canZoomView && local && local.weapon !== 'sniper' && !local.vehicleId);
+      if (ads !== c.ads) {
+        c.ads = ads;
+        root.classList.toggle('ads', Boolean(canZoomView && local && local.weapon !== 'sniper' && !local.vehicleId));
+      }
+      const deadLocal = Boolean(local && !local.alive);
+      if (deadLocal !== c.deadLocal) {
+        c.deadLocal = deadLocal;
+        root.classList.toggle('dead-local', deadLocal);
+      }
+      const ballCarrier = Boolean(local?.hasBall);
+      if (ballCarrier !== c.ballCarrier) {
+        c.ballCarrier = ballCarrier;
+        root.classList.toggle('ball-carrier', ballCarrier);
+      }
+      const flagCarrier = Boolean(local?.hasFlag);
+      if (flagCarrier !== c.flagCarrier) {
+        c.flagCarrier = flagCarrier;
+        root.classList.toggle('flag-carrier', flagCarrier);
+      }
 
-      // Crosshair gap/bloom.
-      const gap = 7 + info.bloom * 11;
-      root.style.setProperty('--ch-gap', `${gap.toFixed(1)}px`);
+      // Crosshair gap/bloom (set on the crosshair only, never the whole HUD root).
+      const gapTenths = Math.round((7 + info.bloom * 11) * 10);
+      if (gapTenths !== c.crosshairGapTenths) {
+        c.crosshairGapTenths = gapTenths;
+        this.refs.crosshair.style.setProperty('--ch-gap', `${(gapTenths / 10).toFixed(1)}px`);
+      }
       const chOpacity = local?.alive && (local.vehicleId || local.weapon !== 'voidblade') ? '1' : '0';
-      root.style.setProperty('--ch-opacity', chOpacity);
-      this.refs.vehiclePrompt.classList.toggle('show', Boolean(info.nearVehicle) && !local?.vehicleId && snap.phase === 'playing' && !this.resultsActive);
+      if (chOpacity !== c.crosshairOpacity) {
+        c.crosshairOpacity = chOpacity;
+        this.refs.crosshair.style.setProperty('--ch-opacity', chOpacity);
+      }
+      const vehiclePrompt = Boolean(info.nearVehicle) && !local?.vehicleId && snap.phase === 'playing' && !this.resultsActive;
+      if (vehiclePrompt !== c.vehiclePrompt) {
+        c.vehiclePrompt = vehiclePrompt;
+        this.refs.vehiclePrompt.classList.toggle('show', vehiclePrompt);
+      }
     }
 
     // FPS.
@@ -1049,18 +1500,25 @@ export class Hud {
     // Hitmarker expiry.
     if (this.hitmarkerUntil > 0 && now > this.hitmarkerUntil) {
       this.hitmarkerUntil = 0;
-      const hm = this.root.querySelector('.bu-hitmarker') as HTMLElement;
-      hm.className = 'bu-hitmarker';
+      this.hitmarkerEl.className = 'bu-hitmarker';
     }
-    root.querySelector('.bu-fx-vignette.damage')?.classList.toggle('show', now < this.damageFlashUntil);
-    root.querySelector('.bu-shieldbreak-flash')?.classList.toggle('show', now < this.shieldFlashUntil);
+    const damageFlash = now < this.damageFlashUntil;
+    if (damageFlash !== c.damageFlash) {
+      c.damageFlash = damageFlash;
+      this.damageVignette.classList.toggle('show', damageFlash);
+    }
+    const shieldFlash = now < this.shieldFlashUntil;
+    if (shieldFlash !== c.shieldFlash) {
+      c.shieldFlash = shieldFlash;
+      this.shieldBreakFlash.classList.toggle('show', shieldFlash);
+    }
     if (this.lockMsgUntil > 0 && now > this.lockMsgUntil) {
       this.lockMsgUntil = 0;
       this.refs.lockMsg.classList.remove('show');
     }
     if (this.toastUntil > 0 && now > this.toastUntil) {
       this.toastUntil = 0;
-      this.root.querySelector('.bu-toast')?.classList.remove('show');
+      this.toastEl?.classList.remove('show');
     }
     if (this.controlsHintUntil > 0 && now > this.controlsHintUntil) {
       this.controlsHintUntil = 0;
@@ -1073,7 +1531,8 @@ export class Hud {
       if (now > it.until) {
         it.el.remove();
         this.killfeedItems.splice(i, 1);
-      } else if (now > it.until - 500) {
+      } else if (!it.faded && now > it.until - 500) {
+        it.faded = true;
         it.el.classList.add('fade');
       }
     }
@@ -1082,7 +1541,8 @@ export class Hud {
       if (now > it.until) {
         it.el.remove();
         this.medalItems.splice(i, 1);
-      } else if (now > it.until - 400) {
+      } else if (!it.faded && now > it.until - 400) {
+        it.faded = true;
         it.el.classList.add('fade');
       }
     }
@@ -1091,7 +1551,8 @@ export class Hud {
       if (now > it.until) {
         it.el.remove();
         this.popupItems.splice(i, 1);
-      } else if (now > it.until - 350) {
+      } else if (!it.faded && now > it.until - 350) {
+        it.faded = true;
         it.el.classList.add('fade');
       }
     }
@@ -1113,8 +1574,10 @@ export class Hud {
         a.className = `bu-announce tone-${next.tone}`;
         void a.offsetWidth;
         a.classList.add('show');
+        c.announceShown = true;
         this.announceBusyUntil = now + next.dur;
-      } else if (this.refs.announce.classList.contains('show')) {
+      } else if (c.announceShown) {
+        c.announceShown = false;
         this.refs.announce.classList.remove('show');
       }
     }
@@ -1131,47 +1594,87 @@ export class Hud {
   // Motion tracker
   // -------------------------------------------------------------------------
 
+  private radarProject(localX: number, localZ: number, cosY: number, sinY: number, x: number, z: number): void {
+    const dx = x - localX;
+    const dz = z - localZ;
+    const rx = dx * cosY - dz * sinY;
+    const rf = -dx * sinY - dz * cosY;
+    const pt = this.radarPoint;
+    pt.x = RADAR_CENTER + rx * RADAR_SCALE;
+    pt.y = RADAR_CENTER - rf * RADAR_SCALE;
+    pt.dist = Math.hypot(dx, dz);
+  }
+
+  private drawRadarMarker(
+    ctx: CanvasRenderingContext2D,
+    localX: number,
+    localZ: number,
+    cosY: number,
+    sinY: number,
+    x: number,
+    z: number,
+    color: string,
+    filled: boolean,
+  ): void {
+    this.radarProject(localX, localZ, cosY, sinY, x, z);
+    const pt = this.radarPoint;
+    let px = pt.x - RADAR_CENTER;
+    let py = pt.y - RADAR_CENTER;
+    const len = Math.hypot(px, py);
+    const maxLen = RADAR_RADIUS - 9;
+    if (len > maxLen) {
+      px = (px / len) * maxLen;
+      py = (py / len) * maxLen;
+    }
+    ctx.save();
+    ctx.translate(RADAR_CENTER + px, RADAR_CENTER + py);
+    ctx.rotate(Math.PI / 4);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = filled ? color : 'rgba(0,0,0,0)';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(-4, -4, 8, 8);
+    ctx.strokeRect(-4, -4, 8, 8);
+    ctx.restore();
+  }
+
   private drawRadar(snap: GameSnapshot, local: PlayerSnapshot, info: HudLiveInfo, now: number): void {
     const canvas = this.refs.radar as HTMLCanvasElement;
-    const ctx = canvas.getContext('2d');
+    if (!this.radarCtx) this.radarCtx = canvas.getContext('2d');
+    const ctx = this.radarCtx;
     if (!ctx) return;
-    const S = 180;
-    const cx = S / 2;
-    const cy = S / 2;
-    const R = 80;
-    const range = 22;
-    const scale = R / range;
+    const cx = RADAR_CENTER;
+    const cy = RADAR_CENTER;
+    const R = RADAR_RADIUS;
+    const range = RADAR_RANGE;
     const yaw = info.localYaw;
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
-    const project = (x: number, z: number) => {
-      const dx = x - local.x;
-      const dz = z - local.z;
-      const rx = dx * cosY - dz * sinY;
-      const rf = -dx * sinY - dz * cosY;
-      return { x: cx + rx * scale, y: cy - rf * scale, rx, rf, dist: Math.hypot(dx, dz) };
-    };
+    const pt = this.radarPoint;
 
-    ctx.clearRect(0, 0, S, S);
+    ctx.clearRect(0, 0, RADAR_SIZE, RADAR_SIZE);
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
     ctx.clip();
 
-    // Backdrop.
-    const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
-    bg.addColorStop(0, 'rgba(30, 31, 29, 0.88)');
-    bg.addColorStop(0.7, 'rgba(17, 19, 18, 0.9)');
-    bg.addColorStop(1, 'rgba(6, 7, 7, 0.94)');
+    // Backdrop: the radial gradient is built once and reused every radar draw.
+    let bg = this.radarGradient;
+    if (!bg) {
+      bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+      bg.addColorStop(0, 'rgba(30, 31, 29, 0.88)');
+      bg.addColorStop(0.7, 'rgba(17, 19, 18, 0.9)');
+      bg.addColorStop(1, 'rgba(6, 7, 7, 0.94)');
+      this.radarGradient = bg;
+    }
     ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, S, S);
+    ctx.fillRect(0, 0, RADAR_SIZE, RADAR_SIZE);
 
     // Range rings.
     ctx.strokeStyle = 'rgba(214, 196, 164, 0.17)';
     ctx.lineWidth = 1;
-    for (const rr of [0.33, 0.66, 1]) {
+    for (let i = 0; i < RADAR_RINGS.length; i++) {
       ctx.beginPath();
-      ctx.arc(cx, cy, R * rr, 0, Math.PI * 2);
+      ctx.arc(cx, cy, R * RADAR_RINGS[i], 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.beginPath();
@@ -1196,43 +1699,30 @@ export class Hud {
     ctx.stroke();
 
     // Objective markers.
-    const drawMarker = (x: number, z: number, color: string, filled: boolean) => {
-      const p = project(x, z);
-      let px = p.x - cx;
-      let py = p.y - cy;
-      const len = Math.hypot(px, py);
-      const maxLen = R - 9;
-      if (len > maxLen) {
-        px = (px / len) * maxLen;
-        py = (py / len) * maxLen;
-      }
-      ctx.save();
-      ctx.translate(cx + px, cy + py);
-      ctx.rotate(Math.PI / 4);
-      ctx.strokeStyle = color;
-      ctx.fillStyle = filled ? color : 'rgba(0,0,0,0)';
-      ctx.lineWidth = 1.6;
-      ctx.fillRect(-4, -4, 8, 8);
-      ctx.strokeRect(-4, -4, 8, 8);
-      ctx.restore();
-    };
     if (snap.mode === 'ctf' && snap.flags) {
-      for (const t of ['alpha', 'bravo'] as Team[]) {
+      for (let i = 0; i < ROSTER_TEAMS.length; i++) {
+        const t = ROSTER_TEAMS[i];
         const f = snap.flags[t];
         const col = t === 'alpha' ? this.attackColor : this.defendColor;
-        if (!(local.team === t && f.state === 'carried' && f.carrier === local.id)) drawMarker(f.x, f.z, col, f.state === 'carried');
+        if (!(local.team === t && f.state === 'carried' && f.carrier === local.id)) {
+          this.drawRadarMarker(ctx, local.x, local.z, cosY, sinY, f.x, f.z, col, f.state === 'carried');
+        }
       }
     }
-    if (snap.mode === 'oddball' && snap.ball && !(snap.ball.carrier === local.id)) drawMarker(snap.ball.x, snap.ball.z, '#c0a0ad', snap.ball.state === 'carried');
-    if (snap.mode === 'koth' && snap.hill) drawMarker(snap.hill.x, snap.hill.z, '#d6b37a', true);
+    if (snap.mode === 'oddball' && snap.ball && !(snap.ball.carrier === local.id)) {
+      this.drawRadarMarker(ctx, local.x, local.z, cosY, sinY, snap.ball.x, snap.ball.z, '#c0a0ad', snap.ball.state === 'carried');
+    }
+    if (snap.mode === 'koth' && snap.hill) {
+      this.drawRadarMarker(ctx, local.x, local.z, cosY, sinY, snap.hill.x, snap.hill.z, '#d6b37a', true);
+    }
 
     // Vehicle markers: rendered on the radar rim when out of range so a Raider is
     // easy to find on the larger arenas.
     for (const v of snap.vehicles) {
       if (v.destroyedAt !== null) continue;
-      const pr = project(v.x, v.z);
-      let vx = pr.x - cx;
-      let vy = pr.y - cy;
+      this.radarProject(local.x, local.z, cosY, sinY, v.x, v.z);
+      let vx = pt.x - cx;
+      let vy = pt.y - cy;
       const vlen = Math.hypot(vx, vy);
       const vmax = R - 5;
       if (vlen > vmax) {
@@ -1258,27 +1748,33 @@ export class Hud {
     // Players.
     for (const p of snap.players) {
       if (p.id === local.id || !p.alive) continue;
-      const pr = project(p.x, p.z);
-      if (pr.dist > range) continue;
+      this.radarProject(local.x, local.z, cosY, sinY, p.x, p.z);
+      if (pt.dist > range) continue;
       const enemy = p.team !== local.team;
       if (enemy) {
         const speed = Math.hypot(p.vx, p.vz);
         const revealed = (info.revealed.get(p.id) ?? 0) > info.serverNow;
-        const visible = pr.dist < 6 || speed > 2.4 || info.serverNow - p.lastShotAt < 1600 || revealed;
+        const visible = pt.dist < 6 || speed > 2.4 || info.serverNow - p.lastShotAt < 1600 || revealed;
         if (!visible) continue;
       }
       const col = enemy ? '#d66a54' : '#9dbcc8';
       const size = enemy ? 4.4 : 3.2;
+      const px = pt.x;
+      const py = pt.y;
+      // A cheap halo arc replaces per-dot shadow blur work in the 2D canvas.
+      if (enemy) {
+        ctx.beginPath();
+        ctx.arc(px, py, size + 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(214, 106, 84, 0.22)';
+        ctx.fill();
+      }
       ctx.beginPath();
-      ctx.arc(pr.x, pr.y, size, 0, Math.PI * 2);
+      ctx.arc(px, py, size, 0, Math.PI * 2);
       ctx.fillStyle = col;
-      ctx.shadowColor = col;
-      ctx.shadowBlur = enemy ? 9 : 5;
       ctx.fill();
-      ctx.shadowBlur = 0;
       if (p.hasBall || p.hasFlag) {
         ctx.beginPath();
-        ctx.arc(pr.x, pr.y, size + 3.5, 0, Math.PI * 2);
+        ctx.arc(px, py, size + 3.5, 0, Math.PI * 2);
         ctx.strokeStyle = p.hasBall ? '#c0a0ad' : '#d6b37a';
         ctx.lineWidth = 1.6;
         ctx.stroke();
@@ -1319,6 +1815,9 @@ export class Hud {
     this.medalItems = [];
     this.popupItems = [];
     this.dmgItems = [];
+    this.toastEl = null;
+    this.radarCtx = null;
+    this.radarGradient = null;
   }
 }
 

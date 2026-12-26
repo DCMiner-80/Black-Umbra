@@ -181,12 +181,12 @@ export function SettingsModal({
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const hasDevKey = settings.developerKey.trim().length > 0;
   const devStatusText = devStatus.unlocked && devStatus.enabled
-    ? 'Server verified — god mode active'
+    ? 'Server verified — Developer Mode active'
     : devStatus.unlocked
       ? 'Server verified — toggle to enable'
       : hasDevKey
         ? (devStatus.attempted ? 'Developer access locked — key not accepted' : 'Checking developer key with the server…')
-        : 'Set DEVELOPER_GOD_KEY on the server to unlock';
+        : 'Set DEVELOPER_MODE_KEY on the server to unlock';
   const devStatusColor = devStatus.unlocked
     ? (devStatus.enabled ? '#8be28b' : '#e8c56a')
     : hasDevKey ? '#ff8a7a' : 'rgba(225, 235, 240, 0.65)';
@@ -377,19 +377,19 @@ export function SettingsModal({
                 maxLength={128}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="Server DEVELOPER_GOD_KEY"
+                placeholder="Server DEVELOPER_MODE_KEY"
                 aria-label="Developer key"
                 onChange={(e) => set('developerKey', e.target.value.slice(0, 128))}
                 onKeyDown={(e) => e.stopPropagation()}
               />
               <span className="toggle-hint">
-                Test-only access. The server checks the key against its DEVELOPER_GOD_KEY value.
+                Test-only access. The server checks the key against its DEVELOPER_MODE_KEY value.
               </span>
             </label>
             <Toggle
-              checked={settings.godMode}
-              onChange={(v) => set('godMode', v)}
-              label="God Mode (testing only)"
+              checked={settings.developerMode}
+              onChange={(v) => set('developerMode', v)}
+              label="Developer Mode (testing only)"
               hint="Blocks all damage for you, including vehicles. Other players are not affected."
             />
             <p className="settings-note" style={{ color: devStatusColor, margin: 0 }} role="status">
@@ -398,7 +398,7 @@ export function SettingsModal({
           </div>
         </section>
       </div>
-      <p className="settings-note">Changes save automatically. Gameplay and video settings apply the next time you deploy. Developer god mode applies immediately.</p>
+      <p className="settings-note">Changes save automatically. Gameplay and video settings apply the next time you deploy. Developer Mode applies immediately.</p>
     </Modal>
   );
 }

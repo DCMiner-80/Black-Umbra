@@ -104,7 +104,7 @@ export function loadSettings(): GameSettings {
     pushToTalk: bool(raw.pushToTalk, DEFAULT_SETTINGS.pushToTalk),
     micGain: clampNumber(raw.micGain, 0, 2, DEFAULT_SETTINGS.micGain),
     developerKey: typeof raw.developerKey === 'string' ? raw.developerKey.slice(0, 128) : DEFAULT_SETTINGS.developerKey,
-    godMode: bool(raw.godMode, DEFAULT_SETTINGS.godMode),
+    developerMode: bool(raw.developerMode, DEFAULT_SETTINGS.developerMode),
   };
 }
 

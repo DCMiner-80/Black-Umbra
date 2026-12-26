@@ -551,7 +551,7 @@ class LightPool {
   private readonly slots: LightSlot[] = [];
   private cursor = 0;
 
-  constructor(parent: THREE.Object3D, count = 5) {
+  constructor(parent: THREE.Object3D, count = 2) {
     for (let i = 0; i < count; i++) {
       const light = new THREE.PointLight('#ffffff', 0, 9, 2);
       light.position.set(0, -50, 0);
@@ -739,6 +739,7 @@ export class FxSystem {
   private bubbles = new Map<string, BubbleView>();
   private projectiles = new Map<string, ProjectileView>();
   private projSeen = new Set<string>();
+  private bubbleSeen = new Set<string>();
   private time = 0;
   private serverOffset = 0;
   private cam: THREE.Camera | null = null;
@@ -750,7 +751,9 @@ export class FxSystem {
     this.smokePool = new SpritePool(this.root, this.tex.smoke, 220, THREE.NormalBlending, 7, 'fx-smoke');
     this.firePool = new SpritePool(this.root, this.tex.glow, 240, THREE.AdditiveBlending, 8, 'fx-fire');
     this.sparkPool = new SpritePool(this.root, this.tex.spark, 340, THREE.AdditiveBlending, 9, 'fx-sparks');
-    this.lightPool = new LightPool(this.root, 5);
+    // Two always-on point lights cover nearby muzzle/explosion flashes while keeping
+    // the per-fragment light loop smaller on every PBR material.
+    this.lightPool = new LightPool(this.root, 2);
     this.tracerGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 8, 1, true);
     this.ringGeo = new THREE.PlaneGeometry(1, 1);
   }
@@ -1583,11 +1586,10 @@ export class FxSystem {
     this.setServerOffset(serverOffset);
     const perf = performance.now();
 
-    // Bubbles.
-    this.projSeen.clear();
-    const bubbleIds = new Set<string>();
+    // Bubbles. Reuse a scratch Set and iterate the map directly instead of copying keys.
+    this.bubbleSeen.clear();
     for (const b of snapshot.bubbles) {
-      bubbleIds.add(b.id);
+      this.bubbleSeen.add(b.id);
       const view = this.bubbles.get(b.id);
       if (!view) {
         this.addBubble(b.id, b.ownerId, b.team, b.x, b.y, b.z, b.radius, b.expiresAt);
@@ -1598,14 +1600,12 @@ export class FxSystem {
         view.radius = b.radius;
       }
     }
-    for (const id of [...this.bubbles.keys()]) {
-      if (!bubbleIds.has(id)) {
-        const b = this.bubbles.get(id);
-        if (b && perf - b.lastSeen > 280) this.removeBubble(id);
-      }
+    for (const [id, b] of this.bubbles) {
+      if (!this.bubbleSeen.has(id) && perf - b.lastSeen > 280) this.removeBubble(id);
     }
 
     // Projectiles.
+    this.projSeen.clear();
     for (const p of snapshot.projectiles) {
       this.projSeen.add(p.id);
       let v = this.projectiles.get(p.id);
@@ -1622,7 +1622,7 @@ export class FxSystem {
         v.recvPerf = perf;
       }
     }
-    for (const id of [...this.projectiles.keys()]) {
+    for (const [id] of this.projectiles) {
       if (!this.projSeen.has(id)) this.removeProjectile(id);
     }
   }

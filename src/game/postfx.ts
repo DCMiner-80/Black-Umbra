@@ -168,7 +168,8 @@ const GRADE_SHADER = {
       // Lightweight screen-space glossy reflections: mirror the upper frame into
       // the darker, rougher lower frame with a soft horizontal blur and ripple.
       // This is composited before grading so bloom/contrast keep it grounded.
-      if (ssrStrength > 0.001) {
+      // floorMask is zero above this line, so skip the five reflection taps and pow calls there.
+      if (ssrStrength > 0.001 && baseUv.y > 0.5) {
         float ripple = sin(baseUv.x * 19.0 + time * 0.7) * 0.004 + sin(baseUv.y * 27.0 - time * 0.5) * 0.003;
         vec2 mUv = vec2(baseUv.x + ripple + center.x * 0.035, clamp(0.97 - baseUv.y * 0.86, 0.02, 0.98));
         vec3 refl = vec3(0.0);
@@ -265,6 +266,10 @@ const GRADE_SHADER = {
 interface GradeUniforms {
   [name: string]: THREE.IUniform;
 }
+
+// Bloom is a soft glow; rendering its 5-mip chain at half resolution saves most
+// of its fill cost with little visible difference after the final composite.
+const BLOOM_RENDER_SCALE = 0.5;
 
 /**
  * Cinematic post-processing chain: render -> bloom -> colour grade -> tone map
@@ -371,6 +376,13 @@ export class PostFX {
         TUNING_CONFIG.postfx.bloom.radius,
         TUNING_CONFIG.postfx.bloom.threshold,
       );
+      const baseBloomSetSize = bloomPass.setSize.bind(bloomPass);
+      bloomPass.setSize = (w: number, h: number) => {
+        baseBloomSetSize(
+          Math.max(1, Math.round(w * BLOOM_RENDER_SCALE)),
+          Math.max(1, Math.round(h * BLOOM_RENDER_SCALE)),
+        );
+      };
       composer.addPass(bloomPass);
 
       const gradePass = new ShaderPass(GRADE_SHADER);

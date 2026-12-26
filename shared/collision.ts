@@ -80,6 +80,7 @@ export function resolveCircleVsCollidersAtHeight(
   feetY: number,
   height: number,
   colliders: MapCollider[],
+  out?: CircleHit,
 ): CircleHit {
   let px = x;
   let pz = z;
@@ -116,6 +117,12 @@ export function resolveCircleVsCollidersAtHeight(
         else pz = maxZ + radius;
       }
     }
+  }
+  if (out) {
+    out.x = px;
+    out.z = pz;
+    out.hit = hit;
+    return out;
   }
   return { x: px, z: pz, hit };
 }

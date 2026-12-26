@@ -28,8 +28,6 @@
   --alpha-color: #4cc9f0;
   --bravo-color: #ff7b54;
   --local-color: #7df9ff;
-  --ch-gap: 7px;
-  --ch-opacity: 1;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -687,6 +685,8 @@
   pointer-events: none;
 }
 .bu-crosshair {
+  --ch-gap: 7px;
+  --ch-opacity: 1;
   position: absolute;
   top: 50%;
   left: 50%;
@@ -2098,8 +2098,8 @@
 .bu-popup.objective { color: #dbe5e8; border-bottom-color: var(--alpha-color); }
 .bu-popup.info { color: #edc6b9; border-bottom-color: #cf7b62; }
 
-/* Developer god badge (visible only while the server reports godMode). */
-.bu-god-badge {
+/* Developer Mode badge (visible only while the server reports developerMode). */
+.bu-dev-badge {
   position: absolute;
   left: 50%;
   bottom: 62px;
@@ -2120,10 +2120,10 @@
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
   pointer-events: none;
 }
-.bu-god-badge b { color: #f3c36e; font-weight: 700; }
-.bu-god-badge b::before { content: '\25C6'; margin-right: 5px; font-size: 9px; }
-.bu-god-badge span { font-size: 9.5px; font-weight: 600; letter-spacing: 0.1em; color: rgba(238, 220, 186, 0.76); }
-.bu-god-badge.show { display: inline-flex; }
+.bu-dev-badge b { color: #f3c36e; font-weight: 700; }
+.bu-dev-badge b::before { content: '\25C6'; margin-right: 5px; font-size: 9px; }
+.bu-dev-badge span { font-size: 9.5px; font-weight: 600; letter-spacing: 0.1em; color: rgba(238, 220, 186, 0.76); }
+.bu-dev-badge.show { display: inline-flex; }
 
 /* Bottom left: vitals and radar. */
 .bu-vitals {
@@ -2295,12 +2295,12 @@
 @media (max-width: 1180px) {
   .bu-compass { width: 380px; }
   /* Lift the badge above the bottom HUD so it cannot touch the vitals/radar panel on narrow screens. */
-  .bu-god-badge { bottom: 194px; }
+  .bu-dev-badge { bottom: 194px; }
 }
 @media (max-width: 940px) {
   .bu-compass { top: 78px; width: 380px; }
   .bu-objective { top: 122px; }
   .bu-killfeed { top: 168px; }
-  .bu-god-badge { bottom: 240px; }
+  .bu-dev-badge { bottom: 240px; }
 }
 

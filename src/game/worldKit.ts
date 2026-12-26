@@ -489,7 +489,8 @@ export class SkyDome {
       this.material,
     );
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -10;
+    // Draw after opaque world geometry so the depth test rejects covered sky pixels.
+    this.mesh.renderOrder = 10;
     this.mesh.name = 'sky';
   }
 

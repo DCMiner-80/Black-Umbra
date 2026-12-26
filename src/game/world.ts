@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MapCollider, MapDef, MapRampDef, MapTheme, Quality } from '../../shared/types';
 import { TextureKit } from './textures';
 import type { SurfaceKind } from './textures';
@@ -154,6 +155,38 @@ interface TexMatOpts {
   vertexColors?: boolean;
 }
 
+interface StaticBoxRecord {
+  mesh: THREE.Mesh;
+  material: THREE.Material;
+  ownsGeometry: boolean;
+}
+
+/** Stable key for geometries that can be merged without changing attributes. */
+function geometryBatchKey(geo: THREE.BufferGeometry): string {
+  const parts: string[] = [geo.index ? `i:${geo.index.array.constructor.name}` : 'i:none'];
+  for (const name of Object.keys(geo.attributes).sort()) {
+    const attr = geo.attributes[name] as THREE.BufferAttribute;
+    parts.push(`${name}:${attr.array.constructor.name}:${attr.itemSize}:${attr.normalized ? 1 : 0}`);
+  }
+  return parts.join('|');
+}
+
+/** Layout signature for moving-unit instancing so variants never copy another unit's geometry. */
+function groupLayoutSignature(meshes: THREE.Mesh[], inverse: THREE.Matrix4, scratch: THREE.Matrix4): string {
+  const parts: string[] = [`n:${meshes.length}`];
+  for (const mesh of meshes) {
+    mesh.updateWorldMatrix(true, false);
+    scratch.multiplyMatrices(inverse, mesh.matrixWorld);
+    const elements = scratch.elements;
+    const matrix: string[] = [];
+    for (let i = 0; i < 16; i++) matrix.push(String(Math.round(elements[i] * 1000) / 1000));
+    const position = mesh.geometry.attributes.position as THREE.BufferAttribute | undefined;
+    const index = mesh.geometry.index;
+    parts.push(`${position?.count ?? 0}:${index?.count ?? 0}:${matrix.join(',')}`);
+  }
+  return parts.join(';');
+}
+
 // ---------------------------------------------------------------------------
 // World
 // ---------------------------------------------------------------------------
@@ -186,6 +219,7 @@ export class World {
   private baseCascadeIntensity = 0;
   private baseBounceIntensity = 0;
   private pointLights: { light: THREE.PointLight; base: number; speed: number; phase: number }[] = [];
+  private staticBoxes: StaticBoxRecord[] = [];
 
   private spins: { obj: THREE.Object3D; axis: 'x' | 'y' | 'z'; speed: number }[] = [];
   private pulses: { mats: THREE.MeshStandardMaterial[]; base: number; amp: number; speed: number; phase: number }[] = [];
@@ -225,6 +259,9 @@ export class World {
   private tunnelLightPulse: { light: THREE.PointLight; base: number; speed: number; phase: number } | null = null;
 
   private _shipTarget = new THREE.Vector3();
+  private _instanceMatrix = new THREE.Matrix4();
+  private podInstanceBatches: { mesh: THREE.InstancedMesh; pivots: THREE.Object3D[]; bases: THREE.Matrix4[] }[] = [];
+  private shipInstanceBatches: { mesh: THREE.InstancedMesh; ships: THREE.Object3D[] }[] = [];
 
   constructor(scene: THREE.Scene, map: MapDef, quality: Quality) {
     this.scene = scene;
@@ -287,8 +324,9 @@ export class World {
     this.buildExterior();
     if (this.theme === 'canyon') this.buildShrine();
     this.buildAtmosphere();
-    this.volumetrics = new Volumetrics(this.root, this.theme, quality, this.map.halfSize);
     if (this.theme === 'citadel') this.buildDropships();
+    this.batchStaticBoxes();
+    this.volumetrics = new Volumetrics(this.root, this.theme, quality, this.map.halfSize);
     this.applyPbrTuning();
     this.unsubscribeTuning = onTuningChange((path) => {
       if (path.startsWith('pbr.') || path.startsWith('postfx.volumetricFog') || path.startsWith('postfx.volumetricFog.')) {
@@ -768,6 +806,7 @@ export class World {
       unit?: boolean;
     } = {},
   ): THREE.Mesh {
+    const owned = !opts.unit;
     const geo = opts.unit ? this.unitBox : boxWithWorldUV(w, h, d, opts.tile ?? 2.6);
     const mesh = new THREE.Mesh(geo, material);
     if (opts.unit) mesh.scale.set(w, h, d);
@@ -778,7 +817,600 @@ export class World {
     mesh.castShadow = opts.cast ?? false;
     mesh.receiveShadow = opts.receive ?? false;
     parent.add(mesh);
+    this.staticBoxes.push({ mesh, material, ownsGeometry: owned });
     return mesh;
+  }
+
+  /**
+   * Collapse completed static geometry into a small number of batches. Static
+   * boxes merge per material/shadow bucket, and static instanced meshes that
+   * share geometry and material fold into one instanced draw. Descendants of
+   * animated groups (spinning rings, swaying cable pods, ships) stay separate
+   * so their parent transforms keep animating them.
+   */
+  private batchStaticBoxes(): void {
+    this.root.updateMatrixWorld(true);
+    const dynamicRoots = new Set<THREE.Object3D>();
+    for (const s of this.spins) dynamicRoots.add(s.obj);
+    for (const s of this.swayers) dynamicRoots.add(s.pivot);
+    for (const b of this.bobbing) dynamicRoots.add(b.obj);
+    for (const s of this.ships) dynamicRoots.add(s.obj);
+    const isDynamic = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur && cur !== this.root) {
+        if (dynamicRoots.has(cur)) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+
+    interface BoxBucket {
+      material: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      renderOrder: number;
+      sources: THREE.BufferGeometry[];
+      owned: THREE.BufferGeometry[];
+      meshes: THREE.Mesh[];
+    }
+    const buckets = new Map<string, BoxBucket>();
+    for (const entry of this.staticBoxes) {
+      const mesh = entry.mesh;
+      if (!mesh.parent || isDynamic(mesh)) continue;
+      mesh.updateWorldMatrix(true, false);
+      const key = `${entry.material.uuid}:${mesh.castShadow ? 1 : 0}:${mesh.receiveShadow ? 1 : 0}:${mesh.renderOrder}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = {
+          material: entry.material,
+          castShadow: mesh.castShadow,
+          receiveShadow: mesh.receiveShadow,
+          renderOrder: mesh.renderOrder,
+          sources: [],
+          owned: [],
+          meshes: [],
+        };
+        buckets.set(key, bucket);
+      }
+      const source = mesh.geometry.clone();
+      source.applyMatrix4(mesh.matrixWorld);
+      bucket.sources.push(source);
+      if (entry.ownsGeometry) bucket.owned.push(mesh.geometry);
+      bucket.meshes.push(mesh);
+    }
+    for (const bucket of buckets.values()) {
+      let merged: THREE.BufferGeometry | null = null;
+      try {
+        merged = mergeGeometries(bucket.sources, false);
+      } catch {
+        merged = null;
+      }
+      if (!merged) {
+        for (const source of bucket.sources) source.dispose();
+        continue;
+      }
+      for (const source of bucket.sources) source.dispose();
+      for (const owned of bucket.owned) owned.dispose();
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      const batch = new THREE.Mesh(merged, bucket.material);
+      batch.name = 'static-world-batch';
+      batch.castShadow = bucket.castShadow;
+      batch.receiveShadow = bucket.receiveShadow;
+      batch.renderOrder = bucket.renderOrder;
+      batch.matrixAutoUpdate = false;
+      this.root.add(batch);
+      for (const mesh of bucket.meshes) mesh.removeFromParent();
+    }
+    this.staticBoxes.length = 0;
+
+    interface InstanceBucket {
+      geometry: THREE.BufferGeometry;
+      material: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      renderOrder: number;
+      meshes: THREE.InstancedMesh[];
+      total: number;
+    }
+    const instanceBuckets = new Map<string, InstanceBucket>();
+    this.root.traverse((obj) => {
+      const inst = obj as THREE.InstancedMesh;
+      if (!inst.isInstancedMesh || isDynamic(inst)) return;
+      if (Array.isArray(inst.material) || inst.count <= 0) return;
+      const key = `${inst.geometry.uuid}:${inst.material.uuid}:${inst.castShadow ? 1 : 0}:${inst.receiveShadow ? 1 : 0}:${inst.renderOrder}`;
+      let bucket = instanceBuckets.get(key);
+      if (!bucket) {
+        bucket = {
+          geometry: inst.geometry,
+          material: inst.material,
+          castShadow: inst.castShadow,
+          receiveShadow: inst.receiveShadow,
+          renderOrder: inst.renderOrder,
+          meshes: [],
+          total: 0,
+        };
+        instanceBuckets.set(key, bucket);
+      }
+      bucket.meshes.push(inst);
+      bucket.total += inst.count;
+    });
+    const local = new THREE.Matrix4();
+    for (const bucket of instanceBuckets.values()) {
+      if (bucket.meshes.length < 2) continue;
+      const combined = new THREE.InstancedMesh(bucket.geometry, bucket.material, bucket.total);
+      combined.name = 'static-instance-batch';
+      combined.castShadow = bucket.castShadow;
+      combined.receiveShadow = bucket.receiveShadow;
+      combined.renderOrder = bucket.renderOrder;
+      combined.frustumCulled = false;
+      let index = 0;
+      for (const mesh of bucket.meshes) {
+        mesh.updateWorldMatrix(true, false);
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, local);
+          local.premultiply(mesh.matrixWorld);
+          combined.setMatrixAt(index++, local);
+        }
+      }
+      combined.instanceMatrix.needsUpdate = true;
+      this.root.add(combined);
+      for (const mesh of bucket.meshes) {
+        mesh.removeFromParent();
+        mesh.dispose();
+      }
+    }
+
+    interface MeshBucket {
+      material: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      renderOrder: number;
+      meshes: THREE.Mesh[];
+    }
+    const meshBuckets = new Map<string, MeshBucket>();
+    this.root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || (mesh as unknown as THREE.InstancedMesh).isInstancedMesh) return;
+      if (mesh.name === 'static-world-batch' || Array.isArray(mesh.material)) return;
+      const mat = mesh.material;
+      if ((mat as THREE.ShaderMaterial).isShaderMaterial || mat.transparent || mat.depthWrite === false) return;
+      if (!mesh.geometry || !mesh.geometry.attributes.position || isDynamic(mesh)) return;
+      const attrs = Object.keys(mesh.geometry.attributes).sort().join(',');
+      const key = `${mat.uuid}:${mesh.castShadow ? 1 : 0}:${mesh.receiveShadow ? 1 : 0}:${mesh.renderOrder}:${mesh.geometry.index ? 1 : 0}:${attrs}`;
+      let bucket = meshBuckets.get(key);
+      if (!bucket) {
+        bucket = {
+          material: mat,
+          castShadow: mesh.castShadow,
+          receiveShadow: mesh.receiveShadow,
+          renderOrder: mesh.renderOrder,
+          meshes: [],
+        };
+        meshBuckets.set(key, bucket);
+      }
+      bucket.meshes.push(mesh);
+    });
+    const retired = new Set<THREE.BufferGeometry>();
+    for (const bucket of meshBuckets.values()) {
+      if (bucket.meshes.length < 2) continue;
+      const sources: THREE.BufferGeometry[] = [];
+      for (const mesh of bucket.meshes) {
+        mesh.updateWorldMatrix(true, false);
+        const source = mesh.geometry.clone();
+        source.applyMatrix4(mesh.matrixWorld);
+        sources.push(source);
+      }
+      let merged: THREE.BufferGeometry | null = null;
+      try {
+        merged = mergeGeometries(sources, false);
+      } catch {
+        merged = null;
+      }
+      if (!merged) {
+        for (const source of sources) source.dispose();
+        continue;
+      }
+      for (const source of sources) source.dispose();
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      const batch = new THREE.Mesh(merged, bucket.material);
+      batch.name = 'static-mesh-batch';
+      batch.castShadow = bucket.castShadow;
+      batch.receiveShadow = bucket.receiveShadow;
+      batch.renderOrder = bucket.renderOrder;
+      batch.matrixAutoUpdate = false;
+      this.root.add(batch);
+      for (const mesh of bucket.meshes) {
+        retired.add(mesh.geometry);
+        mesh.removeFromParent();
+      }
+    }
+    if (retired.size > 0) {
+      const live = new Set<THREE.BufferGeometry>();
+      this.root.traverse((obj) => {
+        const holder = obj as THREE.Mesh;
+        if (holder.isMesh && holder.geometry) live.add(holder.geometry);
+      });
+      for (const geo of retired) {
+        if (live.has(geo)) continue;
+        if (geo === this.unitBox || geo === this.unitPlane || geo === this.sphereGeo || geo === this.octaGeo || geo === this.chipGeo) continue;
+        geo.dispose();
+      }
+    }
+
+    this.batchMovingInstances();
+    this.batchAnchoredGeometry(dynamicRoots);
+  }
+
+  /** Shared instancing for the cable pods and dropships keeps their motion with fewer draws. */
+  private batchMovingInstances(): void {
+    this.batchPodInstances();
+    this.batchShipInstances();
+  }
+
+  private batchPodInstances(): void {
+    interface PodMeshGroup {
+      material: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      renderOrder: number;
+      meshes: THREE.Mesh[];
+    }
+    interface PodUnit {
+      pivot: THREE.Object3D;
+      podG: THREE.Group;
+      inverse: THREE.Matrix4;
+      groups: Map<string, PodMeshGroup>;
+    }
+    const units: PodUnit[] = [];
+    for (const swayer of this.swayers) {
+      const pivot = swayer.pivot;
+      pivot.updateWorldMatrix(true, true);
+      let podG: THREE.Group | null = null;
+      for (const child of pivot.children) {
+        const group = child as THREE.Group;
+        if (group.isGroup && group.children.length > 0) {
+          podG = group;
+          break;
+        }
+      }
+      if (!podG) continue;
+      const inverse = podG.matrixWorld.clone().invert();
+      const groups = new Map<string, PodMeshGroup>();
+      podG.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || (mesh as unknown as THREE.InstancedMesh).isInstancedMesh || !mesh.visible) return;
+        if (Array.isArray(mesh.material)) return;
+        const mat = mesh.material as THREE.Material | undefined;
+        if (!mat || (mat as THREE.ShaderMaterial).isShaderMaterial) return;
+        const geo = mesh.geometry as THREE.BufferGeometry | undefined;
+        if (!geo || !geo.attributes.position) return;
+        const key = `${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder}|${geometryBatchKey(geo)}`;
+        let group = groups.get(key);
+        if (!group) {
+          group = {
+            material: mat,
+            castShadow: mesh.castShadow,
+            receiveShadow: mesh.receiveShadow,
+            renderOrder: mesh.renderOrder,
+            meshes: [],
+          };
+          groups.set(key, group);
+        }
+        group.meshes.push(mesh);
+      });
+      if (groups.size > 0) units.push({ pivot, podG, inverse, groups });
+    }
+    if (units.length < 2) return;
+    const layoutScratch = new THREE.Matrix4();
+    for (const unit of units) {
+      const keyed = new Map<string, PodMeshGroup>();
+      for (const [baseKey, group] of unit.groups) {
+        const layout = groupLayoutSignature(group.meshes, unit.inverse, layoutScratch);
+        keyed.set(`${baseKey}|layout:${layout}`, group);
+      }
+      unit.groups = keyed;
+    }
+    const keys = new Set<string>();
+    for (const unit of units) for (const key of unit.groups.keys()) keys.add(key);
+    const localMatrix = new THREE.Matrix4();
+    const retired = new Set<THREE.BufferGeometry>();
+    for (const key of keys) {
+      const members = units.filter((unit) => unit.groups.has(key));
+      if (members.length === 0) continue;
+      const first = members[0];
+      const firstGroup = first.groups.get(key)!;
+      const sources: THREE.BufferGeometry[] = [];
+      for (const mesh of firstGroup.meshes) {
+        mesh.updateWorldMatrix(true, false);
+        localMatrix.multiplyMatrices(first.inverse, mesh.matrixWorld);
+        const source = mesh.geometry.clone();
+        source.applyMatrix4(localMatrix);
+        sources.push(source);
+      }
+      let merged: THREE.BufferGeometry | null = null;
+      try {
+        merged = mergeGeometries(sources, false);
+      } catch {
+        merged = null;
+      }
+      for (const source of sources) source.dispose();
+      if (!merged) continue;
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      const instance = new THREE.InstancedMesh(merged, firstGroup.material, members.length);
+      instance.name = 'world-instance-batch';
+      instance.castShadow = firstGroup.castShadow;
+      instance.receiveShadow = firstGroup.receiveShadow;
+      instance.renderOrder = firstGroup.renderOrder;
+      instance.frustumCulled = false;
+      instance.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const pivots: THREE.Object3D[] = [];
+      const bases: THREE.Matrix4[] = [];
+      for (let i = 0; i < members.length; i++) {
+        const unit = members[i];
+        const group = unit.groups.get(key)!;
+        pivots.push(unit.pivot);
+        unit.podG.updateMatrix();
+        bases.push(unit.podG.matrix.clone());
+        for (const mesh of group.meshes) {
+          retired.add(mesh.geometry);
+          mesh.removeFromParent();
+        }
+      }
+      for (let i = 0; i < members.length; i++) {
+        pivots[i].updateMatrix();
+        this._instanceMatrix.multiplyMatrices(pivots[i].matrix, bases[i]);
+        instance.setMatrixAt(i, this._instanceMatrix);
+      }
+      instance.instanceMatrix.needsUpdate = true;
+      this.root.add(instance);
+      this.podInstanceBatches.push({ mesh: instance, pivots, bases });
+    }
+    this.disposeRetiredGeometry(retired);
+  }
+
+  private batchShipInstances(): void {
+    if (this.ships.length < 2) return;
+    interface ShipMeshGroup {
+      material: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      renderOrder: number;
+      meshes: THREE.Mesh[];
+    }
+    interface ShipUnit {
+      ship: THREE.Object3D;
+      inverse: THREE.Matrix4;
+      groups: Map<string, ShipMeshGroup>;
+    }
+    const units: ShipUnit[] = [];
+    for (const entry of this.ships) {
+      const ship = entry.obj;
+      ship.updateWorldMatrix(true, true);
+      const inverse = ship.matrixWorld.clone().invert();
+      const groups = new Map<string, ShipMeshGroup>();
+      ship.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || (mesh as unknown as THREE.InstancedMesh).isInstancedMesh || !mesh.visible) return;
+        if (Array.isArray(mesh.material)) return;
+        const mat = mesh.material as THREE.Material | undefined;
+        if (!mat || (mat as THREE.ShaderMaterial).isShaderMaterial) return;
+        const geo = mesh.geometry as THREE.BufferGeometry | undefined;
+        if (!geo || !geo.attributes.position) return;
+        const key = `${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder}|${geometryBatchKey(geo)}`;
+        let group = groups.get(key);
+        if (!group) {
+          group = {
+            material: mat,
+            castShadow: mesh.castShadow,
+            receiveShadow: mesh.receiveShadow,
+            renderOrder: mesh.renderOrder,
+            meshes: [],
+          };
+          groups.set(key, group);
+        }
+        group.meshes.push(mesh);
+      });
+      if (groups.size > 0) units.push({ ship, inverse, groups });
+    }
+    if (units.length < 2) return;
+    const layoutScratch = new THREE.Matrix4();
+    for (const unit of units) {
+      const keyed = new Map<string, ShipMeshGroup>();
+      for (const [baseKey, group] of unit.groups) {
+        const layout = groupLayoutSignature(group.meshes, unit.inverse, layoutScratch);
+        keyed.set(`${baseKey}|layout:${layout}`, group);
+      }
+      unit.groups = keyed;
+    }
+    const keys = new Set<string>();
+    for (const unit of units) for (const key of unit.groups.keys()) keys.add(key);
+    const localMatrix = new THREE.Matrix4();
+    const retired = new Set<THREE.BufferGeometry>();
+    for (const key of keys) {
+      const members = units.filter((unit) => unit.groups.has(key));
+      if (members.length < 2) continue;
+      const first = members[0];
+      const firstGroup = first.groups.get(key)!;
+      const sources: THREE.BufferGeometry[] = [];
+      for (const mesh of firstGroup.meshes) {
+        mesh.updateWorldMatrix(true, false);
+        localMatrix.multiplyMatrices(first.inverse, mesh.matrixWorld);
+        const source = mesh.geometry.clone();
+        source.applyMatrix4(localMatrix);
+        sources.push(source);
+      }
+      let merged: THREE.BufferGeometry | null = null;
+      try {
+        merged = mergeGeometries(sources, false);
+      } catch {
+        merged = null;
+      }
+      for (const source of sources) source.dispose();
+      if (!merged) continue;
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      const instance = new THREE.InstancedMesh(merged, firstGroup.material, members.length);
+      instance.name = 'world-instance-batch';
+      instance.castShadow = firstGroup.castShadow;
+      instance.receiveShadow = firstGroup.receiveShadow;
+      instance.renderOrder = firstGroup.renderOrder;
+      instance.frustumCulled = false;
+      instance.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const ships: THREE.Object3D[] = [];
+      for (const unit of members) {
+        ships.push(unit.ship);
+        const group = unit.groups.get(key)!;
+        for (const mesh of group.meshes) {
+          retired.add(mesh.geometry);
+          mesh.removeFromParent();
+        }
+      }
+      for (let i = 0; i < ships.length; i++) {
+        ships[i].updateMatrix();
+        instance.setMatrixAt(i, ships[i].matrix);
+      }
+      instance.instanceMatrix.needsUpdate = true;
+      this.root.add(instance);
+      this.shipInstanceBatches.push({ mesh: instance, ships });
+    }
+    this.disposeRetiredGeometry(retired);
+  }
+
+  private disposeRetiredGeometry(retired: Set<THREE.BufferGeometry>): void {
+    if (retired.size === 0) return;
+    const live = new Set<THREE.BufferGeometry>();
+    this.root.traverse((obj) => {
+      const holder = obj as THREE.Mesh;
+      if (holder.isMesh && holder.geometry) live.add(holder.geometry);
+    });
+    for (const geo of retired) {
+      if (live.has(geo)) continue;
+      if (geo === this.unitBox || geo === this.unitPlane || geo === this.sphereGeo || geo === this.octaGeo || geo === this.chipGeo) continue;
+      geo.dispose();
+    }
+  }
+
+  /**
+   * Batch remaining geometry in the coordinate space of its nearest animated
+   * root (or the world root when static). Merged meshes become children of that
+   * anchor, so spinning rings, swaying cable pods and moving dropships keep
+   * animating as one draw per material instead of dozens of child draws.
+   * Order-independent transparent geometry (additive glows and black contact
+   * shadows) folds into per-material batches. Normal-blended translucent surfaces
+   * such as puddles and ice crystals stay separate so depth sorting remains exact.
+   */
+  private batchAnchoredGeometry(dynamicRoots: Set<THREE.Object3D>): void {
+    this.root.updateMatrixWorld(true);
+    const anchorFor = (mesh: THREE.Mesh): THREE.Object3D => {
+      let cur = mesh.parent;
+      while (cur && cur !== this.root) {
+        if (dynamicRoots.has(cur)) return cur;
+        cur = cur.parent;
+      }
+      return this.root;
+    };
+    interface AnchorBucket {
+      anchor: THREE.Object3D;
+      material: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      renderOrder: number;
+      meshes: THREE.Mesh[];
+    }
+    const buckets = new Map<string, AnchorBucket>();
+    this.root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || (mesh as unknown as THREE.InstancedMesh).isInstancedMesh) return;
+      if (!mesh.visible || !mesh.parent || dynamicRoots.has(mesh)) return;
+      if (mesh.name === 'static-world-batch' || mesh.name === 'static-mesh-batch' || mesh.name === 'static-instance-batch') return;
+      if (Array.isArray(mesh.material)) return;
+      const mat = mesh.material as THREE.Material | undefined;
+      if (!mat || (mat as THREE.ShaderMaterial).isShaderMaterial) return;
+      if (mat.transparent) {
+        const orderIndependent = mat.blending === THREE.AdditiveBlending || mat === this.aoMat;
+        if (!orderIndependent) return;
+      }
+      const geo = mesh.geometry as THREE.BufferGeometry | undefined;
+      if (!geo || !geo.attributes.position) return;
+      if (Object.keys(geo.morphAttributes).length > 0) return;
+      const anchor = anchorFor(mesh);
+      const dynamicAnchor = anchor !== this.root;
+      // Static opaque meshes were already folded by the earlier static pass.
+      if (!dynamicAnchor && !mat.transparent && mat.depthWrite !== false) return;
+      const key = `${anchor.uuid}|${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder}|${geometryBatchKey(geo)}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = {
+          anchor,
+          material: mat,
+          castShadow: mesh.castShadow,
+          receiveShadow: mesh.receiveShadow,
+          renderOrder: mesh.renderOrder,
+          meshes: [],
+        };
+        buckets.set(key, bucket);
+      }
+      bucket.meshes.push(mesh);
+    });
+    const localMatrix = new THREE.Matrix4();
+    const anchorInverse = new Map<string, THREE.Matrix4>();
+    const retired = new Set<THREE.BufferGeometry>();
+    for (const bucket of buckets.values()) {
+      if (bucket.meshes.length < 2) continue;
+      const anchor = bucket.anchor;
+      anchor.updateWorldMatrix(true, false);
+      let inverse = anchorInverse.get(anchor.uuid);
+      if (!inverse) {
+        inverse = anchor.matrixWorld.clone().invert();
+        anchorInverse.set(anchor.uuid, inverse);
+      }
+      const sources: THREE.BufferGeometry[] = [];
+      for (const mesh of bucket.meshes) {
+        mesh.updateWorldMatrix(true, false);
+        localMatrix.multiplyMatrices(inverse, mesh.matrixWorld);
+        const source = mesh.geometry.clone();
+        source.applyMatrix4(localMatrix);
+        sources.push(source);
+      }
+      let merged: THREE.BufferGeometry | null = null;
+      try {
+        merged = mergeGeometries(sources, false);
+      } catch {
+        merged = null;
+      }
+      if (!merged) {
+        for (const source of sources) source.dispose();
+        continue;
+      }
+      for (const source of sources) source.dispose();
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      const batch = new THREE.Mesh(merged, bucket.material);
+      batch.name = 'world-batch';
+      batch.castShadow = bucket.castShadow;
+      batch.receiveShadow = bucket.receiveShadow;
+      batch.renderOrder = bucket.renderOrder;
+      batch.matrixAutoUpdate = false;
+      anchor.add(batch);
+      for (const mesh of bucket.meshes) {
+        retired.add(mesh.geometry);
+        mesh.removeFromParent();
+      }
+    }
+    if (retired.size === 0) return;
+    const live = new Set<THREE.BufferGeometry>();
+    this.root.traverse((obj) => {
+      const holder = obj as THREE.Mesh;
+      if (holder.isMesh && holder.geometry) live.add(holder.geometry);
+    });
+    for (const geo of retired) {
+      if (live.has(geo)) continue;
+      if (geo === this.unitBox || geo === this.unitPlane || geo === this.sphereGeo || geo === this.octaGeo || geo === this.chipGeo) continue;
+      geo.dispose();
+    }
   }
 
   private addGlowSprite(
@@ -817,9 +1449,9 @@ export class World {
     speed = 0.8,
     phase = 0,
   ): void {
-    // Cap world point lights: every extra light costs per-fragment work on top of
-    // the engine's muzzle light and the effects light pool.
-    if (this.pointLights.length >= (this.quality === 'high' ? 3 : 2)) return;
+    // Cap world point lights: every fixed light costs per-fragment work in every
+    // PBR shader alongside the effects light pool.
+    if (this.pointLights.length >= 1) return;
     const light = new THREE.PointLight(new THREE.Color(color), intensity, distance, 2);
     light.position.set(x, y, z);
     this.root.add(light);
@@ -1428,12 +2060,11 @@ export class World {
       return;
     }
 
-    // Corner castings.
+    // Corner castings (small trims do not need their own shadow caster work).
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         this.addBox(g, 0.17, h * 0.97, 0.17, this.metalLight, sx * (w / 2 - 0.04), 0, sz * (d / 2 - 0.04), {
           tile: 1.6,
-          cast: true,
         });
       }
     }
@@ -1752,15 +2383,19 @@ export class World {
       addRing(9.7, 9.82, 0.12, 0.027);
       const tickGeo = new THREE.PlaneGeometry(0.09, 0.62);
       const tickMat = this.glow(this.cfg.accent, 0.3);
+      const ticks = new THREE.InstancedMesh(tickGeo, tickMat, 12);
+      const tickDummy = new THREE.Object3D();
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
-        const tick = new THREE.Mesh(tickGeo, tickMat);
-        tick.rotation.x = -Math.PI / 2;
-        tick.rotation.z = -a + Math.PI / 2;
-        tick.position.set(Math.cos(a) * 7.35, 0.03, Math.sin(a) * 7.35);
-        tick.renderOrder = 2;
-        this.root.add(tick);
+        tickDummy.rotation.set(-Math.PI / 2, 0, -a + Math.PI / 2);
+        tickDummy.position.set(Math.cos(a) * 7.35, 0.03, Math.sin(a) * 7.35);
+        tickDummy.updateMatrix();
+        ticks.setMatrixAt(i, tickDummy.matrix);
       }
+      ticks.instanceMatrix.needsUpdate = true;
+      ticks.renderOrder = 2;
+      ticks.frustumCulled = false;
+      this.root.add(ticks);
     }
 
     if (this.theme === 'canyon') {
@@ -2086,15 +2721,24 @@ export class World {
     const boulders = Math.round((q === 'low' ? 8 : q === 'medium' ? 18 : 28) * Math.min(1.6, density));
     const rockGeo = this.getChipGeo();
     const rockM = this.rockMat;
+    const boulderMesh = new THREE.InstancedMesh(rockGeo, rockM, Math.max(1, boulders));
+    const boulderDummy = new THREE.Object3D();
+    let boulderCount = 0;
     for (let i = 0; i < boulders; i++) {
       const ang = rng() * Math.PI * 2;
       const dist = hs + 4 + rng() * 22;
       const size = 0.8 + rng() * 2.2;
-      const mesh = new THREE.Mesh(rockGeo, rockM);
-      mesh.position.set(Math.cos(ang) * dist, size * 0.42 - 0.25, Math.sin(ang) * dist);
-      mesh.scale.set(size * (0.9 + rng() * 0.5), size * (0.7 + rng() * 0.4), size * (0.9 + rng() * 0.5));
-      mesh.rotation.set(rng() * 0.5, rng() * 6.28, rng() * 0.4);
-      this.root.add(mesh);
+      boulderDummy.position.set(Math.cos(ang) * dist, size * 0.42 - 0.25, Math.sin(ang) * dist);
+      boulderDummy.scale.set(size * (0.9 + rng() * 0.5), size * (0.7 + rng() * 0.4), size * (0.9 + rng() * 0.5));
+      boulderDummy.rotation.set(rng() * 0.5, rng() * 6.28, rng() * 0.4);
+      boulderDummy.updateMatrix();
+      boulderMesh.setMatrixAt(boulderCount++, boulderDummy.matrix);
+    }
+    if (boulderCount > 0) {
+      boulderMesh.count = boulderCount;
+      boulderMesh.instanceMatrix.needsUpdate = true;
+      boulderMesh.frustumCulled = false;
+      this.root.add(boulderMesh);
     }
   }
 
@@ -2691,7 +3335,7 @@ export class World {
     const theme = this.theme;
     const low = this.isLow;
     const rng = mulberry(strSeed(this.map.id + ':mist'));
-    const mistCount = low ? 5 : this.quality === 'medium' ? 9 : 13;
+    const mistCount = low ? 4 : this.quality === 'medium' ? 6 : 8;
     const mistColor = theme === 'canyon' ? '#d6c4b2' : theme === 'frost' ? '#e8eff4' : theme === 'citadel' ? '#9aa1a8' : '#c2ad98';
     const baseOpacity = theme === 'canyon' ? 0.13 : theme === 'frost' ? 0.11 : 0.065;
     const mapHs = this.map.halfSize;
@@ -2797,6 +3441,16 @@ export class World {
     for (const s of this.swayers) {
       s.pivot.rotation[s.axis] = Math.sin(time * s.speed + s.phase) * s.amp;
     }
+    for (const batch of this.podInstanceBatches) {
+      const mesh = batch.mesh;
+      for (let i = 0; i < batch.pivots.length; i++) {
+        const pivot = batch.pivots[i];
+        pivot.updateMatrix();
+        this._instanceMatrix.multiplyMatrices(pivot.matrix, batch.bases[i]);
+        mesh.setMatrixAt(i, this._instanceMatrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
     for (const b of this.bobbing) {
       b.obj.position.y = b.baseY + Math.sin(time * b.speed + b.phase) * b.amp;
     }
@@ -2816,6 +3470,15 @@ export class World {
       const a2 = a + Math.sign(s.speed) * 0.03;
       this._shipTarget.set(Math.cos(a2) * s.radius, y, Math.sin(a2) * s.radius);
       s.obj.lookAt(this._shipTarget);
+    }
+    for (const batch of this.shipInstanceBatches) {
+      const mesh = batch.mesh;
+      for (let i = 0; i < batch.ships.length; i++) {
+        const ship = batch.ships[i];
+        ship.updateMatrix();
+        mesh.setMatrixAt(i, ship.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
     }
 
     // Lightning briefly lifts the cool fill and sky bounce.

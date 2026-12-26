@@ -113,8 +113,8 @@ export interface InternalPlayer {
   botDifficulty?: BotDifficulty;
   connected: boolean;
   botControlled: boolean;
-  /** Server-verified developer god mode. Bots can never receive it. */
-  devGod: boolean;
+  /** Server-verified Developer Mode. Bots can never receive it. */
+  developerMode: boolean;
   ping: number;
   x: number;
   y: number;
@@ -182,9 +182,9 @@ export interface PendingEdges {
   drop: boolean;
 }
 
-/** Developer god mode is active only for a connected, human-controlled player in this match. */
-function hasActiveGodMode(p: { devGod: boolean; isBot: boolean; connected: boolean; botControlled: boolean }): boolean {
-  return p.devGod && !p.isBot && p.connected && !p.botControlled;
+/** Developer Mode is active only for a connected, human-controlled player in this match. */
+function hasActiveDeveloperMode(p: { developerMode: boolean; isBot: boolean; connected: boolean; botControlled: boolean }): boolean {
+  return p.developerMode && !p.isBot && p.connected && !p.botControlled;
 }
 
 export interface MatchPlayerSeed {
@@ -197,7 +197,7 @@ export interface MatchPlayerSeed {
   botDifficulty?: BotDifficulty;
   connected?: boolean;
   botControlled?: boolean;
-  devGod?: boolean;
+  developerMode?: boolean;
 }
 
 export interface MatchOptions {
@@ -387,7 +387,7 @@ export class Match {
       botDifficulty: seed.botDifficulty,
       connected,
       botControlled,
-      devGod: seed.devGod === true && !seed.isBot && connected && !botControlled,
+      developerMode: seed.developerMode === true && !seed.isBot && connected && !botControlled,
       ping: seed.isBot ? 0 : 26,
       x: 0,
       y: 0,
@@ -545,18 +545,18 @@ export class Match {
     p.connected = false;
     p.botControlled = true;
     // A developer who drops mid-match must not leave an invulnerable bot body behind.
-    p.devGod = false;
+    p.developerMode = false;
     p.edgeQueue = [];
     p.input = { ...EMPTY_INPUT, yaw: p.yaw, pitch: p.pitch, seq: p.lastInputSeq };
     p.brain = p.brain ?? null;
   }
 
-  /** Enable or disable developer god mode. Only human players in this match can be changed. */
-  setGodMode(playerId: string, enabled: boolean): boolean {
+  /** Enable or disable Developer Mode. Only human players in this match can be changed. */
+  setDeveloperMode(playerId: string, enabled: boolean): boolean {
     const p = this.players.get(playerId);
     if (!p || p.isBot || !p.connected || p.botControlled) return false;
-    p.devGod = enabled === true;
-    if (p.devGod) {
+    p.developerMode = enabled === true;
+    if (p.developerMode) {
       p.health = p.maxShieldBase > 0 ? MAX_HEALTH : Math.max(p.health, 100);
       p.shield = p.maxShieldBase;
       p.lastDamageAt = 0;
@@ -646,7 +646,20 @@ export class Match {
     // Stop acting on stale input if a human stops sending (lag, tab switch, network drop).
     for (const p of this.players.values()) {
       if (p.alive && !p.isBot && !p.botControlled && p.connected && now - p.lastInputAt > 300) {
-        p.input = { ...p.input, forward: 0, strafe: 0, steer: 0, fire: false, zoom: false, jump: false, reload: false, crouch: false };
+        const inp = p.input;
+        if (
+          inp.forward !== 0 || inp.strafe !== 0 || (inp.steer ?? 0) !== 0
+          || inp.fire || inp.zoom || inp.jump || inp.reload || inp.crouch
+        ) {
+          inp.forward = 0;
+          inp.strafe = 0;
+          inp.steer = 0;
+          inp.fire = false;
+          inp.zoom = false;
+          inp.jump = false;
+          inp.reload = false;
+          inp.crouch = false;
+        }
       }
     }
 
@@ -807,25 +820,37 @@ export class Match {
   // ---------- Bots ----------
 
   private updateBots(now: number, dt: number): void {
-    const list = [...this.players.values()];
+    const list: InternalPlayer[] = [];
+    let firstActive: InternalPlayer | null = null;
+    for (const p of this.players.values()) {
+      list.push(p);
+      if ((p.isBot || p.botControlled) && p.alive && !firstActive) firstActive = p;
+    }
+    if (!firstActive) return;
+
+    // The pickups list, visibility closures and context are identical for every bot
+    // this tick; only ctx.self changes per bot. Building them once cuts thousands of
+    // short-lived objects per second in full bot matches.
+    const colliders = this.map.colliders;
+    const ctx: BotThinkContext = {
+      now,
+      dt,
+      mode: this.mode,
+      map: this.map,
+      colliders,
+      self: firstActive,
+      players: list,
+      pickups: this.pickups.map((pk) => ({ id: pk.id, kind: pk.kind, item: pk.item, x: pk.x, y: pk.y, z: pk.z, available: pk.available, respawnAt: pk.respawnAt })),
+      ball: this.ball,
+      flags: this.flags,
+      hill: this.hill,
+      lineBlocked: (ax, az, bx, bz) => segmentBlocked(ax, az, bx, bz, colliders),
+      lineBlockedAt: (ax, ay, az, bx, by, bz) => segmentBlocked3D(ax, ay, az, bx, by, bz, colliders),
+    };
     for (const p of list) {
       if (!(p.isBot || p.botControlled) || !p.alive) continue;
       if (!p.brain) p.brain = new BotController(p.id, p.botDifficulty ?? this.settings.botDifficulty, this.map);
-      const ctx: BotThinkContext = {
-        now,
-        dt,
-        mode: this.mode,
-        map: this.map,
-        colliders: this.map.colliders,
-        self: p,
-        players: list,
-        pickups: this.pickups.map((pk) => ({ id: pk.id, kind: pk.kind, item: pk.item, x: pk.x, y: pk.y, z: pk.z, available: pk.available, respawnAt: pk.respawnAt })),
-        ball: this.ball,
-        flags: this.flags,
-        hill: this.hill,
-        lineBlocked: (ax, az, bx, bz) => segmentBlocked(ax, az, bx, bz, this.map.colliders),
-        lineBlockedAt: (ax, ay, az, bx, by, bz) => segmentBlocked3D(ax, ay, az, bx, by, bz, this.map.colliders),
-      };
+      ctx.self = p;
       const input = p.brain.think(ctx);
       this.applyIncoming(p, input, p.lastInputSeq + 1);
     }
@@ -1193,8 +1218,8 @@ export class Match {
   private applyDamage(target: InternalPlayer, amount: number, attacker: InternalPlayer | null, info: DamageInfo, now: number): DamageResult {
     const miss: DamageResult = { dealt: 0, killed: false, shieldBroken: false, protected: false, hit: false };
     if (!target.alive || this.phase !== 'playing') return miss;
-    // Developer god mode: absorb every damage source without touching shields, health or attackers.
-    if (hasActiveGodMode(target)) {
+    // Developer Mode: absorb every damage source without touching shields, health or attackers.
+    if (hasActiveDeveloperMode(target)) {
       return { dealt: 0, killed: false, shieldBroken: false, protected: true, hit: true };
     }
     if (now < target.respawnProtectUntil) return { ...miss, protected: true };
@@ -1234,7 +1259,7 @@ export class Match {
   }
 
   private killPlayer(victim: InternalPlayer, attacker: InternalPlayer | null, info: DamageInfo, now: number): void {
-    if (!victim.alive || hasActiveGodMode(victim)) return;
+    if (!victim.alive || hasActiveDeveloperMode(victim)) return;
     const killer = attacker && attacker.id !== victim.id ? attacker : null;
     const victimTeamBefore = victim.team;
     const infectedNow = this.mode === 'infection' && victim.team === 'alpha';
@@ -1715,7 +1740,7 @@ export class Match {
   private damageVehicle(v: VehicleInternal, amount: number, attacker: InternalPlayer | null, now: number): void {
     if (v.destroyedAt !== null || !(amount > 0)) return;
     const driver = v.driverId ? this.players.get(v.driverId) : null;
-    if (driver && hasActiveGodMode(driver)) return;
+    if (driver && hasActiveDeveloperMode(driver)) return;
     v.health = Math.max(0, v.health - amount);
     if (v.health <= 0) this.destroyVehicle(v, attacker, now);
   }
@@ -2246,7 +2271,13 @@ export class Match {
         }
       }
     }
-    this.projectiles = this.projectiles.filter((p) => !p.dead);
+    // Compact in place; most ticks have no dead projectiles, so avoid a new array.
+    let writeIdx = 0;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const proj = this.projectiles[i];
+      if (!proj.dead) this.projectiles[writeIdx++] = proj;
+    }
+    if (writeIdx !== this.projectiles.length) this.projectiles.length = writeIdx;
   }
 
   // ---------- Pickups ----------
@@ -2577,7 +2608,12 @@ export class Match {
   }
 
   private updateStatus(now: number, dt: number): void {
-    this.bubbles = this.bubbles.filter((b) => b.expiresAt > now);
+    let bubbleCount = 0;
+    for (let i = 0; i < this.bubbles.length; i++) {
+      const bubble = this.bubbles[i];
+      if (bubble.expiresAt > now) this.bubbles[bubbleCount++] = bubble;
+    }
+    if (bubbleCount !== this.bubbles.length) this.bubbles.length = bubbleCount;
     for (const p of this.players.values()) {
       if (!p.alive) continue;
       if (p.overshieldUntil > 0 && now >= p.overshieldUntil) {
@@ -2806,7 +2842,7 @@ export class Match {
       sliding: p.move.sliding,
       mantling: p.move.mantling,
       sprinting: p.move.sprinting,
-      godMode: hasActiveGodMode(p),
+      developerMode: hasActiveDeveloperMode(p),
       alive: p.alive,
       health: n1(p.health),
       shield: n1(Math.min(p.shield, maxShield)),

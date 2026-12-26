@@ -27,6 +27,8 @@ interface SpatialChain {
 
 const SPATIAL_CHAIN_COUNT = 16;
 const WHIZ_MIN_ALONG = 0.75;
+const VOICE_SLOT_COUNT = 128;
+const VEHICLE_AUDIO_INTERVAL = 1 / 18;
 
 function clampNumber(v: number, lo: number, hi: number, fallback = lo): number {
   if (!Number.isFinite(v)) return fallback;
@@ -71,6 +73,8 @@ export class SoundSystem {
   private muted = false;
   private disposed = false;
   private voices = 0;
+  private readonly voiceEnds = new Float64Array(VOICE_SLOT_COUNT);
+  private voiceSlotCursor = 0;
   private musicOn = false;
   private unlockAttached = false;
   private unlockListeners: { target: EventTarget; type: string; fn: EventListener; capture: boolean }[] = [];
@@ -79,6 +83,9 @@ export class SoundSystem {
   private musicNodes: { stop: () => void; filter?: BiquadFilterNode; pulseGain?: GainNode } | null = null;
   private urgent = false;
   private engine: { osc1: OscillatorNode; osc2: OscillatorNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
+  private vehicleAudioAt = -Infinity;
+  private vehicleAudioSpeed = -1;
+  private vehicleAudioBoost = false;
   private stepFlip = false;
 
   // Spatial state (number fields only, updated every frame with zero allocations).
@@ -307,9 +314,14 @@ export class SoundSystem {
     this.spatialCursor = 0;
     this.noiseBuf = null;
     this.engine = null;
+    this.vehicleAudioAt = -Infinity;
+    this.vehicleAudioSpeed = -1;
+    this.vehicleAudioBoost = false;
     this.musicNodes = null;
     this.musicOn = false;
     this.voices = 0;
+    this.voiceEnds.fill(0);
+    this.voiceSlotCursor = 0;
   }
 
   private buildSpatialGraph(ctx: AudioContext, sfx: GainNode, master: GainNode): void {
@@ -525,9 +537,22 @@ export class SoundSystem {
     return name === 'music' ? this.musicBus : this.sfxBus;
   }
 
+  /** Reclaim expired voice slots without timers or allocations. */
+  private pruneVoices(now: number): void {
+    let active = 0;
+    for (let i = 0; i < this.voiceEnds.length; i++) {
+      const end = this.voiceEnds[i];
+      if (end <= 0) continue;
+      if (end <= now) this.voiceEnds[i] = 0;
+      else active++;
+    }
+    this.voices = active;
+  }
+
   private canPlay(priority = false): boolean {
     if (!this.ctx || this.ctx.state === 'closed' || this.muted) return false;
     if (this.ctx.state !== 'running') this.tryResume(this.ctx);
+    this.pruneVoices(performance.now());
     const audioTune = TUNING_CONFIG.audio;
     const maxVoices = Math.max(4, Math.round(audioTune.maxVoices));
     const priorityLimit = Math.max(maxVoices, Math.round(audioTune.priorityVoiceLimit));
@@ -537,10 +562,20 @@ export class SoundSystem {
   }
 
   private noteEnded(dur: number): void {
+    const now = performance.now();
+    this.pruneVoices(now);
+    let slot = -1;
+    for (let i = 0; i < this.voiceEnds.length; i++) {
+      const idx = (this.voiceSlotCursor + i) % this.voiceEnds.length;
+      if (this.voiceEnds[idx] <= 0) {
+        slot = idx;
+        break;
+      }
+    }
+    if (slot < 0) return;
+    this.voiceEnds[slot] = now + Math.max(30, dur * 1000 + 40);
+    this.voiceSlotCursor = (slot + 1) % this.voiceEnds.length;
     this.voices++;
-    window.setTimeout(() => {
-      this.voices = Math.max(0, this.voices - 1);
-    }, Math.max(30, dur * 1000 + 40));
   }
 
   // -------------------------------------------------------------------------
@@ -682,6 +717,7 @@ export class SoundSystem {
    */
   updateAcoustics(dt: number, nowMs: number): void {
     void dt;
+    this.pruneVoices(performance.now());
     const ctx = this.ctx;
     if (!ctx || !this.worldReady || !this.listenerReady) return;
     const now = Number.isFinite(nowMs) ? nowMs : 0;
@@ -714,7 +750,7 @@ export class SoundSystem {
   shot(weapon: WeaponId, local: boolean, volume = 1): void {
     if (!this.canPlay()) return;
     const v = Math.max(0.0002, (local ? 1 : 0.62) * volume);
-    this.synthShot(weapon, v, null);
+    this.synthShot(weapon, v, null, !local);
   }
 
   /**
@@ -740,17 +776,18 @@ export class SoundSystem {
     if (!Number.isFinite(plan.gain) || plan.gain < 0.012) return;
     const chain = this.acquireSpatialChain(plan.cutoffHz, plan.pan, occ.occluded ? 0.012 : 0.02);
     const v = clampNumber(plan.gain * 0.92, 0.04, 0.95, 0.5);
-    this.synthShot(weapon, v, chain ? chain.input : null);
+    this.synthShot(weapon, v, chain ? chain.input : null, true);
   }
 
-  private synthShot(weapon: WeaponId, v: number, dest: AudioNode | null): void {
+  private synthShot(weapon: WeaponId, v: number, dest: AudioNode | null, remote = false): void {
     switch (weapon) {
       case 'pulse': {
         for (let i = 0; i < 3; i++) {
           const d = i * 0.058;
           this.routeNoise(dest, 0.075, 0.34 * v, 'bandpass', 1900 - i * 160, 900, 1.1, d);
           this.routeTone(dest, 'triangle', 210 - i * 18, 72, 0.085, 0.2 * v, d);
-          this.routeTone(dest, 'square', 1350, 640, 0.024, 0.045 * v, d);
+          // Distant pulse fire drops the bright transient click that is masked by range/occlusion.
+          if (!remote) this.routeTone(dest, 'square', 1350, 640, 0.024, 0.045 * v, d);
         }
         this.routeTone(dest, 'sine', 90, 48, 0.14, 0.22 * v);
         break;
@@ -763,7 +800,7 @@ export class SoundSystem {
       }
       case 'shotgun': {
         this.routeNoise(dest, 0.24, 0.6 * v, 'lowpass', 1700, 260, 0.8);
-        this.routeNoise(dest, 0.06, 0.35 * v, 'highpass', 1600, 900, 0.8);
+        if (!remote) this.routeNoise(dest, 0.06, 0.35 * v, 'highpass', 1600, 900, 0.8);
         this.routeTone(dest, 'sine', 120, 36, 0.24, 0.5 * v);
         break;
       }
@@ -772,13 +809,13 @@ export class SoundSystem {
         this.routeNoise(dest, 0.18, 0.35 * v, 'bandpass', 2800, 600, 0.9);
         this.routeTone(dest, 'sawtooth', 560, 62, 0.17, 0.28 * v);
         this.routeTone(dest, 'sine', 95, 40, 0.3, 0.4 * v);
-        this.routeNoise(dest, 0.25, 0.15 * v, 'bandpass', 1200, 400, 0.6, 0.13);
+        if (!remote) this.routeNoise(dest, 0.25, 0.15 * v, 'bandpass', 1200, 400, 0.6, 0.13);
         break;
       }
       case 'rocket': {
         this.routeNoise(dest, 0.55, 0.42 * v, 'bandpass', 280, 1400, 0.8);
         this.routeTone(dest, 'sawtooth', 74, 240, 0.36, 0.24 * v);
-        this.routeNoise(dest, 0.35, 0.25 * v, 'lowpass', 500, 130, 0.7, 0.06);
+        if (!remote) this.routeNoise(dest, 0.35, 0.25 * v, 'lowpass', 500, 130, 0.7, 0.06);
         break;
       }
       case 'voidblade': {
@@ -909,6 +946,7 @@ export class SoundSystem {
       this.listenerYaw, radius, this.whizPlan,
     );
     if (!plan.hit || plan.along < WHIZ_MIN_ALONG) return;
+    this.pruneVoices(performance.now());
     if (this.voices >= Math.round(TUNING_CONFIG.audio.maxVoices)) return;
     this.tryResume(ctx);
 
@@ -1068,6 +1106,9 @@ export class SoundSystem {
       osc1.start();
       osc2.start();
       this.engine = { osc1, osc2, filter, gain };
+      this.vehicleAudioAt = -Infinity;
+      this.vehicleAudioSpeed = -1;
+      this.vehicleAudioBoost = false;
     } catch {
       this.engine = null;
     }
@@ -1080,11 +1121,18 @@ export class SoundSystem {
     const rawT = ctx.currentTime;
     const t = Number.isFinite(rawT) ? Math.max(0, rawT) : 0;
     const s = clampNumber(Math.abs(speed), 0, 26, 0);
+    const boostNow = Boolean(boosting);
+    const boostChanged = boostNow !== this.vehicleAudioBoost;
+    const speedChanged = Math.abs(s - this.vehicleAudioSpeed) > 0.7;
+    if (!boostChanged && !speedChanged && t - this.vehicleAudioAt < VEHICLE_AUDIO_INTERVAL) return;
+    this.vehicleAudioAt = t;
+    this.vehicleAudioSpeed = s;
+    this.vehicleAudioBoost = boostNow;
     try {
-      e.osc1.frequency.setTargetAtTime(52 + s * 3.4 + (boosting ? 18 : 0), t, 0.07);
-      e.osc2.frequency.setTargetAtTime(26 + s * 1.7 + (boosting ? 9 : 0), t, 0.07);
-      e.filter.frequency.setTargetAtTime(250 + s * 24 + (boosting ? 420 : 0), t, 0.08);
-      e.gain.gain.setTargetAtTime(this.muted ? 0.0001 : 0.045 + s * 0.0022 + (boosting ? 0.02 : 0), t, 0.08);
+      e.osc1.frequency.setTargetAtTime(52 + s * 3.4 + (boostNow ? 18 : 0), t, 0.07);
+      e.osc2.frequency.setTargetAtTime(26 + s * 1.7 + (boostNow ? 9 : 0), t, 0.07);
+      e.filter.frequency.setTargetAtTime(250 + s * 24 + (boostNow ? 420 : 0), t, 0.08);
+      e.gain.gain.setTargetAtTime(this.muted ? 0.0001 : 0.045 + s * 0.0022 + (boostNow ? 0.02 : 0), t, 0.08);
     } catch {
       // Ignore automation failures on a closing context.
     }
@@ -1094,6 +1142,9 @@ export class SoundSystem {
     const ctx = this.ctx;
     const e = this.engine;
     this.engine = null;
+    this.vehicleAudioAt = -Infinity;
+    this.vehicleAudioSpeed = -1;
+    this.vehicleAudioBoost = false;
     if (!ctx || !e || ctx.state === 'closed') return;
     try {
       const rawT = ctx.currentTime;

@@ -1,4 +1,4 @@
-// Developer god mode: server-verified key, match immunity, vehicle protection and toggling.
+// Developer Mode: server-verified key, match immunity, vehicle protection and toggling.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -25,15 +25,15 @@ interface MatchInternals {
 const SEEDS = [
   { id: 'a', name: 'Dev', team: 'alpha' as const, color: '#4cc9f0', emblem: '▲', isBot: false, connected: true, botControlled: false },
   { id: 'b', name: 'Bravo', team: 'bravo' as const, color: '#ff7a45', emblem: '◆', isBot: false, connected: true, botControlled: false },
-  { id: 'bot1', name: 'Bot', team: 'bravo' as const, color: '#ff7a45', emblem: '◆', isBot: true, connected: true, botControlled: false, devGod: true },
+  { id: 'bot1', name: 'Bot', team: 'bravo' as const, color: '#ff7a45', emblem: '◆', isBot: true, connected: true, botControlled: false, developerMode: true },
 ];
 
 function testMap(): MapDef {
   const base = resolveMap('umbra_basin');
   return {
     ...base,
-    id: 'god_mode_test',
-    name: 'God Mode Test',
+    id: 'developer_mode_test',
+    name: 'Developer Mode Test',
     colliders: [],
     weaponPads: [],
     spawns: { alpha: [[0, 0, 25]], bravo: [[0, 0, -25]] },
@@ -42,8 +42,8 @@ function testMap(): MapDef {
 
 function makePlayingMatch(devA = true) {
   const settings = { ...defaultSettingsForMode('slayer'), timeLimit: 180, killGoal: 20, botCount: 0, mapId: 'umbra_basin' };
-  const seeds = SEEDS.map((s) => (s.id === 'a' ? { ...s, devGod: devA } : s));
-  const match = new Match({ roomId: 'god-rmb', settings, map: testMap(), seeds });
+  const seeds = SEEDS.map((s) => (s.id === 'a' ? { ...s, developerMode: devA } : s));
+  const match = new Match({ roomId: 'developer-mode-rmb', settings, map: testMap(), seeds });
   const internals = match as unknown as MatchInternals;
   match.step(match.now + 4000 + 10);
   const start = match.startedAt!;
@@ -51,26 +51,26 @@ function makePlayingMatch(devA = true) {
   return { match, internals, t: start + 1 };
 }
 
-describe('developer god mode — Match', () => {
+describe('Developer Mode — Match', () => {
   beforeEach(() => resetTuning());
 
-  it('seeds god mode only for humans, rejects bot targets and exposes snapshot flags', () => {
+  it('seeds Developer Mode only for humans, rejects bot targets and exposes snapshot flags', () => {
     const { match, internals } = makePlayingMatch(true);
     const a = internals.players.get('a')!;
     const b = internals.players.get('b')!;
     const bot = internals.players.get('bot1')!;
-    expect(a.devGod).toBe(true);
-    expect(b.devGod).toBe(false);
-    expect(bot.devGod).toBe(false);
+    expect(a.developerMode).toBe(true);
+    expect(b.developerMode).toBe(false);
+    expect(bot.developerMode).toBe(false);
 
     const snap = match.buildSnapshot('a');
-    expect(snap.players.find((p) => p.id === 'a')!.godMode).toBe(true);
-    expect(snap.players.find((p) => p.id === 'b')!.godMode).toBe(false);
-    expect(snap.players.find((p) => p.id === 'bot1')!.godMode).toBe(false);
+    expect(snap.players.find((p) => p.id === 'a')!.developerMode).toBe(true);
+    expect(snap.players.find((p) => p.id === 'b')!.developerMode).toBe(false);
+    expect(snap.players.find((p) => p.id === 'bot1')!.developerMode).toBe(false);
 
-    expect(match.setGodMode('bot1', true)).toBe(false);
-    expect(bot.devGod).toBe(false);
-    expect(match.setGodMode('missing', true)).toBe(false);
+    expect(match.setDeveloperMode('bot1', true)).toBe(false);
+    expect(bot.developerMode).toBe(false);
+    expect(match.setDeveloperMode('missing', true)).toBe(false);
 
     // Sprint input and snapshot coordination pass-through.
     const nextSeq = a.lastInputSeq + 1;
@@ -97,7 +97,7 @@ describe('developer god mode — Match', () => {
     expect(match.buildSnapshot('a').players.find((p) => p.id === 'a')).toHaveProperty('sprinting');
   });
 
-  it('absorbs all damage, restores vitals on enable and clears god mode cleanly', () => {
+  it('absorbs all damage, restores vitals on enable and clears Developer Mode cleanly', () => {
     const { match, internals, t } = makePlayingMatch(true);
     const a = internals.players.get('a')!;
     const b = internals.players.get('b')!;
@@ -106,8 +106,8 @@ describe('developer god mode — Match', () => {
     a.health = 9;
     a.shield = 0;
     a.lastDamageAt = 1234;
-    expect(match.setGodMode('a', true)).toBe(true);
-    expect(a.devGod).toBe(true);
+    expect(match.setDeveloperMode('a', true)).toBe(true);
+    expect(a.developerMode).toBe(true);
     expect(a.health).toBe(70);
     expect(a.shield).toBe(70);
     expect(a.lastDamageAt).toBe(0);
@@ -115,7 +115,7 @@ describe('developer god mode — Match', () => {
     const info: DamageInfo = { kind: 'pulse', headshot: true, multiplier: 2.25 };
     for (const kind of ['pulse', 'melee', 'voidblade', 'frag', 'plasma', 'rocket', 'bubble', 'vehicle']) {
       const res = internals.applyDamage(a, 500, b, { ...info, kind }, t + 5);
-      expect(res, `god mode should absorb ${kind}`).toEqual({ dealt: 0, killed: false, shieldBroken: false, protected: true, hit: true });
+      expect(res, `Developer Mode should absorb ${kind}`).toEqual({ dealt: 0, killed: false, shieldBroken: false, protected: true, hit: true });
       expect(a.health).toBe(70);
       expect(a.shield).toBe(70);
       expect(a.alive).toBe(true);
@@ -130,7 +130,7 @@ describe('developer god mode — Match', () => {
     expect(a.deaths).toBe(0);
 
     // Disabling restores normal damage (clear spawn protection so the hit lands).
-    expect(match.setGodMode('a', false)).toBe(true);
+    expect(match.setDeveloperMode('a', false)).toBe(true);
     a.respawnProtectUntil = 0;
     const hit = internals.applyDamage(a, 30, b, { ...info, headshot: false, multiplier: 1 }, t + 8);
     expect(hit.dealt).toBe(30);
@@ -139,7 +139,7 @@ describe('developer god mode — Match', () => {
     expect(a.health).toBe(70);
   });
 
-  it('clears god mode when a developer disconnects so the bot body is vulnerable', () => {
+  it('clears Developer Mode when a developer disconnects so the bot body is vulnerable', () => {
     const { match, internals, t } = makePlayingMatch(true);
     const a = internals.players.get('a')!;
     const b = internals.players.get('b')!;
@@ -147,9 +147,9 @@ describe('developer god mode — Match', () => {
     match.disconnectPlayer('a');
     expect(a.connected).toBe(false);
     expect(a.botControlled).toBe(true);
-    expect(a.devGod).toBe(false);
-    expect(match.setGodMode('a', true)).toBe(false);
-    expect(a.devGod).toBe(false);
+    expect(a.developerMode).toBe(false);
+    expect(match.setDeveloperMode('a', true)).toBe(false);
+    expect(a.developerMode).toBe(false);
 
     const hit = internals.applyDamage(a, 30, b, { kind: 'pulse', headshot: false, multiplier: 1 }, t + 1);
     expect(hit.dealt).toBe(30);
@@ -189,17 +189,17 @@ describe('developer god mode — Match', () => {
     expect(a.move.sprinting).toBe(false);
   });
 
-  it('gates god immunity and snapshot flags to connected human-controlled players even for direct seeds', () => {
+  it('gates Developer Mode immunity and snapshot flags to connected human-controlled players even for direct seeds', () => {
     const { match, internals, t } = makePlayingMatch(false);
     const a = internals.players.get('a')!;
     const b = internals.players.get('b')!;
 
     // Simulate an impossible direct seed: an invulnerable disconnected bot slot.
-    a.devGod = true;
+    a.developerMode = true;
     a.connected = false;
     a.botControlled = true;
     a.respawnProtectUntil = 0;
-    expect(match.buildSnapshot('a').players.find((p) => p.id === 'a')?.godMode).toBe(false);
+    expect(match.buildSnapshot('a').players.find((p) => p.id === 'a')?.developerMode).toBe(false);
     const hit = internals.applyDamage(a, 500, b, { kind: 'pulse', headshot: false, multiplier: 1 }, t + 1);
     expect(hit.dealt).toBe(500);
     expect(hit.killed).toBe(true);
@@ -207,7 +207,7 @@ describe('developer god mode — Match', () => {
     expect(a.deaths).toBe(1);
   });
 
-  it('keeps a developer-driven vehicle alive while god mode is active', () => {
+  it('keeps a developer-driven vehicle alive while Developer Mode is active', () => {
     const { match, internals, t } = makePlayingMatch(true);
     const a = internals.players.get('a')!;
     const b = internals.players.get('b')!;
@@ -220,7 +220,7 @@ describe('developer god mode — Match', () => {
     expect(v.health).toBe(hp);
     expect(v.destroyedAt).toBeNull();
 
-    match.setGodMode('a', false);
+    match.setDeveloperMode('a', false);
     internals.damageVehicle(v, 100, b, t + 6);
     expect(v.health).toBe(hp - 100);
   });
@@ -231,12 +231,12 @@ describe('developer god mode — Match', () => {
     const app = readFileSync(`${root}/src/App.tsx`, 'utf8');
     const storage = readFileSync(`${root}/src/app/storage.ts`, 'utf8');
     expect(modal).toMatch(/type="password"/);
-    expect(modal).toContain('DEVELOPER_GOD_KEY');
-    expect(modal).toContain('God Mode (testing only)');
+    expect(modal).toContain('DEVELOPER_MODE_KEY');
+    expect(modal).toContain('Developer Mode (testing only)');
     expect(app).toContain("case 'devMode'");
     expect(app).toContain("type: 'setDevMode'");
     expect(storage).toContain('developerKey');
-    expect(storage).toContain('godMode');
+    expect(storage).toContain('developerMode');
   });
 });
 
@@ -339,13 +339,13 @@ class TestClient {
   }
 }
 
-describe('developer god mode — server key and WebSocket flow', () => {
+describe('Developer Mode — server key and WebSocket flow', () => {
   let server: ServerHandle | null = null;
   let client: TestClient | null = null;
   let previousKey: string | undefined;
 
   beforeEach(() => {
-    previousKey = process.env.DEVELOPER_GOD_KEY;
+    previousKey = process.env.DEVELOPER_MODE_KEY;
   });
 
   afterEach(async () => {
@@ -353,13 +353,13 @@ describe('developer god mode — server key and WebSocket flow', () => {
     client = null;
     if (server) await server.close();
     server = null;
-    if (previousKey === undefined) delete process.env.DEVELOPER_GOD_KEY;
-    else process.env.DEVELOPER_GOD_KEY = previousKey;
+    if (previousKey === undefined) delete process.env.DEVELOPER_MODE_KEY;
+    else process.env.DEVELOPER_MODE_KEY = previousKey;
   });
 
   it('denies unset and wrong keys, grants verified keys, and applies mid-match toggles to snapshots', async () => {
     const testKey = `dev-test-${randomBytes(12).toString('hex')}`;
-    delete process.env.DEVELOPER_GOD_KEY;
+    delete process.env.DEVELOPER_MODE_KEY;
     server = await startServer(0, '127.0.0.1');
     const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
     client = await TestClient.connect(wsUrl, 'Dev Tester');
@@ -371,7 +371,7 @@ describe('developer god mode — server key and WebSocket flow', () => {
     expect(reply).toEqual({ type: 'devMode', unlocked: false, enabled: false });
 
     // With env configured, a wrong key is rejected.
-    process.env.DEVELOPER_GOD_KEY = testKey;
+    process.env.DEVELOPER_MODE_KEY = testKey;
     mark = client.messages.length;
     client.send({ type: 'setDevMode', enabled: true, key: 'wrong-key' });
     reply = await client.waitFor('devMode', undefined, mark);
@@ -407,31 +407,31 @@ describe('developer god mode — server key and WebSocket flow', () => {
     const start = await client.waitFor('matchStart', undefined, mark);
     const selfStart = start.snapshot.players.find((p) => p.id === client!.id)!;
     const botStart = start.snapshot.players.find((p) => p.id === bot.id)!;
-    expect(selfStart.godMode).toBe(true);
-    expect(botStart.godMode).toBe(false);
+    expect(selfStart.developerMode).toBe(true);
+    expect(botStart.developerMode).toBe(false);
 
     // Disable mid-match: response and snapshots both reflect it.
     mark = client.messages.length;
     client.send({ type: 'setDevMode', enabled: false, key: testKey });
     reply = await client.waitFor('devMode', undefined, mark);
     expect(reply).toEqual({ type: 'devMode', unlocked: true, enabled: false });
-    const offSnap = await client.waitFor('snapshot', (m) => m.snapshot.players.some((p) => p.id === client!.id && p.godMode === false), mark);
-    expect(offSnap.snapshot.players.find((p) => p.id === client!.id)!.godMode).toBe(false);
+    const offSnap = await client.waitFor('snapshot', (m) => m.snapshot.players.some((p) => p.id === client!.id && p.developerMode === false), mark);
+    expect(offSnap.snapshot.players.find((p) => p.id === client!.id)!.developerMode).toBe(false);
 
-    // Re-enable mid-match: next snapshot shows god mode again.
+    // Re-enable mid-match: next snapshot shows Developer Mode again.
     mark = client.messages.length;
     client.send({ type: 'setDevMode', enabled: true, key: testKey });
     reply = await client.waitFor('devMode', undefined, mark);
     expect(reply).toEqual({ type: 'devMode', unlocked: true, enabled: true });
-    const onSnap = await client.waitFor('snapshot', (m) => m.snapshot.players.some((p) => p.id === client!.id && p.godMode === true), mark);
-    expect(onSnap.snapshot.players.find((p) => p.id === client!.id)!.godMode).toBe(true);
+    const onSnap = await client.waitFor('snapshot', (m) => m.snapshot.players.some((p) => p.id === client!.id && p.developerMode === true), mark);
+    expect(onSnap.snapshot.players.find((p) => p.id === client!.id)!.developerMode).toBe(true);
 
-    // A wrong key revokes an already-active god mode.
+    // A wrong key revokes an already-active Developer Mode.
     mark = client.messages.length;
     client.send({ type: 'setDevMode', enabled: true, key: 'still-wrong' });
     reply = await client.waitFor('devMode', undefined, mark);
     expect(reply).toEqual({ type: 'devMode', unlocked: false, enabled: false });
-    const revoked = await client.waitFor('snapshot', (m) => m.snapshot.players.some((p) => p.id === client!.id && p.godMode === false), mark);
-    expect(revoked.snapshot.players.find((p) => p.id === client!.id)!.godMode).toBe(false);
+    const revoked = await client.waitFor('snapshot', (m) => m.snapshot.players.some((p) => p.id === client!.id && p.developerMode === false), mark);
+    expect(revoked.snapshot.players.find((p) => p.id === client!.id)!.developerMode).toBe(false);
   }, 15000);
 });

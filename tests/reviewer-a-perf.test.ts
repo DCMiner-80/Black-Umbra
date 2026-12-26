@@ -463,7 +463,7 @@ describe('Reviewer A: pooling and recycling', () => {
     expect(effects).toContain('new SpritePool(this.root, this.tex.smoke, 220');
     expect(effects).toContain('new SpritePool(this.root, this.tex.glow, 240');
     expect(effects).toContain('new SpritePool(this.root, this.tex.spark, 340');
-    expect(effects).toContain('new LightPool(this.root, 5)');
+    expect(effects).toContain('new LightPool(this.root, 2)');
     expect(effects).toContain('if (this.tracers.length >= 72) return null;');
     expect(effects).toContain('if (this.rings.length < 20)');
     expect(effects).toContain('this.tracerCursor = (this.tracerCursor + 1) % this.tracers.length;');

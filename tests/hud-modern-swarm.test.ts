@@ -38,17 +38,17 @@ describe('modern tactical HUD theme', () => {
     expect(hud).toMatch(/for \(let heading = -360; heading <= 1080; heading \+= 15\)/);
   });
 
-  it('shows the developer god badge only from authoritative local.godMode', () => {
-    expect(hud).toContain('data-ref="godBadge"');
-    expect(hud).toMatch(/class="bu-god-badge" data-ref="godBadge"/);
-    expect(hud).toContain('GOD MODE');
-    expect(hud).toContain('DEVELOPER // INVULNERABLE');
-    expect(hud).toMatch(/this\.refs\.godBadge\.classList\.toggle\('show', Boolean\(local\.godMode\)\)/);
-    expect(hud).toMatch(/if \(!local\) \{\s*this\.refs\.godBadge\.classList\.remove\('show'\);/);
+  it('shows the Developer Mode badge only from authoritative local.developerMode', () => {
+    expect(hud).toContain('data-ref="devBadge"');
+    expect(hud).toMatch(/class="bu-dev-badge" data-ref="devBadge"/);
+    expect(hud).toContain('DEVELOPER MODE');
+    expect(hud).toContain('ACTIVE // INVULNERABLE');
+    expect(hud).toMatch(/this\.refs\.devBadge\.classList\.toggle\('show', Boolean\(local\.developerMode\)\)/);
+    expect(hud).toMatch(/if \(!local\) \{\s*this\.refs\.devBadge\.classList\.remove\('show'\);/);
     // Hidden by default; only the .show state displays it.
-    expect(gameCss).toMatch(/\.bu-god-badge \{[^}]*display: none;/s);
-    expect(gameCss).toMatch(/\.bu-god-badge\.show \{ display: inline-flex; \}/);
-    expect(gameCss).not.toMatch(/\.bu-god-badge[^{]*\{[^}]*display: inline-flex;[^}]*\}\s*\.bu-god-badge\.show/s);
+    expect(gameCss).toMatch(/\.bu-dev-badge \{[^}]*display: none;/s);
+    expect(gameCss).toMatch(/\.bu-dev-badge\.show \{ display: inline-flex; \}/);
+    expect(gameCss).not.toMatch(/\.bu-dev-badge[^{]*\{[^}]*display: inline-flex;[^}]*\}\s*\.bu-dev-badge\.show/s);
   });
 
   it('keeps every existing HUD ref, control binding and layout contract', () => {
@@ -75,7 +75,7 @@ describe('modern tactical HUD theme', () => {
     expect(hud).toContain('data-ref="weaponName">MK-4 CARBINE');
     expect(hud).toContain('data-ref="weaponRole">ASSAULT RIFLE');
     // Existing classes engine and browser scripts toggle must remain.
-    for (const cls of ['bu-hud', 'bu-hud-main', 'bu-labels', 'bu-briefing', 'bu-pause', 'bu-scope', 'bu-god-badge']) {
+    for (const cls of ['bu-hud', 'bu-hud-main', 'bu-labels', 'bu-briefing', 'bu-pause', 'bu-scope', 'bu-dev-badge']) {
       expect(hud).toContain(cls);
     }
   });
@@ -98,7 +98,7 @@ describe('modern tactical HUD theme', () => {
     expect(theme).toContain('--hud-sand: #d6b37a');
     expect(theme).toContain('--hud-bone: #ece6d8');
     expect(theme).toContain('.bu-compass {');
-    expect(theme).toContain('.bu-god-badge {');
+    expect(theme).toContain('.bu-dev-badge {');
     expect(theme).not.toMatch(/#7df9ff|#4cc9f0|#62e8ff/i);
     expect(gameCss).toMatch(/\.bu-controls-hint \{[^}]*max-width: 560px;/s);
     expect(gameCss).toMatch(/\.bu-vitals \{[^}]*width: 244px;/s);

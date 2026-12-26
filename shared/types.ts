@@ -36,8 +36,8 @@ export interface GameSettings {
   micGain: number;
   /** Developer-only client key. Verified on the server; never trusted on its own. */
   developerKey: string;
-  /** Developer-only god mode request. Effective only when developerKey verifies server-side. */
-  godMode: boolean;
+  /** Developer-only Developer Mode request. Effective only when developerKey verifies server-side. */
+  developerMode: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -56,7 +56,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   pushToTalk: false,
   micGain: 1,
   developerKey: '',
-  godMode: false,
+  developerMode: false,
 };
 
 // ---------- Maps ----------
@@ -258,8 +258,8 @@ export interface PlayerSnapshot {
   sliding?: boolean;
   mantling?: boolean;
   sprinting?: boolean;
-  /** True only while this player has server-verified developer god mode. */
-  godMode?: boolean;
+  /** True only while this player has server-verified Developer Mode. */
+  developerMode?: boolean;
   alive: boolean;
   health: number;
   shield: number;

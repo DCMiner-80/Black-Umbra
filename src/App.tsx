@@ -230,8 +230,8 @@ export default function App() {
       const socket = socketRef.current;
       socket?.send({ type: 'hello', name: p.name, color: p.color, emblem: p.emblem });
       const dev = settingsRef.current;
-      if (dev.godMode || dev.developerKey.trim().length > 0) {
-        socket?.send({ type: 'setDevMode', enabled: dev.godMode, key: dev.developerKey });
+      if (dev.developerMode || dev.developerKey.trim().length > 0) {
+        socket?.send({ type: 'setDevMode', enabled: dev.developerMode, key: dev.developerKey });
       }
       return;
     }
@@ -507,11 +507,11 @@ export default function App() {
     setSettings(next);
     settingsRef.current = next;
     saveSettings(next);
-    if (prev.developerKey !== next.developerKey || prev.godMode !== next.godMode) {
-      const clearing = next.developerKey.trim().length === 0 && !next.godMode;
+    if (prev.developerKey !== next.developerKey || prev.developerMode !== next.developerMode) {
+      const clearing = next.developerKey.trim().length === 0 && !next.developerMode;
       setDevStatus((s) => (clearing ? { unlocked: false, enabled: false, attempted: false } : { ...s, attempted: true }));
       if (socketRef.current?.isOpen()) {
-        socketRef.current.send({ type: 'setDevMode', enabled: next.godMode, key: next.developerKey });
+        socketRef.current.send({ type: 'setDevMode', enabled: next.developerMode, key: next.developerKey });
       }
     }
   }

@@ -1,7 +1,7 @@
 # Tactical Movement / Sprint & Feel Review
 
 Reviewer: Read-only gameplay/architecture sub-agent
-Scope: `shared/movement.ts`, `shared/tuning.ts`, `server/bots.ts`, `server/match.ts`, `src/game/engine.ts`, `src/game/weaponRig.ts`, `tests/movement-swarm.test.ts`, `tests/tactical-feel-swarm.test.ts`, `tests/god-mode-swarm.test.ts`, and reviewer regression tests.
+Scope: `shared/movement.ts`, `shared/tuning.ts`, `server/bots.ts`, `server/match.ts`, `src/game/engine.ts`, `src/game/weaponRig.ts`, `tests/movement-swarm.test.ts`, `tests/tactical-feel-swarm.test.ts`, `tests/developer-mode-swarm.test.ts`, and reviewer regression tests.
 Date: 2026-12-26 (re-review after T1/T2 fixes)
 
 ## Verdict: **PASS**
@@ -43,7 +43,7 @@ Independent runtime probe (5 ammo, press reload, then release R and send `sprint
 - Reload started: true. Sprint on the reload-press tick: false.
 - During the full 1.9 s reload (114 ticks): `move.sprinting` never became true; max speed stayed 7.10 m/s (walk). Snapshot `sprinting:false` throughout.
 - After the reload finished: ammo refilled to 36; holding forward + sprint engaged normally and reached 9.60 m/s; snapshot then showed `sprinting:true, reloading:false`.
-- Regression test `'rejects client sprint requests while firing, aiming, reloading or crouched'` in `tests/god-mode-swarm.test.ts` covers hostile raw inputs and live `movePlayer` cancellation. `tests/tactical-feel-swarm.test.ts` covers the updated engine/bot/server wiring regexes.
+- Regression test `'rejects client sprint requests while firing, aiming, reloading or crouched'` in `tests/developer-mode-swarm.test.ts` covers hostile raw inputs and live `movePlayer` cancellation. `tests/tactical-feel-swarm.test.ts` covers the updated engine/bot/server wiring regexes.
 
 ### Live sprint cancel checks (runtime probe)
 
@@ -74,5 +74,5 @@ Independent runtime probe (5 ammo, press reload, then release R and send `sprint
 ## Commands run
 
 - `npx tsc --noEmit` — exit 0.
-- `npx vitest run tests/tactical-feel-swarm.test.ts tests/movement-swarm.test.ts tests/god-mode-swarm.test.ts tests/weapon-feel-swarm.test.ts tests/reviewer-b-netcode.test.ts tests/reviewer-d-playtest.test.ts` — **6 files, 80/80 tests passed**.
+- `npx vitest run tests/tactical-feel-swarm.test.ts tests/movement-swarm.test.ts tests/developer-mode-swarm.test.ts tests/weapon-feel-swarm.test.ts tests/reviewer-b-netcode.test.ts tests/reviewer-d-playtest.test.ts` — **6 files, 80/80 tests passed**.
 - Independent `npx tsx /tmp/gameplay-probe.ts` — exit 0; probe JSON pasted in the sections above. Probe file lives in `/tmp` and is not part of the repository.

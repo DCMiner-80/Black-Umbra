@@ -53,6 +53,75 @@ function navSegmentBlocked(ax: number, az: number, bx: number, bz: number, colli
   return segmentBlockedAtHeight(ax, az, bx, bz, 0, PLAYER_HEIGHT, colliders, NAV_BODY_RADIUS);
 }
 
+interface NavGraph {
+  nodes: [number, number][];
+  adj: number[][];
+}
+
+// Maps are immutable after creation: built-in maps are shared singletons and Forge
+// maps are rebuilt per room. Cache the route graph per map object so every bot on a
+// map shares one build instead of rebuilding the same nodes and edges at match start.
+const navGraphCache = new WeakMap<MapDef, NavGraph>();
+
+function getNavGraph(map: MapDef): NavGraph {
+  const cached = navGraphCache.get(map);
+  if (cached) return cached;
+
+  const raw: [number, number][] = map.nav.length > 0 ? map.nav : [];
+  // Height-aware node filter keeps tunnel-interior waypoints that sit under a
+  // roof slab while still rejecting solid walls, crates and rocks.
+  let nodes = raw.filter(([x, z]) => navPointFree(map, x, z));
+  const extra: [number, number][] = [];
+  const add = (x: number, z: number): void => {
+    if (!navPointFree(map, x, z, 0.7)) return;
+    for (const n of nodes) if (dist2D(n[0], n[1], x, z) < 1.4) return;
+    for (const n of extra) if (dist2D(n[0], n[1], x, z) < 1.4) return;
+    extra.push([x, z]);
+  };
+  // Coarse floor grid: guarantees routes through diagonal gaps and around Forge objects.
+  const centers: [number, number][] = [[map.ballSpawn[0], map.ballSpawn[2]], ...map.hillPoints.map((p) => [p[0], p[2]] as [number, number])];
+  for (const [cx, cz] of centers) {
+    for (const r of [14.5, 6.8]) {
+      for (let k = 0; k < 4; k++) {
+        const ang = Math.PI / 4 + (k * Math.PI) / 2;
+        add(cx + Math.cos(ang) * r, cz + Math.sin(ang) * r);
+      }
+    }
+  }
+  if (map.id === 'forge_custom' || nodes.length < 4) {
+    const step = 6;
+    const lim = map.halfSize - 4;
+    for (let x = -lim; x <= lim; x += step) {
+      for (let z = -lim; z <= lim; z += step) {
+        add(x, z);
+      }
+    }
+  }
+  for (const n of extra) nodes.push(n);
+  if (nodes.length === 0) {
+    nodes = [
+      [map.bases.alpha.x, map.bases.alpha.z],
+      [map.bases.bravo.x, map.bases.bravo.z],
+    ];
+  }
+  const adj = nodes.map((a, i) => {
+    const list: number[] = [];
+    for (let j = 0; j < nodes.length; j++) {
+      if (i === j) continue;
+      const b = nodes[j];
+      if (dist2D(a[0], a[1], b[0], b[1]) > 48) continue;
+      // Ground-height segment test lets routes pass under tunnel ceilings and
+      // raised decks while still routing around walls, rocks and cover.
+      if (navSegmentBlocked(a[0], a[1], b[0], b[1], map.colliders)) continue;
+      list.push(j);
+    }
+    return list;
+  });
+  const graph: NavGraph = { nodes, adj };
+  navGraphCache.set(map, graph);
+  return graph;
+}
+
 export interface BotThinkContext {
   now: number;
   dt: number;
@@ -99,6 +168,7 @@ export class BotController {
   private readonly difficulty: BotDifficulty;
   private readonly nodes: [number, number][];
   private readonly adj: number[][];
+  private readonly navColliders: MapCollider[];
   private readonly slot: number;
 
   private targetId: string | null = null;
@@ -141,57 +211,10 @@ export class BotController {
     this.difficulty = difficulty;
     this.slot = hashString(id) % 6;
 
-    const raw: [number, number][] = map.nav.length > 0 ? map.nav : [];
-    // Height-aware node filter keeps tunnel-interior waypoints that sit under a
-    // roof slab while still rejecting solid walls, crates and rocks.
-    let nodes = raw.filter(([x, z]) => navPointFree(map, x, z));
-    const extra: [number, number][] = [];
-    const add = (x: number, z: number): void => {
-      if (!navPointFree(map, x, z, 0.7)) return;
-      for (const n of nodes) if (dist2D(n[0], n[1], x, z) < 1.4) return;
-      for (const n of extra) if (dist2D(n[0], n[1], x, z) < 1.4) return;
-      extra.push([x, z]);
-    };
-    // Coarse floor grid: guarantees routes through diagonal gaps and around Forge objects.
-    const centers: [number, number][] = [[map.ballSpawn[0], map.ballSpawn[2]], ...map.hillPoints.map((p) => [p[0], p[2]] as [number, number])];
-    for (const [cx, cz] of centers) {
-      for (const r of [14.5, 6.8]) {
-        for (let k = 0; k < 4; k++) {
-          const ang = Math.PI / 4 + (k * Math.PI) / 2;
-          add(cx + Math.cos(ang) * r, cz + Math.sin(ang) * r);
-        }
-      }
-    }
-    if (map.id === 'forge_custom' || nodes.length < 4) {
-      const step = 6;
-      const lim = map.halfSize - 4;
-      for (let x = -lim; x <= lim; x += step) {
-        for (let z = -lim; z <= lim; z += step) {
-          add(x, z);
-        }
-      }
-    }
-    for (const n of extra) nodes.push(n);
-    if (nodes.length === 0) {
-      nodes = [
-        [map.bases.alpha.x, map.bases.alpha.z],
-        [map.bases.bravo.x, map.bases.bravo.z],
-      ];
-    }
-    this.nodes = nodes;
-    this.adj = nodes.map((a, i) => {
-      const list: number[] = [];
-      for (let j = 0; j < nodes.length; j++) {
-        if (i === j) continue;
-        const b = nodes[j];
-        if (dist2D(a[0], a[1], b[0], b[1]) > 48) continue;
-        // Ground-height segment test lets routes pass under tunnel ceilings and
-        // raised decks while still routing around walls, rocks and cover.
-        if (navSegmentBlocked(a[0], a[1], b[0], b[1], map.colliders)) continue;
-        list.push(j);
-      }
-      return list;
-    });
+    const graph = getNavGraph(map);
+    this.nodes = graph.nodes;
+    this.adj = graph.adj;
+    this.navColliders = map.colliders;
   }
 
   think(ctx: BotThinkContext): PlayerInput {
@@ -667,6 +690,20 @@ export class BotController {
       const b = pos(j);
       return !navSegmentBlocked(a[0], a[1], b[0], b[1], colliders);
     };
+    // Adjacency edges were already filtered with the same blocked-segment test
+    // when the nav graph was built, so only the start/goal edges need a new test
+    // when the caller uses the map's own colliders.
+    const skipAdjacentCheck = colliders === this.navColliders;
+    const relax = (u: number, v: number, checkVisible: boolean): void => {
+      if (done[v]) return;
+      const a = pos(u);
+      const b = pos(v);
+      const d = dist[u] + dist2D(a[0], a[1], b[0], b[1]);
+      if (d >= dist[v]) return;
+      if (checkVisible && !visible(u, v)) return;
+      dist[v] = d;
+      prev[v] = u;
+    };
 
     for (let iter = 0; iter < total; iter++) {
       let u = -1;
@@ -679,22 +716,12 @@ export class BotController {
       }
       if (u === -1 || u === G) break;
       done[u] = true;
-      const relax = (v: number): void => {
-        if (done[v]) return;
-        const a = pos(u);
-        const b = pos(v);
-        const d = dist[u] + dist2D(a[0], a[1], b[0], b[1]);
-        if (d >= dist[v]) return;
-        if (!visible(u, v)) return;
-        dist[v] = d;
-        prev[v] = u;
-      };
       if (u === S) {
-        for (let v = 0; v < n; v++) relax(v);
-        relax(G);
+        for (let v = 0; v < n; v++) relax(u, v, true);
+        relax(u, G, true);
       } else if (u < n) {
-        for (const v of this.adj[u]) relax(v);
-        relax(G);
+        for (const v of this.adj[u]) relax(u, v, !skipAdjacentCheck);
+        relax(u, G, true);
       }
     }
 
