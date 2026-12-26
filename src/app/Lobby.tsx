@@ -282,7 +282,7 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot }: L
         </div>
         <div className="lobby-topbar-right">
           <span className={`conn-dot conn-dot--${connected ? 'on' : 'reconnecting'}`} />
-          <span>{connected ? 'UPLINK ONLINE' : 'RECONNECTING…'}</span>
+          <span>{connected ? 'NETWORK ONLINE' : 'RECONNECTING…'}</span>
         </div>
       </header>
 
@@ -648,7 +648,7 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot }: L
               <div className="eyebrow">FIELD NOTES</div>
               <p>
                 {mapInfo.description} {infection
-                  ? 'Infected hunt with Void Blades. Survivors hold out until the timer ends.'
+                  ? 'Infected hunt with Tactical Knives. Survivors hold out until the timer ends.'
                   : 'Shields recharge. Power weapons and the Raider vehicle spawn on the arena.'}
               </p>
             </div>
@@ -735,7 +735,7 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot }: L
             <Loader2 size={32} className="spin" />
             <div className="eyebrow">SQUAD DEPLOYING</div>
             <h2>ENTERING {room.mapName || mapInfo.name}</h2>
-            <p>{modeDef.name} · Stand by for orbital drop.</p>
+            <p>{modeDef.name} · Stand by for deployment.</p>
           </div>
         </div>
       ) : null}

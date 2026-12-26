@@ -50,84 +50,91 @@ interface ThemeConfig {
   fill: { color: string; intensity: number; pos: [number, number, number] };
   metal: { dark: string; mid: string; light: string; warm: string };
   farRockTint: string;
+  /** Muted practical amber used for hazard lamps and markers instead of neon map colors. */
+  accent: string;
 }
 
+// Grounded modern-military lighting: dusty daylight, overcast urban steel, cold dawn and industrial dusk.
 const THEME_CONFIG: Record<MapTheme, ThemeConfig> = {
   canyon: {
-    fogColor: '#5f5750',
-    fogDensity: 0.004,
-    skyTop: '#0c1f2c',
-    skyHorizon: '#ef9558',
-    sunColor: '#ffe2b8',
-    cloudColor: '#2b2530',
-    cloudLit: '#ffb377',
-    cloudAmount: 1.0,
-    storminess: 0.85,
-    starAmount: 0.55,
+    fogColor: '#8a7b69',
+    fogDensity: 0.0036,
+    skyTop: '#3b4c5b',
+    skyHorizon: '#d6b18a',
+    sunColor: '#ffe0b8',
+    cloudColor: '#55565a',
+    cloudLit: '#e2c19c',
+    cloudAmount: 0.62,
+    storminess: 0.22,
+    starAmount: 0.08,
     auroraAmount: 0,
     sunDir: [0.04, 0.1, -0.99],
-    sunLight: { color: '#ffc992', intensity: 3.4, pos: [-30, 36, -78] },
-    hemi: { sky: '#9ac8d6', ground: '#4a3a31', intensity: 0.95 },
-    fill: { color: '#62dcff', intensity: 1.0, pos: [42, 28, 46] },
-    metal: { dark: '#a3a8ad', mid: '#ced2d6', light: '#f4f5f6', warm: '#ffcf8c' },
-    farRockTint: '#f6e6d8',
+    sunLight: { color: '#ffd6a4', intensity: 3.1, pos: [-30, 36, -78] },
+    hemi: { sky: '#a9bcc9', ground: '#5a4a3e', intensity: 0.86 },
+    fill: { color: '#7c9bb0', intensity: 0.55, pos: [42, 28, 46] },
+    metal: { dark: '#6a6f73', mid: '#a8adb0', light: '#dfe2e3', warm: '#e0b37a' },
+    farRockTint: '#d8c7b3',
+    accent: '#c9a46a',
   },
   citadel: {
-    fogColor: '#161736',
-    fogDensity: 0.005,
-    skyTop: '#05061a',
-    skyHorizon: '#413490',
-    sunColor: '#a9d4ff',
-    cloudColor: '#0e0f25',
-    cloudLit: '#a77cff',
-    cloudAmount: 0.75,
-    storminess: 0.55,
-    starAmount: 0.8,
+    fogColor: '#343a41',
+    fogDensity: 0.0036,
+    skyTop: '#1b232c',
+    skyHorizon: '#8a8f93',
+    sunColor: '#ecd9c2',
+    cloudColor: '#343a40',
+    cloudLit: '#b39a82',
+    cloudAmount: 0.7,
+    storminess: 0.32,
+    starAmount: 0.06,
     auroraAmount: 0,
     sunDir: [0.42, 0.46, -0.78],
-    sunLight: { color: '#a9c2ff', intensity: 2.3, pos: [32, 52, 24] },
-    hemi: { sky: '#7e80e4', ground: '#1b1c3a', intensity: 0.95 },
-    fill: { color: '#c06bff', intensity: 0.95, pos: [-32, 26, -30] },
-    metal: { dark: '#9499cc', mid: '#c4c9ee', light: '#f2f4ff', warm: '#ff7ad9' },
-    farRockTint: '#d6d8f2',
+    sunLight: { color: '#e6d2bd', intensity: 2.1, pos: [32, 52, 24] },
+    hemi: { sky: '#8d9ca8', ground: '#333538', intensity: 0.82 },
+    fill: { color: '#c99a68', intensity: 0.5, pos: [-32, 26, -30] },
+    metal: { dark: '#565b61', mid: '#969ca2', light: '#d4d7da', warm: '#e0b37a' },
+    farRockTint: '#aeb4bb',
+    accent: '#b58c58',
   },
   frost: {
-    fogColor: '#7c9ab6',
-    fogDensity: 0.0045,
-    skyTop: '#0c1e31',
-    skyHorizon: '#8fc0e2',
-    sunColor: '#fff0d2',
-    cloudColor: '#6d849c',
-    cloudLit: '#f5d9b8',
-    cloudAmount: 0.7,
-    storminess: 0.28,
-    starAmount: 0.45,
-    auroraAmount: 0.9,
+    fogColor: '#8d9eac',
+    fogDensity: 0.0038,
+    skyTop: '#2c4052',
+    skyHorizon: '#c6d2da',
+    sunColor: '#f5e2c4',
+    cloudColor: '#8b9aa6',
+    cloudLit: '#ead5bd',
+    cloudAmount: 0.78,
+    storminess: 0.2,
+    starAmount: 0.04,
+    auroraAmount: 0,
     sunDir: [0.42, 0.34, -0.84],
-    sunLight: { color: '#fff0d4', intensity: 2.05, pos: [34, 46, -24] },
-    hemi: { sky: '#a9cde6', ground: '#5f7891', intensity: 0.78 },
-    fill: { color: '#5fdcff', intensity: 0.45, pos: [-30, 22, 30] },
-    metal: { dark: '#8393a1', mid: '#b4c4d1', light: '#e6f0f7', warm: '#ffc27a' },
-    farRockTint: '#d6e6f2',
+    sunLight: { color: '#f2dfc6', intensity: 2.1, pos: [34, 46, -24] },
+    hemi: { sky: '#b6c7d6', ground: '#667888', intensity: 0.8 },
+    fill: { color: '#88a9bd', intensity: 0.4, pos: [-30, 22, 30] },
+    metal: { dark: '#66737e', mid: '#a3b1bc', light: '#dbe4ea', warm: '#d9b384' },
+    farRockTint: '#d7e1e8',
+    accent: '#c2a06f',
   },
   forge: {
-    fogColor: '#181735',
-    fogDensity: 0.0048,
-    skyTop: '#080a18',
-    skyHorizon: '#7346c7',
-    sunColor: '#ffe0b0',
-    cloudColor: '#15122e',
-    cloudLit: '#b06bff',
-    cloudAmount: 0.7,
-    storminess: 0.45,
-    starAmount: 0.9,
+    fogColor: '#3b3c3e',
+    fogDensity: 0.004,
+    skyTop: '#242a30',
+    skyHorizon: '#b28d6d',
+    sunColor: '#ffd7ac',
+    cloudColor: '#3c4044',
+    cloudLit: '#c79870',
+    cloudAmount: 0.65,
+    storminess: 0.3,
+    starAmount: 0.05,
     auroraAmount: 0,
     sunDir: [0.22, 0.3, -0.93],
-    sunLight: { color: '#ffdca6', intensity: 2.4, pos: [24, 42, -46] },
-    hemi: { sky: '#7b68c8', ground: '#211d42', intensity: 0.9 },
-    fill: { color: '#ffc857', intensity: 0.85, pos: [-32, 22, 26] },
-    metal: { dark: '#958ebf', mid: '#c6bfe8', light: '#f4f0ff', warm: '#ffd166' },
-    farRockTint: '#ddd4ff',
+    sunLight: { color: '#ffcf9c', intensity: 2.6, pos: [24, 42, -46] },
+    hemi: { sky: '#9aa4ab', ground: '#383532', intensity: 0.84 },
+    fill: { color: '#d98f55', intensity: 0.65, pos: [-32, 22, 26] },
+    metal: { dark: '#5e6062', mid: '#9b9d9e', light: '#d8d8d5', warm: '#e3b171' },
+    farRockTint: '#c1bcb4',
+    accent: '#c79c5e',
   },
 };
 
@@ -249,7 +256,7 @@ export class World {
     this.sky = new SkyDome({
       top: this.cfg.skyTop,
       horizon: this.cfg.skyHorizon,
-      accent: this.palette.accent,
+      accent: this.cfg.accent,
       sunColor: this.cfg.sunColor,
       cloudColor: this.cfg.cloudColor,
       cloudLit: this.cfg.cloudLit,
@@ -450,10 +457,10 @@ export class World {
       'accent',
       () =>
         new THREE.MeshStandardMaterial({
-          color: this.palette.accent,
-          emissive: this.palette.accent,
-          emissiveIntensity: 2.7,
-          roughness: 0.32,
+          color: this.cfg.accent,
+          emissive: this.cfg.accent,
+          emissiveIntensity: 0.85,
+          roughness: 0.46,
           metalness: 0.35,
         }),
     );
@@ -463,10 +470,10 @@ export class World {
       'accentSoft',
       () =>
         new THREE.MeshStandardMaterial({
-          color: '#0c1017',
-          emissive: this.palette.accent,
-          emissiveIntensity: 1.05,
-          roughness: 0.4,
+          color: '#1c2024',
+          emissive: this.cfg.accent,
+          emissiveIntensity: 0.34,
+          roughness: 0.52,
           metalness: 0.3,
         }),
     );
@@ -476,11 +483,11 @@ export class World {
       'rail',
       () =>
         new THREE.MeshStandardMaterial({
-          color: '#0d1219',
-          emissive: this.palette.accent,
-          emissiveIntensity: 0.85,
-          roughness: 0.35,
-          metalness: 0.4,
+          color: '#1d2126',
+          emissive: this.cfg.accent,
+          emissiveIntensity: 0.14,
+          roughness: 0.5,
+          metalness: 0.45,
         }),
     );
   }
@@ -489,10 +496,10 @@ export class World {
       'accentHot',
       () =>
         new THREE.MeshStandardMaterial({
-          color: this.palette.accent,
-          emissive: this.palette.accent,
-          emissiveIntensity: 3.5,
-          roughness: 0.28,
+          color: this.cfg.accent,
+          emissive: this.cfg.accent,
+          emissiveIntensity: 1.15,
+          roughness: 0.42,
           metalness: 0.3,
         }),
     );
@@ -504,8 +511,8 @@ export class World {
         new THREE.MeshStandardMaterial({
           color: this.cfg.metal.warm,
           emissive: this.cfg.metal.warm,
-          emissiveIntensity: 1.6,
-          roughness: 0.36,
+          emissiveIntensity: 0.7,
+          roughness: 0.46,
           metalness: 0.25,
         }),
     );
@@ -529,9 +536,9 @@ export class World {
       'warmSoft',
       () =>
         new THREE.MeshStandardMaterial({
-          color: '#120d08',
+          color: '#1c1813',
           emissive: this.cfg.metal.warm,
-          emissiveIntensity: 1.6,
+          emissiveIntensity: 0.65,
           roughness: 0.45,
           metalness: 0.2,
         }),
@@ -542,9 +549,9 @@ export class World {
       'win:accent',
       () =>
         new THREE.MeshStandardMaterial({
-          color: '#0a1420',
-          emissive: this.palette.accent,
-          emissiveIntensity: 0.95,
+          color: '#161c22',
+          emissive: this.cfg.accent,
+          emissiveIntensity: 0.42,
           roughness: 0.22,
           metalness: 0.35,
         }),
@@ -555,9 +562,9 @@ export class World {
       'win:warm',
       () =>
         new THREE.MeshStandardMaterial({
-          color: '#1a120a',
+          color: '#1d1812',
           emissive: this.cfg.metal.warm,
-          emissiveIntensity: 1.05,
+          emissiveIntensity: 0.55,
           roughness: 0.22,
           metalness: 0.3,
         }),
@@ -584,8 +591,8 @@ export class World {
           metalness: 0.05,
           clearcoat: 1,
           clearcoatRoughness: 0.08,
-          emissive: new THREE.Color(this.palette.accent),
-          emissiveIntensity: 0.42,
+          emissive: new THREE.Color(this.cfg.accent),
+          emissiveIntensity: 0.18,
           transparent: true,
           opacity: 0.9,
           envMapIntensity: 1.5,
@@ -598,12 +605,12 @@ export class World {
       'ice:crystal',
       () =>
         new THREE.MeshPhysicalMaterial({
-          color: '#d9f7ff',
-          roughness: 0.08,
+          color: '#d4e2ea',
+          roughness: 0.14,
           metalness: 0.02,
           clearcoat: 1,
-          emissive: new THREE.Color(this.palette.accent),
-          emissiveIntensity: 1.1,
+          emissive: new THREE.Color(this.cfg.accent),
+          emissiveIntensity: 0.3,
           transparent: true,
           opacity: 0.86,
           envMapIntensity: 1.6,
@@ -616,7 +623,7 @@ export class World {
       new THREE.MeshBasicMaterial({
         color,
         transparent: opacity < 1,
-        opacity,
+        opacity: Math.min(1, opacity * 0.65),
         blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
         depthWrite: false,
       }),
@@ -625,10 +632,10 @@ export class World {
 
   private initPulses(): void {
     this.pulses.push(
-      { mats: [this.accentMat], base: 1.85, amp: 0.38, speed: 2.0, phase: 0 },
-      { mats: [this.accentSoftMat], base: 0.85, amp: 0.18, speed: 1.6, phase: 0.8 },
-      { mats: [this.accentHotMat], base: 2.25, amp: 0.5, speed: 2.3, phase: 0.4 },
-      { mats: [this.warmMat], base: 1.25, amp: 0.18, speed: 1.3, phase: 1.7 },
+      { mats: [this.accentMat], base: 0.82, amp: 0.14, speed: 1.4, phase: 0 },
+      { mats: [this.accentSoftMat], base: 0.32, amp: 0.06, speed: 1.2, phase: 0.8 },
+      { mats: [this.accentHotMat], base: 1.12, amp: 0.2, speed: 1.6, phase: 0.4 },
+      { mats: [this.warmMat], base: 0.68, amp: 0.1, speed: 1.1, phase: 1.7 },
     );
   }
 
@@ -1154,7 +1161,7 @@ export class World {
       if (h >= 4) {
         const halo = new THREE.Mesh(
           new THREE.TorusGeometry(Math.min(w, d) * 0.42, 0.07, 6, this.quality === 'high' ? 40 : 28),
-          this.glow(this.palette.accent, 0.72),
+          this.glow(this.cfg.accent, 0.72),
         );
         halo.rotation.x = Math.PI / 2;
         halo.position.y = h * 0.26;
@@ -1318,7 +1325,7 @@ export class World {
       'decal:ring',
       () =>
         new THREE.MeshBasicMaterial({
-          color: this.palette.accent,
+          color: this.cfg.accent,
           transparent: true,
           opacity: 0.34,
           blending: THREE.AdditiveBlending,
@@ -1341,7 +1348,7 @@ export class World {
     if (!low) {
       addRing(9.7, 9.82, 0.12, 0.027);
       const tickGeo = new THREE.PlaneGeometry(0.09, 0.62);
-      const tickMat = this.glow(this.palette.accent, 0.3);
+      const tickMat = this.glow(this.cfg.accent, 0.3);
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
         const tick = new THREE.Mesh(tickGeo, tickMat);
@@ -1367,7 +1374,7 @@ export class World {
     }
 
     if (this.theme === 'canyon' || this.theme === 'forge') {
-      const spokeMat = this.glow(this.palette.accent, 0.13);
+      const spokeMat = this.glow(this.cfg.accent, 0.13);
       for (let i = 0; i < 4; i++) {
         const spoke = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 13.2), spokeMat);
         spoke.rotation.x = -Math.PI / 2;
@@ -1403,7 +1410,7 @@ export class World {
       arc.position.z = 0.3;
       shrine.add(arc);
     }
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(7.35, 0.07, 6, low ? 32 : 48), this.glow(this.palette.accent, 0.8));
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(7.35, 0.07, 6, low ? 32 : 48), this.glow(this.cfg.accent, 0.8));
     shrine.add(rim);
 
     if (!low) {
@@ -1422,16 +1429,16 @@ export class World {
 
     const haloRing = new THREE.Mesh(
       new THREE.TorusGeometry(8.8, 0.045, 6, low ? 32 : 64),
-      this.glow(this.palette.accent, 0.34),
+      this.glow(this.cfg.accent, 0.34),
     );
     haloRing.rotation.x = Math.PI / 2;
     haloRing.position.set(0, 10.7, 0);
     this.root.add(haloRing);
     this.spins.push({ obj: haloRing, axis: 'y', speed: -0.22 });
 
-    const halo = this.addGlowSprite(this.root, this.palette.accent, 0, 11.6, 0, 11, 11, 0.3);
+    const halo = this.addGlowSprite(this.root, this.cfg.accent, 0, 11.6, 0, 11, 11, 0.3);
     halo.renderOrder = 3;
-    this.addPoint(0, 11.1, 0, this.palette.accent, 34, 24, 1.2, 0.3);
+    this.addPoint(0, 11.1, 0, this.cfg.accent, 34, 24, 1.2, 0.3);
   }
 
   // -------------------------------------------------------------------------
@@ -1781,7 +1788,7 @@ export class World {
       blending: THREE.AdditiveBlending,
       fog: false,
       uniforms: {
-        accent: { value: new THREE.Color(this.palette.accent) },
+        accent: { value: new THREE.Color(this.cfg.accent) },
         sunColor: { value: new THREE.Color(this.palette.sun) },
         time: { value: 0 },
       },
@@ -1825,13 +1832,13 @@ export class World {
       crystal.position.set(sx * 27.5, 32.4, 8);
       crystal.scale.set(0.7, 1.7, 0.7);
       g.add(crystal);
-      this.addGlowSprite(g, this.palette.accent, sx * 27.5, 26, 10.8, 10, 16, 0.25);
+      this.addGlowSprite(g, this.cfg.accent, sx * 27.5, 26, 10.8, 10, 16, 0.25);
     }
 
     // Atmosphere halos around the gate.
     const halo = this.addGlowSprite(g, '#ffb27a', 0, 27.5, -2.5, 96, 96, 0.3);
     halo.renderOrder = 1;
-    const halo2 = this.addGlowSprite(g, this.palette.accent, 0, 27.5, -1.5, 56, 56, 0.26);
+    const halo2 = this.addGlowSprite(g, this.cfg.accent, 0, 27.5, -1.5, 56, 56, 0.26);
     halo2.renderOrder = 1;
 
     this.spins.push({ obj: ring, axis: 'z', speed: 0.025 });
@@ -1894,11 +1901,11 @@ export class World {
     }
 
     // Beacon beam + haze glow.
-    const beamMat = this.glow(this.palette.accent, 0.1);
+    const beamMat = this.glow(this.cfg.accent, 0.1);
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 3.2, 48, 14, 1, true), beamMat);
     beam.position.y = 48;
     g.add(beam);
-    const glow = this.addGlowSprite(g, this.palette.accent, 0, 16, 0, 130, 100, 0.22);
+    const glow = this.addGlowSprite(g, this.cfg.accent, 0, 16, 0, 130, 100, 0.22);
     glow.renderOrder = 1;
   }
 
@@ -2013,7 +2020,7 @@ export class World {
     const finGeo = new THREE.BoxGeometry(0.16, 1.5, 1.4);
     const engineGeo = new THREE.SphereGeometry(0.5, 8, 6);
     const warmGlow = this.glow(this.cfg.metal.warm, 0.95);
-    const accentGlow = this.glow(this.palette.accent, 0.9);
+    const accentGlow = this.glow(this.cfg.accent, 0.9);
 
     for (let i = 0; i < count; i++) {
       const ship = new THREE.Group();
@@ -2112,7 +2119,7 @@ export class World {
       }
     }
 
-    const haloMat = this.glow(this.palette.accent, 0.38);
+    const haloMat = this.glow(this.cfg.accent, 0.38);
     const halo = new THREE.Mesh(new THREE.TorusGeometry(74, 1.4, 8, low ? 48 : 96), haloMat);
     halo.position.set(8, 70, -164);
     halo.rotation.set(0.5, 0, 0.2);
@@ -2121,7 +2128,7 @@ export class World {
     halo2.position.set(8, 72, -166);
     halo2.rotation.set(0.4, 0.2, -0.12);
     this.root.add(halo2);
-    this.addGlowSprite(this.root, this.palette.accent, 8, 70, -166, 170, 170, 0.16);
+    this.addGlowSprite(this.root, this.cfg.accent, 8, 70, -166, 170, 170, 0.16);
 
     // Ground neon strips radiating outside the fence.
     for (let i = 0; i < 6; i++) {
@@ -2226,7 +2233,7 @@ export class World {
       gate.add(arc);
     }
     this.spins.push({ obj: gate, axis: 'z', speed: 0.01 });
-    this.addGlowSprite(gate, this.palette.accent, 0, 0, -2, 112, 112, 0.22);
+    this.addGlowSprite(gate, this.cfg.accent, 0, 0, -2, 112, 112, 0.22);
 
     // Distant monolith pillars.
     const pillars = low ? 8 : 14;
@@ -2268,7 +2275,7 @@ export class World {
     const low = this.isLow;
     const rng = mulberry(strSeed(this.map.id + ':mist'));
     const mistCount = low ? 5 : this.quality === 'medium' ? 9 : 13;
-    const mistColor = theme === 'canyon' ? '#d8c2b1' : theme === 'frost' ? '#eef6ff' : theme === 'citadel' ? '#8a7bff' : '#b79cff';
+    const mistColor = theme === 'canyon' ? '#d6c4b2' : theme === 'frost' ? '#e8eff4' : theme === 'citadel' ? '#9aa1a8' : '#c2ad98';
     const baseOpacity = theme === 'canyon' ? 0.13 : theme === 'frost' ? 0.11 : 0.065;
     for (let i = 0; i < mistCount; i++) {
       const ang = rng() * Math.PI * 2;
@@ -2330,7 +2337,7 @@ export class World {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const color = kind === 'embers' ? '#ffb26b' : kind === 'snow' ? '#ffffff' : this.palette.accent;
+    const color = kind === 'embers' ? '#d9a06a' : kind === 'snow' ? '#f2f6f8' : '#b7ad9d';
     const size = kind === 'snow' ? 0.18 : kind === 'embers' ? 0.17 : 0.13;
     const mat = new THREE.PointsMaterial({
       color,

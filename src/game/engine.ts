@@ -232,7 +232,7 @@ export class GameEngine {
   private localPitch = 0;
   private vehiclePitch = 0.04;
   private pred: MoveState = createMoveState();
-  private readonly moveCmd: MoveCommand = { forward: 0, strafe: 0, yaw: 0, jump: false, crouch: false };
+  private readonly moveCmd: MoveCommand = { forward: 0, strafe: 0, yaw: 0, jump: false, crouch: false, sprint: false };
   private readonly moveCtx: MoveContext = { colliders: [], halfSize: 0, speedMultiplier: 1 };
   private readonly moveEvents: MoveEvents = {
     jumped: false,
@@ -1051,8 +1051,10 @@ export class GameEngine {
         if (ev.playerId === youId || near) this.audio.pickup();
         if (ev.playerId === youId) {
           const names: Record<string, string> = {
-            pulse: 'VX-9 PULSE RIFLE', sidearm: 'K-7 SIDEARM', shotgun: 'M90 BREACHER', sniper: 'SR-4 LONGSHOT',
-            rocket: 'HAVOC LAUNCHER', voidblade: 'VOID BLADE', overshield: 'OVERSHIELD', grenades: 'GRENADE PACK', bubble: 'BUBBLE SHIELD',
+            pulse: WEAPONS.pulse.name.toUpperCase(), sidearm: WEAPONS.sidearm.name.toUpperCase(),
+            shotgun: WEAPONS.shotgun.name.toUpperCase(), sniper: WEAPONS.sniper.name.toUpperCase(),
+            rocket: WEAPONS.rocket.name.toUpperCase(), voidblade: WEAPONS.voidblade.name.toUpperCase(),
+            overshield: 'OVERSHIELD', grenades: 'GRENADE PACK', bubble: 'BUBBLE SHIELD',
           };
           this.hud.popup(names[ev.item] ?? ev.item.toUpperCase(), 'objective');
         }
@@ -1495,6 +1497,11 @@ export class GameEngine {
     return this.zoomHeld || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
   }
 
+  /** Tactical sprint is requested only while moving forward without aiming, firing or reloading. */
+  private wantsSprint(forward: number): boolean {
+    return forward > 0 && !this.isZoomActive() && !this.fireHeld && !this.keys.has('KeyR') && !this.local?.reloading && this.local?.alive !== false;
+  }
+
   private onWheel(e: WheelEvent): void {
     if (!this.inputLive() || this.ended) return;
     e.preventDefault();
@@ -1511,6 +1518,7 @@ export class GameEngine {
       return {
         seq: ++this.inputSeq,
         forward: 0, strafe: 0, yaw, pitch,
+        sprint: false,
         jump: false, crouch: false, fire: false, zoom: false, reload: false,
         melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false,
       };
@@ -1523,6 +1531,7 @@ export class GameEngine {
       strafe,
       yaw,
       pitch,
+      sprint: this.wantsSprint(forward),
       jump: this.keys.has('Space'),
       crouch: this.keys.has('KeyC'),
       fire: this.fireHeld,
@@ -1673,6 +1682,7 @@ export class GameEngine {
     this.moveCmd.forward = forward;
     this.moveCmd.strafe = strafe;
     this.moveCmd.yaw = this.localYaw;
+    this.moveCmd.sprint = this.wantsSprint(forward);
     this.moveCmd.jump = this.keys.has('Space');
     this.moveCmd.crouch = crouch;
     this.moveCtx.colliders = this.map.colliders;
@@ -1708,8 +1718,9 @@ export class GameEngine {
     const moving = (forward !== 0 || strafe !== 0) && this.pred.onGround && !this.pred.mantling;
     if (moving) {
       const crouching = crouch || this.pred.crouching;
-      this.stepPhase += dt * (crouching ? 7.6 : 10.6);
-      this.stepAccum += dt * (crouching ? 0.72 : 1);
+      const sprinting = this.pred.sprinting;
+      this.stepPhase += dt * (crouching ? 7.6 : sprinting ? 13.2 : 10.6);
+      this.stepAccum += dt * (crouching ? 0.72 : sprinting ? 1.22 : 1);
       if (this.stepAccum >= 0.44) {
         this.stepAccum = 0;
         this.audio.footstep(this.map.theme);
@@ -2006,6 +2017,7 @@ export class GameEngine {
       this.rigPose.cameraPitch = 0;
       this.rigPose.cameraYaw = 0;
       this.rigPose.strafeRoll = 0;
+      this.rigPose.sprint = 0;
       return;
     }
 
@@ -2025,6 +2037,7 @@ export class GameEngine {
       this.rigPose.cameraPitch = 0;
       this.rigPose.cameraYaw = 0;
       this.rigPose.strafeRoll = 0;
+      this.rigPose.sprint = 0;
       return;
     }
 
@@ -2058,6 +2071,7 @@ export class GameEngine {
     ri.reloadAmount = reloadTarget;
     ri.moving = (forward !== 0 || strafe !== 0) && this.pred.onGround && !this.pred.mantling;
     ri.crouching = this.pred.crouching || crouching;
+    ri.sprinting = active && this.pred.sprinting && !zoomed && !this.fireHeld && !local.reloading;
     ri.strafe = strafe;
     ri.onGround = this.pred.onGround;
     ri.vy = this.pred.vy;
@@ -2092,15 +2106,17 @@ export class GameEngine {
       'YXZ',
     );
 
-    // Smooth binocular / smart-link zoom via a spring whose stiffness is live-tunable.
+    // Smooth binocular / ADS zoom via a spring whose stiffness is live-tunable.
     const fovK = Math.max(20, rigCfg.zoomStiffness * 8);
     const fovD = rigCfg.zoomDamping > 0 ? rigCfg.zoomDamping : criticalDamping(fovK);
     this.fovSpring.setParams(fovK, fovD);
-    // Per-weapon smart-link FOV is read live from the central tuning config.
+    // Per-weapon ADS FOV is read live from the central tuning config.
     const zoomFov = TUNING_CONFIG.weapons[weapon].zoomFov > 0
       ? TUNING_CONFIG.weapons[weapon].zoomFov
       : rigCfg.defaultZoomFov;
-    this.fovSpring.setTarget(zoomed ? zoomFov : this.baseFov());
+    // Sprint adds a subtle FOV push; ADS still owns the FOV target while zoomed.
+    const sprintFov = rp.sprint * Math.max(0, moveCfg.sprint.fovKick);
+    this.fovSpring.setTarget(zoomed ? zoomFov : this.baseFov() + sprintFov);
     this.fovSpring.update(dt);
     camera.fov = clamp(this.fovSpring.value, 12, 140);
     camera.updateProjectionMatrix();

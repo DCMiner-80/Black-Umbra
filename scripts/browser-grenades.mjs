@@ -415,21 +415,31 @@ async function main() {
   }, 4000, 40);
   await sleep(gpu.software ? 1100 : 450);
   const afterCooldown = await readHud(page);
-  const sentInsideCooldown = cooldownProbe.secondSent && cooldownProbe.gap !== null && cooldownProbe.gap <= 620;
-  if (cooldownFirst.ok && sentInsideCooldown) {
+  // The server cooldown starts when each input reaches the 30 Hz match tick, so the client send
+  // gap alone is not exact on ~400 ms software frames. A gap well below 650 ms must be rejected; a
+  // gap well above it must accept both; the narrow jitter band records a consistent INFO result.
+  const cooldownGap = cooldownProbe.secondSent ? cooldownProbe.gap : null;
+  const sentInsideCooldown = cooldownGap !== null && cooldownGap <= 560;
+  if (cooldownFirst.ok && cooldownGap !== null && cooldownGap <= 560) {
     check(
       'Second right click inside the 650 ms cooldown is sent but rejected',
       afterCooldown.frag === beforeCooldown - 1,
-      `send gap=${cooldownProbe.gap} ms, frag ${beforeCooldown} -> ${afterCooldown.frag}, sends=${JSON.stringify(cooldownProbe)}`,
+      `send gap=${cooldownGap} ms, frag ${beforeCooldown} -> ${afterCooldown.frag}, sends=${JSON.stringify(cooldownProbe)}`,
     );
-  } else if (cooldownFirst.ok && cooldownProbe.secondSent && cooldownProbe.gap !== null) {
-    // Software WebGL runs at ~2 FPS, so two input frames can be >650 ms apart. The server then
-    // legitimately accepts both clicks. The exact 650 ms boundary is unit-tested server-side.
-    // Verify the result is consistent: a second accepted click must spend a second frag.
-    results.push({ name: 'INFO cooldown rejection probe exceeded the cooldown', ok: afterCooldown.frag === beforeCooldown - 2, detail: `send gap=${cooldownProbe.gap} ms > 650 ms on slow software frames; frag ${beforeCooldown} -> ${afterCooldown.frag} (both accepted, as expected); exact boundary is unit-tested in tests/grenade-rmb-swarm.test.ts` });
-    console.log(`INFO  Cooldown probe send gap ${cooldownProbe.gap} ms exceeded 650 ms on software frames; frag ${beforeCooldown} -> ${afterCooldown.frag}.`);
+  } else if (cooldownFirst.ok && cooldownGap !== null && cooldownGap < 740) {
+    // Software WebGL runs at ~2 FPS, so input frames can leave a 560-740 ms jitter band around the
+    // 650 ms cooldown. Either one (rejected) or two (accepted) frags spent is consistent here; the
+    // exact boundary is unit-tested in tests/grenade-rmb-swarm.test.ts.
+    const consistent = afterCooldown.frag === beforeCooldown - 1 || afterCooldown.frag === beforeCooldown - 2;
+    check('Cooldown probe stays consistent in software-frame jitter band', consistent, `send gap=${cooldownGap} ms (560-740 ms jitter band); frag ${beforeCooldown} -> ${afterCooldown.frag}; exact 650 ms boundary unit-tested`);
+  } else if (cooldownFirst.ok && cooldownGap !== null) {
+    check(
+      'Two right clicks spaced past the cooldown both spend a frag',
+      afterCooldown.frag === beforeCooldown - 2,
+      `send gap=${cooldownGap} ms, frag ${beforeCooldown} -> ${afterCooldown.frag}`,
+    );
   } else {
-    check('Second right click inside the cooldown is rejected', false, `probe=${JSON.stringify(cooldownProbe)}, frag ${beforeCooldown} -> ${afterCooldown.frag}`);
+    check('Second right click cooldown probe dispatched both clicks', false, `probe=${JSON.stringify(cooldownProbe)}, frag ${beforeCooldown} -> ${afterCooldown.frag}`);
   }
   // A third click after the cooldown expires must consume a frag. Wait out the full cooldown from
   // the last accepted send, even when two slow software frames separated the earlier clicks.

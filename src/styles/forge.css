@@ -1435,3 +1435,26 @@
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
+
+/* Modern tactical palette override. */
+.forge-shell {
+  --fg-bg: #0b0c0c;
+  --fg-panel: rgba(21, 22, 21, 0.92);
+  --fg-panel-2: rgba(15, 16, 15, 0.88);
+  --fg-line: rgba(214, 196, 164, 0.16);
+  --fg-line-strong: rgba(214, 196, 164, 0.32);
+  --fg-text: #ece6d8;
+  --fg-muted: #9f9888;
+  --fg-dim: #746f62;
+  --fg-cyan: #d6b37a;
+  --fg-violet: #a9947c;
+  --fg-amber: #e0a85a;
+  --fg-danger: #d96552;
+  --fg-green: #9fbf9a;
+  --fg-display: 'Rajdhani', 'Segoe UI', sans-serif;
+  --fg-ui: 'Rajdhani', 'Segoe UI', sans-serif;
+  background:
+    radial-gradient(ellipse 70% 55% at 50% -10%, rgba(214, 179, 122, 0.08), transparent 65%),
+    radial-gradient(ellipse 50% 45% at 105% 110%, rgba(214, 196, 164, 0.05), transparent 70%),
+    var(--fg-bg);
+}

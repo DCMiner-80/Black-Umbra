@@ -39,11 +39,16 @@ export interface PostFXFrame {
 /** Medium quality softens bloom and grain. High reads TUNING_CONFIG.postfx live. */
 const MEDIUM_SCALE = { bloom: 0.82, grain: 1.15, vignette: 0.94, grade: 0.94 } as const;
 
+// Tactical grade multipliers keep the live tuning knobs authoritative while
+// steering the shipped look toward restrained, modern military contrast.
+const TACTICAL_BLOOM = { strength: 0.58, radius: 0.72, threshold: 1.18 } as const;
+const TACTICAL_GRADE = { grain: 0.8, vignette: 0.85, chroma: 0.55, contrast: 1.07 } as const;
+
 const THEME_SATURATION: Record<MapTheme, number> = {
-  canyon: 1.06,
-  citadel: 1.1,
-  frost: 0.98,
-  forge: 1.08,
+  canyon: 0.86,
+  citadel: 0.8,
+  frost: 0.84,
+  forge: 0.84,
 };
 
 const GRADE_SHADER = {
@@ -55,12 +60,12 @@ const GRADE_SHADER = {
     flash: { value: 0 },
     damage: { value: 0 },
     speed: { value: 0 },
-    grain: { value: 0.024 },
-    vignette: { value: 0.36 },
-    chroma: { value: 0.0024 },
-    contrast: { value: 1.06 },
-    saturation: { value: 1.07 },
-    gradeAmount: { value: 0.92 },
+    grain: { value: 0.018 },
+    vignette: { value: 0.32 },
+    chroma: { value: 0.0014 },
+    contrast: { value: 1.11 },
+    saturation: { value: 0.92 },
+    gradeAmount: { value: 1 },
     shieldHit: { value: 0 },
     shieldBreak: { value: 0 },
     emp: { value: 0 },
@@ -182,11 +187,11 @@ const GRADE_SHADER = {
         c += refl * floorMask * mirrorMask * ssrStrength * 0.75;
       }
 
-      // Split tone: teal shadows, warm highlights.
+      // Tactical split tone: cool steel/teal shadows, warm sand highlights.
       float shadowW = 1.0 - smoothstep(0.02, 0.44, luma);
       float highW = smoothstep(0.42, 1.0, luma);
-      c += vec3(-0.012, 0.008, 0.032) * shadowW * gradeAmount;
-      c *= mix(vec3(1.0), vec3(1.055, 1.0, 0.925), highW * gradeAmount);
+      c += vec3(-0.016, 0.002, 0.02) * shadowW * gradeAmount;
+      c *= mix(vec3(1.0), vec3(1.05, 1.0, 0.935), highW * gradeAmount);
 
       // Contrast around perceptual mid grey, then saturation. EMP briefly flattens contrast.
       float liveContrast = mix(contrast, 1.0, clamp(emp * empContrast, 0.0, 0.85));
@@ -414,9 +419,9 @@ export class PostFX {
     const med = this.quality === 'medium';
     this.renderer.toneMappingExposure = Math.max(0.2, Math.min(3, cfg.exposure));
     if (this.bloomPass) {
-      this.bloomPass.strength = cfg.bloom.strength * (med ? MEDIUM_SCALE.bloom : 1);
-      this.bloomPass.radius = cfg.bloom.radius;
-      this.bloomPass.threshold = cfg.bloom.threshold;
+      this.bloomPass.strength = cfg.bloom.strength * TACTICAL_BLOOM.strength * (med ? MEDIUM_SCALE.bloom : 1);
+      this.bloomPass.radius = cfg.bloom.radius * TACTICAL_BLOOM.radius;
+      this.bloomPass.threshold = cfg.bloom.threshold * TACTICAL_BLOOM.threshold;
     }
     if (this.gtaoPass) {
       this.gtaoPass.blendIntensity = cfg.ssao.intensity;
@@ -429,10 +434,10 @@ export class PostFX {
     this.ssrStrength = this.quality === 'high' && this.ssrEnabledHigh ? clamp01(cfg.ssr.opacity) : 0;
     const u = this.gradeUniforms;
     if (!u) return;
-    u.grain.value = cfg.grade.grain * (med ? MEDIUM_SCALE.grain : 1);
-    u.vignette.value = cfg.grade.vignette * (med ? MEDIUM_SCALE.vignette : 1);
-    u.chroma.value = cfg.grade.chroma;
-    u.contrast.value = cfg.grade.contrast;
+    u.grain.value = cfg.grade.grain * TACTICAL_GRADE.grain * (med ? MEDIUM_SCALE.grain : 1);
+    u.vignette.value = cfg.grade.vignette * TACTICAL_GRADE.vignette * (med ? MEDIUM_SCALE.vignette : 1);
+    u.chroma.value = cfg.grade.chroma * TACTICAL_GRADE.chroma;
+    u.contrast.value = cfg.grade.contrast * TACTICAL_GRADE.contrast;
     u.saturation.value = cfg.grade.saturation * this.themeSat;
     u.gradeAmount.value = cfg.grade.gradeAmount * (med ? MEDIUM_SCALE.grade : 1);
     u.ssrStrength.value = this.ssrStrength;
@@ -597,52 +602,52 @@ interface EnvTheme {
 
 const ENV_THEMES: Record<MapTheme, EnvTheme> = {
   canyon: {
-    top: '#0a2531',
-    upper: '#26505b',
-    horizon: '#ff9558',
-    horizonGlow: '#ffd79a',
-    ground: '#2a211c',
-    groundDeep: '#120d0b',
-    sun: '#fff0d2',
-    sunGlow: '#ff9a4f',
-    bars: ['#6ff0ff', '#9ff6ff', '#ffc36b'],
-    cloud: '#3d4f58',
+    top: '#22313c',
+    upper: '#4d5f6b',
+    horizon: '#c79d78',
+    horizonGlow: '#e6c8a6',
+    ground: '#3a3028',
+    groundDeep: '#171310',
+    sun: '#fff0d8',
+    sunGlow: '#e7b27b',
+    bars: ['#d9b07a', '#b9c2c7', '#e8d2ae'],
+    cloud: '#5c646a',
   },
   citadel: {
-    top: '#070a1c',
-    upper: '#231d52',
-    horizon: '#b45bff',
-    horizonGlow: '#ff6ad5',
-    ground: '#0d0e20',
-    groundDeep: '#050510',
-    sun: '#ffe0ff',
-    sunGlow: '#c06bff',
-    bars: ['#8b7dff', '#ff4fd8', '#ffd166'],
-    cloud: '#2c2a5a',
+    top: '#161d24',
+    upper: '#35414b',
+    horizon: '#8c9298',
+    horizonGlow: '#c2b29d',
+    ground: '#25282b',
+    groundDeep: '#101214',
+    sun: '#f1e5d6',
+    sunGlow: '#c9a47e',
+    bars: ['#c6a273', '#9aa6ad', '#dfd2bd'],
+    cloud: '#3a4249',
   },
   frost: {
-    top: '#12314a',
-    upper: '#5f95bd',
-    horizon: '#e8f4ff',
-    horizonGlow: '#ffffff',
-    ground: '#3d5a70',
-    groundDeep: '#16242f',
-    sun: '#ffffff',
-    sunGlow: '#bfe6ff',
-    bars: ['#7fe8ff', '#d4f4ff', '#ffcf8a'],
-    cloud: '#8fb1c9',
+    top: '#1f3243',
+    upper: '#56717f',
+    horizon: '#d4dee4',
+    horizonGlow: '#eef2f4',
+    ground: '#4c5c67',
+    groundDeep: '#1c262e',
+    sun: '#fff4e2',
+    sunGlow: '#e7d2b8',
+    bars: ['#d9c7a8', '#b7c9d3', '#e6edf0'],
+    cloud: '#8a9ba7',
   },
   forge: {
-    top: '#0d0a22',
-    upper: '#3a2470',
-    horizon: '#ff9d4d',
-    horizonGlow: '#ffd166',
-    ground: '#1a1428',
-    groundDeep: '#090612',
-    sun: '#ffe1a8',
-    sunGlow: '#ffb14d',
-    bars: ['#ffc857', '#b3a2ff', '#7defff'],
-    cloud: '#3f3470',
+    top: '#1b1f23',
+    upper: '#3b3c3e',
+    horizon: '#b78d68',
+    horizonGlow: '#e2c19a',
+    ground: '#2c2925',
+    groundDeep: '#12100e',
+    sun: '#ffe3b9',
+    sunGlow: '#d2905a',
+    bars: ['#d39a5e', '#c7b18f', '#9d9b93'],
+    cloud: '#44464a',
   },
 };
 
@@ -710,8 +715,8 @@ function drawEnvironment(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2
   ctx.fillStyle = core;
   ctx.fillRect(sunX - h * 0.2, sunY - h * 0.2, h * 0.4, h * 0.4);
 
-  // Neon / emissive light bars around the horizon so glossy metal picks up
-  // teal or accent streak reflections.
+  // Warm practical light streaks around the horizon so glossy metal picks up
+  // restrained sand or steel reflections instead of neon bands.
   const barRng = mulberry(4242);
   for (let i = 0; i < 14; i++) {
     const bx = barRng() * w;
@@ -721,12 +726,12 @@ function drawEnvironment(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2
     const color = t.bars[i % t.bars.length];
     const g = ctx.createLinearGradient(0, by - bh, 0, by + bh);
     g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(0.5, hexA(color, 0.65));
+    g.addColorStop(0.5, hexA(color, 0.42));
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(bx - bw / 2, by - bh, bw, bh * 2);
     const bloom = ctx.createRadialGradient(bx, by, 0, bx, by, bw * 4.5);
-    bloom.addColorStop(0, hexA(color, 0.32));
+    bloom.addColorStop(0, hexA(color, 0.2));
     bloom.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = bloom;
     ctx.fillRect(bx - bw * 4.5, by - bw * 4.5, bw * 9, bw * 9);

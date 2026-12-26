@@ -166,10 +166,12 @@ const QUALITY_OPTIONS: { id: Quality; label: string }[] = [
 
 export function SettingsModal({
   settings,
+  devStatus,
   onChange,
   onClose,
 }: {
   settings: GameSettings;
+  devStatus: { unlocked: boolean; enabled: boolean; attempted: boolean };
   onChange: (next: GameSettings) => void;
   onClose: () => void;
 }) {
@@ -177,6 +179,17 @@ export function SettingsModal({
     onChange({ ...settings, [key]: value });
   };
   const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const hasDevKey = settings.developerKey.trim().length > 0;
+  const devStatusText = devStatus.unlocked && devStatus.enabled
+    ? 'Server verified — god mode active'
+    : devStatus.unlocked
+      ? 'Server verified — toggle to enable'
+      : hasDevKey
+        ? (devStatus.attempted ? 'Developer access locked — key not accepted' : 'Checking developer key with the server…')
+        : 'Set DEVELOPER_GOD_KEY on the server to unlock';
+  const devStatusColor = devStatus.unlocked
+    ? (devStatus.enabled ? '#8be28b' : '#e8c56a')
+    : hasDevKey ? '#ff8a7a' : 'rgba(225, 235, 240, 0.65)';
 
   return (
     <Modal
@@ -349,8 +362,43 @@ export function SettingsModal({
             />
           </div>
         </section>
+
+        <section className="settings-section">
+          <h3>
+            <Zap size={17} /> Developer
+          </h3>
+          <div className="settings-fields">
+            <label className="field">
+              <span className="field-label">Developer Key</span>
+              <input
+                className="text-input"
+                type="password"
+                value={settings.developerKey}
+                maxLength={128}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Server DEVELOPER_GOD_KEY"
+                aria-label="Developer key"
+                onChange={(e) => set('developerKey', e.target.value.slice(0, 128))}
+                onKeyDown={(e) => e.stopPropagation()}
+              />
+              <span className="toggle-hint">
+                Test-only access. The server checks the key against its DEVELOPER_GOD_KEY value.
+              </span>
+            </label>
+            <Toggle
+              checked={settings.godMode}
+              onChange={(v) => set('godMode', v)}
+              label="God Mode (testing only)"
+              hint="Blocks all damage for you, including vehicles. Other players are not affected."
+            />
+            <p className="settings-note" style={{ color: devStatusColor, margin: 0 }} role="status">
+              {devStatusText}
+            </p>
+          </div>
+        </section>
       </div>
-      <p className="settings-note">Changes save automatically. Gameplay and video settings apply the next time you deploy.</p>
+      <p className="settings-note">Changes save automatically. Gameplay and video settings apply the next time you deploy. Developer god mode applies immediately.</p>
     </Modal>
   );
 }
@@ -358,7 +406,7 @@ export function SettingsModal({
 // ---------- How to play ----------
 
 const CONTROLS: [string, string][] = [
-  ['W A S D', 'Move'],
+  ['W A S D', 'Move (hold forward to tactical sprint)'],
   ['MOUSE', 'Aim'],
   ['LEFT CLICK', 'Fire weapon'],
   ['RIGHT CLICK', 'Throw frag grenade'],

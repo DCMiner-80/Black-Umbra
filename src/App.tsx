@@ -85,6 +85,11 @@ export default function App() {
   const [socketStatus, setSocketStatus] = useState<SocketStatus>('connecting');
   const [booted, setBooted] = useState(false);
   const [pingMs, setPingMs] = useState<number | null>(null);
+  const [devStatus, setDevStatus] = useState<{ unlocked: boolean; enabled: boolean; attempted: boolean }>({
+    unlocked: false,
+    enabled: false,
+    attempted: false,
+  });
 
   const [activeGame, setActiveGame] = useState(false);
   const [matchKey, setMatchKey] = useState(0);
@@ -222,7 +227,12 @@ export default function App() {
 
     if (status === 'connected') {
       const p = profileRef.current;
-      socketRef.current?.send({ type: 'hello', name: p.name, color: p.color, emblem: p.emblem });
+      const socket = socketRef.current;
+      socket?.send({ type: 'hello', name: p.name, color: p.color, emblem: p.emblem });
+      const dev = settingsRef.current;
+      if (dev.godMode || dev.developerKey.trim().length > 0) {
+        socket?.send({ type: 'setDevMode', enabled: dev.godMode, key: dev.developerKey });
+      }
       return;
     }
 
@@ -231,6 +241,7 @@ export default function App() {
       selfIdRef.current = null;
       setSelfId(null);
       setPingMs(null);
+      setDevStatus({ unlocked: false, enabled: false, attempted: false });
       resetSession();
       if (!lostNotifiedRef.current) {
         lostNotifiedRef.current = true;
@@ -252,6 +263,11 @@ export default function App() {
           hadLostRef.current = false;
           pushToast('Connection restored. Room state was reset.', 'success', 'UPLINK RESTORED');
         }
+        break;
+      }
+
+      case 'devMode': {
+        setDevStatus({ unlocked: message.unlocked, enabled: message.enabled, attempted: true });
         break;
       }
 
@@ -487,9 +503,17 @@ export default function App() {
   }
 
   function handleSettingsChange(next: GameSettings) {
+    const prev = settingsRef.current;
     setSettings(next);
     settingsRef.current = next;
     saveSettings(next);
+    if (prev.developerKey !== next.developerKey || prev.godMode !== next.godMode) {
+      const clearing = next.developerKey.trim().length === 0 && !next.godMode;
+      setDevStatus((s) => (clearing ? { unlocked: false, enabled: false, attempted: false } : { ...s, attempted: true }));
+      if (socketRef.current?.isOpen()) {
+        socketRef.current.send({ type: 'setDevMode', enabled: next.godMode, key: next.developerKey });
+      }
+    }
   }
 
   function leaveRoom() {
@@ -664,6 +688,7 @@ export default function App() {
           {activePanel === 'settings' ? (
             <SettingsModal
               settings={settings}
+              devStatus={devStatus}
               onChange={handleSettingsChange}
               onClose={() => setActivePanel(null)}
             />

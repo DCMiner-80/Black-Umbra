@@ -1,9 +1,11 @@
 # BLACK UMBRA
 
-BLACK UMBRA is a fast browser-based sci-fi arena shooter for 2 or more players. You play as a modern Special Forces operator on small 3D maps and fight with rifles, snipers, grenades, a Raider vehicle and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
+BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more players. You play as a modern Special Forces operator on small 3D maps and fight with rifles, snipers, grenades, a Raider vehicle and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
 
 ## Features
 
+- Original modern tactical style: tactical sprint with a weapon-lowered carry pose, compass HUD, restrained military color grade, and modern weapon models.
+- Modern weapon names: MK-4 Carbine, P9 Sidearm, M12 Breacher, SR-7 Longshot, LAW Launcher, Tactical Knife and Raider Twin Cannon.
 - 5 game modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
 - 3 arenas (Umbra Basin, Citadel Nine, Frostline) plus custom maps from the Forge editor.
@@ -11,9 +13,11 @@ BLACK UMBRA is a fast browser-based sci-fi arena shooter for 2 or more players. 
 - Theater mode that saves your matches and plays them back.
 - Built with React 19, TypeScript, Vite, Three.js and a Node WebSocket server.
 
+The look and feel are an original take on modern tactical shooters. The game does not use Call of Duty names, logos, slogans, assets, maps or UI.
+
 ## Controls
 
-- `W A S D` — move.
+- `W A S D` — move. Hold forward on the ground while not aiming, firing, or reloading to build into a tactical sprint.
 - Mouse — aim.
 - `Left click` — fire weapon.
 - `Right click` — throw a frag grenade. You start with 5 frags, and each throw has a 650 ms cooldown.
@@ -32,6 +36,20 @@ BLACK UMBRA is a fast browser-based sci-fi arena shooter for 2 or more players. 
 - `M` — mute or unmute audio.
 - `Tab` — scoreboard.
 - `Esc` — pause or release the mouse.
+
+## Developer God Mode
+
+God mode is for the developer and is locked by a server-side key. Set a private `DEVELOPER_GOD_KEY` before you start the game server, for example:
+
+```bash
+DEVELOPER_GOD_KEY="your-private-key" npm start
+```
+
+1. Open http://127.0.0.1:3001 (or your server URL).
+2. Open **Settings → Developer**.
+3. Enter the same private key and turn on **God Mode (testing only)**.
+
+The server checks the key and blocks all damage to that player, including vehicle damage. The HUD shows the `GOD MODE // DEVELOPER // INVULNERABLE` badge while it is active. Other players cannot enable it without the key. If `DEVELOPER_GOD_KEY` is not set, god mode stays locked. God mode also turns off if the developer disconnects, and bots cannot receive it. Do not commit or share your key. Clear the key field or turn the toggle off to disable god mode right away.
 
 ## Requirements
 
@@ -65,9 +83,13 @@ npm start
 ```bash
 npm test              # unit tests (Vitest)
 npm run typecheck     # TypeScript check
-npm run test:browser  # headless browser play test (32 checks)
+npm run test:browser  # headless browser smoke play test
 ```
 
 The browser test needs Playwright Chromium and the dev server. Install Chromium once with `npx playwright install chromium`. Then start `npm run dev` in one terminal and run `npm run test:browser` in another. The test opens two players, plays a full match on Umbra Basin, and checks the menu, lobby, voice, HUD, shooting, movement, results and Theater.
 
-Extra browser playtests for the operator model, HUD controls and right-click frag grenades live in `scripts/browser-grenades.mjs`, `scripts/browser-operator-visual.mjs` and `scripts/browser-operator-closeup.mjs`. Run one against a built game with `BASE_URL=http://127.0.0.1:3001 node scripts/browser-grenades.mjs` after `npm run build && npm start`.
+Extra browser playtests for the operator model, HUD controls, right-click frag grenades and developer god mode live in `scripts/browser-grenades.mjs`, `scripts/browser-operator-visual.mjs`, `scripts/browser-operator-closeup.mjs` and `scripts/browser-godmode.mjs`. Run one against a built game with `BASE_URL=http://127.0.0.1:3001 node scripts/browser-grenades.mjs` after `npm run build && npm start` (use the same pattern for the operator scripts). The god-mode playtest starts its own temporary server with a random key, so it needs no key setup:
+
+```bash
+node scripts/browser-godmode.mjs
+```

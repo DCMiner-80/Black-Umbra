@@ -38,8 +38,8 @@ function crate(id: string, x: number, z: number, w: number, h: number, d: number
   return { id, pos: [x, h / 2, z], size: [w, h, d] };
 }
 
-describe('Halo 3 movement core', () => {
-  it('has a floaty Halo jump arc and a clean landing event', () => {
+describe('Tactical movement core', () => {
+  it('has a crisp tactical jump arc and a clean landing event', () => {
     const ev = events();
     const state = createMoveState(0, 0, 10, true);
     const ctx = context([]);
@@ -71,10 +71,10 @@ describe('Halo 3 movement core', () => {
     const expectedAirtime = (2 * cfg.jumpSpeed) / cfg.gravity;
     expect(state.onGround).toBe(true);
     expect(landings).toBe(1);
-    expect(apex).toBeGreaterThan(2.2);
+    expect(apex).toBeGreaterThan(1.9);
     expect(apex).toBeCloseTo(expectedApex, 0);
-    // Floaty: about a full second of hang time (modern twitch shooters sit near 0.6s).
-    expect(airtime).toBeGreaterThan(0.95);
+    // Snappier than Halo: about 0.95 s of hang time with the lighter jump arc.
+    expect(airtime).toBeGreaterThan(0.85);
     expect(airtime).toBeCloseTo(expectedAirtime, 1);
     expect(landingSpeed).toBeGreaterThan(8);
     expect(state.y).toBe(0);

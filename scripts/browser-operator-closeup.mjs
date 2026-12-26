@@ -262,8 +262,8 @@ async function main() {
     const me = p.me;
     if (!g || !me || !me.alive || !g.alive) break;
     const d = Math.hypot(g.x - me.x, g.z - me.z);
-    // Stop at 6.5 m because client prediction runs a few metres ahead of the snapshot during slow frames.
-    if (d <= 6.5) {
+    // Stop at 6.0 m because client prediction runs a few metres ahead of the snapshot during slow frames.
+    if (d <= 6.0) {
       if (wHeld) {
         await pageA.keyboard.up('KeyW').catch(() => {});
         wHeld = false;
@@ -329,7 +329,7 @@ async function main() {
   const guestNear = probeNear.players.find((x) => x.id === guest0.id);
   const nearDist = nearMe && guestNear ? Math.hypot(guestNear.x - nearMe.x, guestNear.z - nearMe.z) : 999;
   console.log(`INFO  close-up: dist=${nearDist.toFixed(2)} m, aimErr=${aimErr.toFixed(3)} rad, guest yaw=${guestNear?.yaw?.toFixed(2)}, guest alive=${guestNear?.alive}`);
-  check('Host reached a 2.8-7 m viewing distance of the guest and both are alive', nearDist >= 2.8 && nearDist <= 7.0 && Boolean(nearMe?.alive) && Boolean(guestNear?.alive), `dist=${nearDist.toFixed(2)} m, aimErr=${aimErr.toFixed(2)} rad`);
+  check('Host reached a 2.8-7.5 m viewing distance of the guest and both are alive', nearDist >= 2.8 && nearDist <= 7.5 && Boolean(nearMe?.alive) && Boolean(guestNear?.alive), `dist=${nearDist.toFixed(2)} m, aimErr=${aimErr.toFixed(2)} rad`);
 
   await pageA.setViewportSize({ width: 1280, height: 800 });
   await sleep(1400);

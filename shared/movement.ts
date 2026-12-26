@@ -1,6 +1,6 @@
 // Deterministic arena movement shared by the authoritative server and client prediction.
-// Halo 3 feel: fast ground response, a floaty jump arc, full-value air strafing,
-// crisp hip-fire while airborne, plus tunable crouch-slide and ledge clamber.
+// Modern tactical feel: snappy ground response, tight jump arc, strong air strafing,
+// tactical sprint, plus tunable crouch-slide and ledge clamber.
 //
 // stepMovement() is allocation-free. All tuning values are read live from TUNING_CONFIG.
 
@@ -18,7 +18,10 @@ export interface MoveState {
   crouching: boolean;
   sliding: boolean;
   mantling: boolean;
+  /** True once tactical sprint has finished its windup and speed boost is active. */
+  sprinting: boolean;
   // Internal state (kept on the state object so snapshots/prediction stay allocation-free).
+  sprintTime: number;
   slideTime: number;
   slideCooldown: number;
   slideDirX: number;
@@ -40,6 +43,8 @@ export interface MoveCommand {
   yaw: number;
   jump: boolean;
   crouch: boolean;
+  /** Optional sprint request; false/undefined keeps normal walking speed. */
+  sprint?: boolean;
 }
 
 export interface MoveContext {
@@ -75,6 +80,8 @@ export function createMoveState(x = 0, y = 0, z = 0, onGround = true, vy = 0): M
     crouching: false,
     sliding: false,
     mantling: false,
+    sprinting: false,
+    sprintTime: 0,
     slideTime: 0,
     slideCooldown: 0,
     slideDirX: 0,
@@ -102,6 +109,8 @@ export function resetMoveState(state: MoveState, x: number, y: number, z: number
   state.crouching = false;
   state.sliding = false;
   state.mantling = false;
+  state.sprinting = false;
+  state.sprintTime = 0;
   state.slideTime = 0;
   state.slideCooldown = 0;
   state.slideDirX = 0;
@@ -383,6 +392,8 @@ export function stepMovement(
 
   // ----- Active mantle: scripted interpolation along a collision-safe arc. -----
   if (state.mantling) {
+    state.sprinting = false;
+    state.sprintTime = 0;
     const dur = Math.max(0.05, cfg.mantle.duration);
     advanceMantle(state, step, dur, Boolean(cmd.crouch), events);
     return;
@@ -444,6 +455,8 @@ export function stepMovement(
     state.slideCooldown = Math.max(0, slideCfg.maxTime) + Math.max(0, slideCfg.cooldown);
     state.crouching = true;
     startedSlide = true;
+    state.sprinting = false;
+    state.sprintTime = 0;
     events.slideStarted = true;
   }
   state.lastCrouch = cmd.crouch;
@@ -461,6 +474,8 @@ export function stepMovement(
     tryStartMantle(state, wishX, wishZ, radius, ctx.halfSize, colliders)
   ) {
     events.mantleStarted = true;
+    state.sprinting = false;
+    state.sprintTime = 0;
     state.lastCrouch = cmd.crouch;
     // Advance the arc on the start step too, so 30 Hz server ticks and 60 Hz
     // client substeps stay in phase through the whole clamber.
@@ -502,8 +517,28 @@ export function stepMovement(
     events.jumped = true;
   }
 
+  // ----- Tactical sprint: forward ground movement winds up, then boosts ground speed. -----
+  // Jumping, crouching, sliding, mantling, walking off an edge or releasing the
+  // sprint request (aim/fire/reload) cancels the sprint immediately. No stamina
+  // hidden state is needed, so client prediction and the server stay identical.
+  const sprintCfg = cfg.sprint;
+  const sprintRequested = Boolean(sprintCfg?.enabled) && cmd.sprint === true && cmd.forward > 0.1;
+  if (sprintRequested && state.onGround && !state.crouching && !state.sliding && !state.mantling) {
+    const windup = Math.max(0, sprintCfg.windup);
+    state.sprintTime = Math.min(windup, state.sprintTime + step);
+    state.sprinting = state.sprintTime >= windup;
+  } else {
+    state.sprintTime = 0;
+    state.sprinting = false;
+  }
+
   // ----- Horizontal velocity -----
-  const groundMax = (state.crouching && !state.sliding ? cfg.crouchSpeed : cfg.walkSpeed) * mult;
+  const sprintSpeed = Math.max(cfg.walkSpeed, sprintCfg?.speed ?? cfg.walkSpeed);
+  const groundMax = (state.crouching && !state.sliding
+    ? cfg.crouchSpeed
+    : state.sprinting
+      ? sprintSpeed
+      : cfg.walkSpeed) * mult;
   const airMax = Math.max(cfg.maxAirSpeed * mult, groundMax);
   if (state.sliding) {
     const sp = Math.hypot(state.vx, state.vz);

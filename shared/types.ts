@@ -34,6 +34,10 @@ export interface GameSettings {
   voiceEnabled: boolean;
   pushToTalk: boolean;
   micGain: number;
+  /** Developer-only client key. Verified on the server; never trusted on its own. */
+  developerKey: string;
+  /** Developer-only god mode request. Effective only when developerKey verifies server-side. */
+  godMode: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -51,6 +55,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   voiceEnabled: true,
   pushToTalk: false,
   micGain: 1,
+  developerKey: '',
+  godMode: false,
 };
 
 // ---------- Maps ----------
@@ -131,6 +137,8 @@ export interface PlayerInput {
   strafe: number;
   yaw: number;
   pitch: number;
+  /** Optional tactical-sprint request (forward + not aiming/firing). */
+  sprint?: boolean;
   jump: boolean;
   crouch: boolean;
   fire: boolean;
@@ -150,6 +158,7 @@ export const EMPTY_INPUT: PlayerInput = {
   strafe: 0,
   yaw: 0,
   pitch: 0,
+  sprint: false,
   jump: false,
   crouch: false,
   fire: false,
@@ -221,6 +230,9 @@ export interface PlayerSnapshot {
   /** Optional movement-polish state, present on authoritative snapshots. */
   sliding?: boolean;
   mantling?: boolean;
+  sprinting?: boolean;
+  /** True only while this player has server-verified developer god mode. */
+  godMode?: boolean;
   alive: boolean;
   health: number;
   shield: number;
@@ -602,6 +614,7 @@ export type ClientMessage =
   | { type: 'roomReturn' }
   | { type: 'roomChat'; text: string; channel?: 'lobby' | 'team' | 'all' }
   | { type: 'gameInput'; input: PlayerInput }
+  | { type: 'setDevMode'; enabled: boolean; key: string }
   | { type: 'voiceSignal'; to: string; data: unknown }
   | { type: 'voicePresence'; muted: boolean; speaking: boolean }
   | { type: 'ping'; t: number };
@@ -625,6 +638,7 @@ export type ServerMessage =
   | { type: 'voiceSignal'; from: string; data: unknown }
   | { type: 'voicePresence'; presence: VoicePresence; members: string[] }
   | { type: 'error'; message: string; code?: string }
+  | { type: 'devMode'; unlocked: boolean; enabled: boolean }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'kicked'; reason: string };
 

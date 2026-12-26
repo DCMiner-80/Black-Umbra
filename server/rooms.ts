@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import type {
   BotDifficulty,
@@ -41,6 +42,17 @@ const BOT_NAMES = [
 ];
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
+/** Constant-time developer key check. An unset server key always locks developer mode. */
+function developerKeyMatches(candidate: unknown): boolean {
+  const expected = (process.env.DEVELOPER_GOD_KEY ?? '').trim();
+  if (!expected || typeof candidate !== 'string') return false;
+  const supplied = candidate.trim();
+  if (!supplied || supplied.length > 256) return false;
+  const a = createHash('sha256').update(supplied, 'utf8').digest();
+  const b = createHash('sha256').update(expected, 'utf8').digest();
+  return timingSafeEqual(a, b);
+}
+
 interface ClientSession {
   id: string;
   ws: WebSocket;
@@ -55,6 +67,8 @@ interface ClientSession {
   voice: { muted: boolean; speaking: boolean };
   lastChatAt: number;
   lastChatText: string;
+  /** Server-verified developer god mode; never set by client-controlled input. */
+  devGod: boolean;
 }
 
 interface MemberInternal {
@@ -224,6 +238,7 @@ export class RoomManager {
       voice: { muted: true, speaking: false },
       lastChatAt: 0,
       lastChatText: '',
+      devGod: false,
     };
     this.sessions.set(id, session);
     this.send(session, { type: 'welcome', id, profile, serverTime: Date.now() });
@@ -296,6 +311,16 @@ export class RoomManager {
         if (room?.match && (room.status === 'playing' || room.status === 'countdown')) {
           room.match.handleInput(session.id, (msg as { input?: unknown }).input);
         }
+        break;
+      }
+      case 'setDevMode': {
+        const key = (msg as { key?: unknown }).key;
+        const enabled = (msg as { enabled?: unknown }).enabled === true;
+        const unlocked = developerKeyMatches(key);
+        session.devGod = unlocked ? enabled : false;
+        const room = session.roomId ? this.rooms.get(session.roomId) : null;
+        if (room?.match) room.match.setGodMode(session.id, session.devGod);
+        this.send(session, { type: 'devMode', unlocked, enabled: session.devGod });
         break;
       }
       case 'voiceSignal': {
@@ -811,8 +836,8 @@ export class RoomManager {
     for (const m of room.members) {
       if (m.isBot) continue;
       const s = this.sessions.get(m.id);
-      if (!s) continue;
-      if (s.roomId === room.id) s.roomId = null;
+      if (!s || s.roomId !== room.id) continue;
+      s.roomId = null;
       if (notify && s.alive) {
         this.send(s, { type: 'room', room: null });
         this.send(s, { type: 'voicePresence', presence: { playerId: '', muted: true, speaking: false }, members: [] });
@@ -1207,6 +1232,7 @@ export class RoomManager {
       ...(m.isBot ? { botDifficulty: m.botDifficulty ?? room.settings.botDifficulty } : {}),
       connected: true,
       botControlled: false,
+      devGod: m.isBot ? false : this.sessionFor(room, m.id)?.devGod === true,
     }));
 
     room.mapName = map.name;
