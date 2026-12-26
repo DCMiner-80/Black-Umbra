@@ -21,6 +21,8 @@ Play the current build here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-
 
 This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. To run the new build on your own computer, use the local steps below.
 
+Do not use a `localhost` link to play online. A `localhost` link opens whatever runs on your own computer. If that copy shows the old game, stop the old local server, pull the latest code, run `npm run build`, and start `npm start` again.
+
 ## Controls
 
 - `W A S D` — move. Hold forward on the ground while not aiming, firing, or reloading to build into a tactical sprint.
@@ -51,7 +53,7 @@ God mode is for the developer and is locked by a server-side key. Set a private 
 DEVELOPER_GOD_KEY="your-private-key" npm start
 ```
 
-1. Open `http://127.0.0.1:3001` (or your server URL).
+1. Open the new build link above, or the address printed when your local server starts.
 2. Open **Settings → Developer**.
 3. Enter the same private key and turn on **God Mode (testing only)**.
 
@@ -73,7 +75,7 @@ npm install
 npm run dev
 ```
 
-This starts the game server on port 3001 and the Vite client at `http://127.0.0.1:5173`. Open that URL in two browsers or tabs to play with a friend, or start a match with bots.
+This starts the game server on port 3001 and the Vite client on port 5173. Open the client address printed in the terminal in two browsers or tabs to play with a friend, or start a match with bots. A local server always serves the files on your computer, so rebuild and restart it to see new code.
 
 ## Run (production build)
 
@@ -82,7 +84,7 @@ npm run build
 npm start
 ```
 
-`npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on `http://127.0.0.1:3001`.
+`npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on port 3001 by default. Open the address printed in the terminal.
 
 ## Test
 
@@ -94,7 +96,7 @@ npm run test:browser  # headless browser smoke play test
 
 The browser test needs Playwright Chromium and the dev server. Install Chromium once with `npx playwright install chromium`. Then start `npm run dev` in one terminal and run `npm run test:browser` in another. The test opens two players, plays a full match on Umbra Basin, and checks the menu, lobby, voice, HUD, shooting, movement, results and Theater.
 
-Extra browser playtests for the operator model, HUD controls, right-click frag grenades and developer god mode live in `scripts/browser-grenades.mjs`, `scripts/browser-operator-visual.mjs`, `scripts/browser-operator-closeup.mjs` and `scripts/browser-godmode.mjs`. Run one against a built game with `BASE_URL=http://127.0.0.1:3001 node scripts/browser-grenades.mjs` after `npm run build && npm start` (use the same pattern for the operator scripts). The god-mode playtest starts its own temporary server with a random key, so it needs no key setup:
+Extra browser playtests for the operator model, HUD controls, right-click frag grenades and developer god mode live in `scripts/browser-grenades.mjs`, `scripts/browser-operator-visual.mjs`, `scripts/browser-operator-closeup.mjs` and `scripts/browser-godmode.mjs`. Run one against a served build with `BASE_URL=<your-server-url> node scripts/browser-grenades.mjs` after `npm run build && npm start` (use the same pattern for the operator scripts). The god-mode playtest starts its own temporary server with a random key, so it needs no key setup:
 
 ```bash
 node scripts/browser-godmode.mjs
