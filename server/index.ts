@@ -1,0 +1,275 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { RoomManager } from './rooms';
+
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DIST_DIR = path.join(ROOT_DIR, 'dist');
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.wasm': 'application/wasm',
+  '.map': 'application/json',
+};
+
+function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function serveFile(req: http.IncomingMessage, res: http.ServerResponse, filePath: string): void {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    sendJson(res, 404, { ok: false, error: 'Not found' });
+    return;
+  }
+  if (!stat.isFile()) {
+    sendJson(res, 404, { ok: false, error: 'Not found' });
+    return;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  const headers: http.OutgoingHttpHeaders = {
+    'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+    'Content-Length': stat.size,
+    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+  };
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', () => {
+    if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Read error' });
+    else res.end();
+  });
+  stream.pipe(res);
+}
+
+export interface ServerHandle {
+  server: http.Server;
+  manager: RoomManager;
+  port: number;
+  host: string;
+  close: () => Promise<void>;
+}
+
+export function startServer(port = Number(process.env.PORT || 3001), host = process.env.HOST || '127.0.0.1'): Promise<ServerHandle> {
+  const manager = new RoomManager();
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16_384 });
+  const aliveSockets = new WeakMap<WebSocket, boolean>();
+
+  wss.on('connection', (ws: WebSocket) => {
+    aliveSockets.set(ws, true);
+    ws.on('pong', () => {
+      aliveSockets.set(ws, true);
+    });
+    manager.handleConnection(ws);
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (aliveSockets.get(ws) === false) {
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      aliveSockets.set(ws, false);
+      try {
+        ws.ping();
+      } catch {
+        // ignore
+      }
+    }
+  }, 30_000);
+  heartbeat.unref?.();
+
+  const server = http.createServer((req, res) => {
+    try {
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
+        res.end();
+        return;
+      }
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const pathname = url.pathname;
+
+      if (pathname === '/api/health' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const s = manager.stats();
+        sendJson(res, 200, { ok: true, game: 'BLACK UMBRA', rooms: s.rooms, players: s.players, uptime: s.uptime });
+        return;
+      }
+      if (pathname.startsWith('/api/')) {
+        sendJson(res, 404, { ok: false, error: 'Unknown API route' });
+        return;
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+        return;
+      }
+
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(pathname);
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Bad path' });
+        return;
+      }
+      if (decoded.includes('\0')) {
+        sendJson(res, 400, { ok: false, error: 'Bad path' });
+        return;
+      }
+
+      const indexFile = path.join(DIST_DIR, 'index.html');
+      if (!fs.existsSync(indexFile)) {
+        if (decoded === '/' || decoded === '/index.html') {
+          res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end('BLACK UMBRA server is running. Start the Vite client with "npm run dev" or build with "npm run build" first.\n');
+          return;
+        }
+        sendJson(res, 404, { ok: false, error: 'Client build not found. Run npm run build.' });
+        return;
+      }
+
+      if (decoded === '/' || decoded === '/index.html') {
+        serveFile(req, res, indexFile);
+        return;
+      }
+      const candidate = path.resolve(DIST_DIR, '.' + decoded);
+      const distWithSep = DIST_DIR.endsWith(path.sep) ? DIST_DIR : DIST_DIR + path.sep;
+      if (candidate !== DIST_DIR && !candidate.startsWith(distWithSep)) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden' });
+        return;
+      }
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        serveFile(req, res, candidate);
+        return;
+      }
+      // SPA fallback for extension-less unknown paths, 404 for missing assets.
+      if (path.extname(decoded) === '') {
+        serveFile(req, res, indexFile);
+      } else {
+        sendJson(res, 404, { ok: false, error: 'Not found' });
+      }
+    } catch (err) {
+      console.error('[http] request error:', err);
+      if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Internal server error' });
+      else res.end();
+    }
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    let pathname = '';
+    try {
+      pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (pathname !== '/ws') {
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
+
+  return new Promise<ServerHandle>((resolve, reject) => {
+    const onError = (err: Error) => {
+      clearInterval(heartbeat);
+      manager.destroy();
+      reject(err);
+    };
+    server.once('error', onError);
+    server.listen(port, host, () => {
+      server.off('error', onError);
+      const addr = server.address();
+      const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+      console.log(`[BLACK UMBRA] server listening on http://${host}:${actualPort} (ws path /ws)`);
+      resolve({
+        server,
+        manager,
+        port: actualPort,
+        host,
+        close: () =>
+          new Promise<void>((res) => {
+            clearInterval(heartbeat);
+            manager.destroy();
+            for (const ws of wss.clients) {
+              try {
+                ws.terminate();
+              } catch {
+                // ignore
+              }
+            }
+            wss.close(() => {
+              server.close(() => res());
+            });
+          }),
+      });
+    });
+  });
+}
+
+const isMain = (() => {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return path.resolve(entry) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+})();
+
+if (isMain) {
+  startServer()
+    .then((handle) => {
+      const shutdown = () => {
+        console.log('\n[BLACK UMBRA] shutting down...');
+        void handle.close().then(() => process.exit(0));
+        setTimeout(() => process.exit(0), 1500).unref();
+      };
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
+      process.on('uncaughtException', (err) => {
+        console.error('[BLACK UMBRA] uncaught exception:', err);
+      });
+      process.on('unhandledRejection', (err) => {
+        console.error('[BLACK UMBRA] unhandled rejection:', err);
+      });
+    })
+    .catch((err) => {
+      console.error('[BLACK UMBRA] failed to start server:', err);
+      process.exit(1);
+    });
+}

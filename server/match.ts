@@ -1,0 +1,2442 @@
+import type {
+  BallState,
+  BotDifficulty,
+  BubbleSnapshot,
+  EquipmentId,
+  FlagState,
+  GameEvent,
+  GameMode,
+  GameSnapshot,
+  GrenadeId,
+  HillState,
+  MapCollider,
+  MapDef,
+  MatchPlayerResult,
+  MatchSummary,
+  PickupSnapshot,
+  PickupWeaponId,
+  PlayerInput,
+  PlayerSnapshot,
+  ProjectileSnapshot,
+  ReplayData,
+  ReplayEvent,
+  ReplayFrame,
+  RoomSettings,
+  ScoreState,
+  Team,
+  Vec3,
+  VehicleSnapshot,
+  WeaponId,
+} from '../shared/types';
+import { EMPTY_INPUT } from '../shared/types';
+import {
+  BALL_PICKUP_RADIUS,
+  BALL_RESET_MS,
+  BOT_DIFFICULTY,
+  BUBBLE_DURATION,
+  BUBBLE_RADIUS,
+  COUNTDOWN_MS,
+  CROUCH_EYE,
+  CROUCH_SPEED,
+  FLAG_PICKUP_RADIUS,
+  FLAG_RETURN_MS,
+  GRAVITY,
+  GRENADES,
+  HILL_RADIUS,
+  HILL_ROTATE_MS,
+  JUMP_SPEED,
+  MAX_GRENADES_PER_TYPE,
+  MAX_HEALTH,
+  MAX_SHIELD,
+  MOVE_SPEED,
+  OVERSHIELD_DURATION,
+  OVERSHIELD_EXTRA,
+  PICKUP_RADIUS,
+  PICKUP_WEAPONS,
+  PLAYER_EYE,
+  PLAYER_HEIGHT,
+  PLAYER_RADIUS,
+  RESPAWN_TIME,
+  SPAWN_PROTECTION_MS,
+  TEAM_NAMES,
+  VEHICLE_BOOST_SPEED,
+  VEHICLE_ENTER_RANGE,
+  VEHICLE_MAX_HEALTH,
+  VEHICLE_RADIUS,
+  VEHICLE_SPEED,
+  WEAPONS,
+} from '../shared/weapons';
+import {
+  clamp,
+  dist2D,
+  normalizeAngle,
+  randomId,
+  rayBoxDistance,
+  raySphereDistance,
+  raycastColliders,
+  resolveCircleVsColliders,
+  segmentBlocked,
+} from '../shared/collision';
+import { BotController } from './bots';
+import type { BotThinkContext } from './bots';
+
+export type KillWeapon = WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble';
+
+export interface InternalPlayer {
+  id: string;
+  name: string;
+  team: Team;
+  color: string;
+  emblem: string;
+  isBot: boolean;
+  botDifficulty?: BotDifficulty;
+  connected: boolean;
+  botControlled: boolean;
+  ping: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  onGround: boolean;
+  crouching: boolean;
+  alive: boolean;
+  health: number;
+  shield: number;
+  maxShieldBase: number;
+  respawnAt: number | null;
+  respawnProtectUntil: number;
+  overshieldUntil: number;
+  weapon: PickupWeaponId;
+  secondary: PickupWeaponId;
+  ammo: number;
+  secondaryAmmo: number;
+  reloading: boolean;
+  reloadEnd: number | null;
+  frags: number;
+  plasmas: number;
+  equipment: EquipmentId | null;
+  bubbleUntil: number;
+  bubbleCooldownUntil: number;
+  zoomed: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  objectivePoints: number;
+  streak: number;
+  hasFlag: Team | null;
+  hasBall: boolean;
+  infected: boolean;
+  pendingInfected: boolean;
+  vehicleId: string | null;
+  lastShotAt: number;
+  lastMeleeAt: number;
+  lastDamageAt: number;
+  lastDamageFrom: string | null;
+  lastInputSeq: number;
+  lastInputAt: number;
+  input: PlayerInput;
+  edgeQueue: PendingEdges[];
+  attackers: Map<string, number>;
+  recentKills: number[];
+  medals: string[];
+  brain: BotController | null;
+}
+
+export interface PendingEdges {
+  melee: boolean;
+  grenade: GrenadeId | null;
+  swap: boolean;
+  interact: boolean;
+  equipment: boolean;
+  drop: boolean;
+}
+
+export interface MatchPlayerSeed {
+  id: string;
+  name: string;
+  team: Team;
+  color: string;
+  emblem: string;
+  isBot: boolean;
+  botDifficulty?: BotDifficulty;
+  connected?: boolean;
+  botControlled?: boolean;
+}
+
+export interface MatchOptions {
+  roomId: string;
+  settings: RoomSettings;
+  map: MapDef;
+  seeds: MatchPlayerSeed[];
+}
+
+interface VehicleInternal {
+  id: string;
+  kind: 'raider';
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+  speed: number;
+  steer: number;
+  health: number;
+  maxHealth: number;
+  driverId: string | null;
+  boost: number;
+  wheelSpin: number;
+  destroyedAt: number | null;
+  ram: Map<string, number>;
+}
+
+interface ProjectileInternal {
+  id: string;
+  kind: 'rocket' | 'frag' | 'plasma';
+  ownerId: string;
+  team: Team;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  stickyTarget: string | null;
+  createdAt: number;
+  fuseAt: number;
+  dead: boolean;
+}
+
+interface PickupInternal {
+  id: string;
+  kind: 'weapon' | 'powerup';
+  item: PickupWeaponId | 'overshield' | 'grenades' | 'bubble';
+  x: number;
+  y: number;
+  z: number;
+  available: boolean;
+  respawnAt: number | null;
+}
+
+interface BubbleInternal extends BubbleSnapshot {}
+
+interface DamageInfo {
+  kind: KillWeapon;
+  headshot: boolean;
+  multiplier: number;
+  sticky?: boolean;
+}
+
+interface DamageResult {
+  dealt: number;
+  killed: boolean;
+  shieldBroken: boolean;
+  protected: boolean;
+  hit: boolean;
+}
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+type GameEventInput = DistributiveOmit<GameEvent, 'id'>;
+
+const n1 = (v: number) => Math.round(v * 10) / 10;
+const n3 = (v: number) => Math.round(v * 1000) / 1000;
+const PICKUP_WEAPON_SET = new Set<string>(PICKUP_WEAPONS);
+
+function forwardFrom(yaw: number, pitch: number): Vec3 {
+  const cp = Math.cos(pitch);
+  return [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
+}
+
+function approach(value: number, target: number, maxDelta: number): number {
+  if (value < target) return Math.min(target, value + maxDelta);
+  if (value > target) return Math.max(target, value - maxDelta);
+  return value;
+}
+
+export class Match {
+  readonly roomId: string;
+  readonly settings: RoomSettings;
+  readonly map: MapDef;
+  readonly mode: GameMode;
+  readonly players = new Map<string, InternalPlayer>();
+  phase: 'countdown' | 'playing' | 'ended' = 'countdown';
+  tick = 0;
+  now: number;
+  countdownEndsAt: number | null;
+  startedAt: number | null = null;
+  endsAt: number | null = null;
+  winner: Team | null = null;
+  targetScore = 0;
+  score: ScoreState = { alpha: 0, bravo: 0 };
+  events: GameEvent[] = [];
+  eventSeq = 0;
+  flags: Record<Team, FlagState> | null = null;
+  ball: BallState | null = null;
+  hill: HillState | null = null;
+  projectiles: ProjectileInternal[] = [];
+  pickups: PickupInternal[] = [];
+  vehicles = new Map<string, VehicleInternal>();
+  bubbles: BubbleInternal[] = [];
+  summary: MatchSummary | null = null;
+
+  private lastTickAt: number;
+  private initialAlphaCount = 0;
+  private firstBloodAwarded = false;
+  private ballMilestone: Record<Team, number> = { alpha: 0, bravo: 0 };
+  private lastBallCarrierId: string | null = null;
+  private ballPickupCooldownUntil = 0;
+  private replayFrames: ReplayFrame[] = [];
+  private replayEvents: ReplayEvent[] = [];
+
+  constructor(opts: MatchOptions) {
+    this.roomId = opts.roomId;
+    this.settings = opts.settings;
+    this.map = opts.map;
+    this.mode = opts.settings.mode;
+    this.now = Date.now();
+    this.lastTickAt = this.now;
+    this.countdownEndsAt = this.now + COUNTDOWN_MS;
+
+    this.initPickups();
+    this.initVehicles();
+    this.initObjectiveState();
+
+    const sorted = [...opts.seeds].sort((a, b) => (a.team === b.team ? 0 : a.team === 'alpha' ? -1 : 1));
+    for (const seed of sorted) this.addPlayer(seed);
+    // Spawn survivors first so infected can pick a start point near them.
+    for (const p of this.players.values()) {
+      if (this.mode === 'infection' && p.team === 'bravo') continue;
+      this.spawnPlayer(p, this.now, true);
+    }
+    for (const p of this.players.values()) {
+      if (this.mode === 'infection' && p.team === 'bravo') this.spawnPlayer(p, this.now, true);
+    }
+    this.initialAlphaCount = [...this.players.values()].filter((p) => p.team === 'alpha').length;
+    this.targetScore = this.mode === 'infection' ? this.initialAlphaCount : this.settings.killGoal;
+  }
+
+  // ---------- Initialisation ----------
+
+  private addPlayer(seed: MatchPlayerSeed): void {
+    const p: InternalPlayer = {
+      id: seed.id,
+      name: seed.name,
+      team: seed.team,
+      color: seed.color,
+      emblem: seed.emblem,
+      isBot: seed.isBot,
+      botDifficulty: seed.botDifficulty,
+      connected: seed.connected ?? true,
+      botControlled: seed.botControlled ?? false,
+      ping: seed.isBot ? 0 : 26,
+      x: 0,
+      y: 0,
+      z: 0,
+      yaw: 0,
+      pitch: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      onGround: true,
+      crouching: false,
+      alive: false,
+      health: MAX_HEALTH,
+      shield: MAX_SHIELD,
+      maxShieldBase: MAX_SHIELD,
+      respawnAt: null,
+      respawnProtectUntil: 0,
+      overshieldUntil: 0,
+      weapon: 'pulse',
+      secondary: 'sidearm',
+      ammo: WEAPONS.pulse.magazine,
+      secondaryAmmo: WEAPONS.sidearm.magazine,
+      reloading: false,
+      reloadEnd: null,
+      frags: 1,
+      plasmas: 1,
+      equipment: 'bubble',
+      bubbleUntil: 0,
+      bubbleCooldownUntil: 0,
+      zoomed: false,
+      kills: 0,
+      deaths: 0,
+      assists: 0,
+      score: 0,
+      objectivePoints: 0,
+      streak: 0,
+      hasFlag: null,
+      hasBall: false,
+      infected: false,
+      pendingInfected: false,
+      vehicleId: null,
+      lastShotAt: 0,
+      lastMeleeAt: 0,
+      lastDamageAt: 0,
+      lastDamageFrom: null,
+      lastInputSeq: 0,
+      lastInputAt: 0,
+      input: { ...EMPTY_INPUT },
+      edgeQueue: [],
+      attackers: new Map(),
+      recentKills: [],
+      medals: [],
+      brain: null,
+    };
+    this.players.set(p.id, p);
+  }
+
+  private initPickups(): void {
+    for (const pad of this.map.weaponPads) {
+      const isWeapon = PICKUP_WEAPON_SET.has(pad.item);
+      this.pickups.push({
+        id: pad.id,
+        kind: isWeapon ? 'weapon' : 'powerup',
+        item: pad.item,
+        x: pad.x,
+        y: 0,
+        z: pad.z,
+        available: true,
+        respawnAt: null,
+      });
+    }
+  }
+
+  private initVehicles(): void {
+    for (const def of this.map.vehicles) {
+      this.vehicles.set(def.id, {
+        id: def.id,
+        kind: 'raider',
+        x: def.x,
+        y: 0.4,
+        z: def.z,
+        yaw: def.yaw,
+        vx: 0,
+        vz: 0,
+        speed: 0,
+        steer: 0,
+        health: VEHICLE_MAX_HEALTH,
+        maxHealth: VEHICLE_MAX_HEALTH,
+        driverId: null,
+        boost: 0,
+        wheelSpin: 0,
+        destroyedAt: null,
+        ram: new Map(),
+      });
+    }
+  }
+
+  private initObjectiveState(): void {
+    if (this.mode === 'ctf') {
+      const mkFlag = (team: Team): FlagState => ({
+        team,
+        state: 'home',
+        x: this.map.bases[team].x,
+        y: 0.3,
+        z: this.map.bases[team].z,
+        carrier: null,
+        droppedAt: null,
+        returnAt: null,
+      });
+      this.flags = { alpha: mkFlag('alpha'), bravo: mkFlag('bravo') };
+    }
+    if (this.mode === 'oddball') {
+      this.ball = {
+        state: 'home',
+        x: this.map.ballSpawn[0],
+        y: 0.8,
+        z: this.map.ballSpawn[2],
+        carrier: null,
+        droppedAt: null,
+        returnAt: null,
+      };
+    }
+    if (this.mode === 'koth') {
+      const pt = this.map.hillPoints[0] ?? [0, 0, 0];
+      this.hill = {
+        index: 0,
+        x: pt[0],
+        z: pt[2],
+        radius: HILL_RADIUS,
+        nextRotateAt: this.now + HILL_ROTATE_MS,
+        controllingTeam: null,
+      };
+    }
+  }
+
+  // ---------- Public control ----------
+
+  setPing(playerId: string, ping: number): void {
+    const p = this.players.get(playerId);
+    if (p) p.ping = clamp(Math.round(ping), 0, 999);
+  }
+
+  updateProfile(playerId: string, profile: { name?: string; color?: string; emblem?: string }): void {
+    const p = this.players.get(playerId);
+    if (!p) return;
+    if (profile.name) p.name = profile.name;
+    if (profile.color) p.color = profile.color;
+    if (profile.emblem) p.emblem = profile.emblem;
+  }
+
+  disconnectPlayer(playerId: string): void {
+    const p = this.players.get(playerId);
+    if (!p) return;
+    p.connected = false;
+    p.botControlled = true;
+    p.edgeQueue = [];
+    p.input = { ...EMPTY_INPUT, yaw: p.yaw, pitch: p.pitch, seq: p.lastInputSeq };
+    p.brain = p.brain ?? null;
+  }
+
+  handleInput(playerId: string, raw: unknown): void {
+    if (this.phase !== 'playing') return;
+    const p = this.players.get(playerId);
+    if (!p || p.isBot || p.botControlled || !p.connected) return;
+    if (!raw || typeof raw !== 'object') return;
+    const seq = Number((raw as { seq?: unknown }).seq);
+    if (!Number.isFinite(seq) || seq < p.lastInputSeq || (seq === p.lastInputSeq && seq !== 0)) return;
+    this.applyIncoming(p, raw as Partial<PlayerInput>, seq);
+  }
+
+  private applyIncoming(p: InternalPlayer, raw: Partial<PlayerInput>, seqOverride?: number): void {
+    const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+    const yaw = normalizeAngle(num(raw.yaw, p.yaw));
+    const pitch = clamp(num(raw.pitch, p.pitch), -1.45, 1.45);
+    const grenade: GrenadeId | null = raw.grenade === 'frag' || raw.grenade === 'plasma' ? raw.grenade : null;
+    const clean: PlayerInput = {
+      seq: seqOverride ?? num(raw.seq, p.lastInputSeq + 1),
+      forward: clamp(num(raw.forward, 0), -1, 1),
+      strafe: clamp(num(raw.strafe, 0), -1, 1),
+      yaw,
+      pitch,
+      jump: Boolean(raw.jump),
+      crouch: Boolean(raw.crouch),
+      fire: Boolean(raw.fire),
+      zoom: Boolean(raw.zoom),
+      reload: Boolean(raw.reload),
+      melee: Boolean(raw.melee),
+      grenade,
+      swap: Boolean(raw.swap),
+      interact: Boolean(raw.interact),
+      equipment: Boolean(raw.equipment),
+      drop: Boolean(raw.drop),
+    };
+    if (seqOverride !== undefined) p.lastInputSeq = seqOverride;
+    p.lastInputAt = this.now;
+    p.input = clean;
+    if (clean.melee || clean.grenade || clean.swap || clean.interact || clean.equipment || clean.drop) {
+      if (p.edgeQueue.length >= 12) p.edgeQueue.shift();
+      p.edgeQueue.push({
+        melee: clean.melee,
+        grenade: clean.grenade,
+        swap: clean.swap,
+        interact: clean.interact,
+        equipment: clean.equipment,
+        drop: clean.drop,
+      });
+    }
+  }
+
+  // ---------- Tick ----------
+
+  step(now: number): void {
+    this.now = now;
+    if (this.phase === 'ended') {
+      this.lastTickAt = now;
+      return;
+    }
+    if (this.phase === 'countdown') {
+      this.lastTickAt = now;
+      if (now >= (this.countdownEndsAt ?? 0)) this.beginPlaying(now);
+      return;
+    }
+    const dt = clamp((now - this.lastTickAt) / 1000, 0.001, 0.05);
+    this.lastTickAt = now;
+    this.tick++;
+
+    for (const p of this.players.values()) {
+      if (!p.alive && p.respawnAt !== null && now >= p.respawnAt) this.spawnPlayer(p, now, false);
+    }
+
+    // Stop acting on stale input if a human stops sending (lag, tab switch, network drop).
+    for (const p of this.players.values()) {
+      if (p.alive && !p.isBot && !p.botControlled && p.connected && now - p.lastInputAt > 300) {
+        p.input = { ...p.input, forward: 0, strafe: 0, fire: false, zoom: false, jump: false, reload: false, crouch: false };
+      }
+    }
+
+    this.updateBots(now, dt);
+    this.updateVehicles(now, dt);
+
+    for (const p of this.players.values()) {
+      if (!p.alive) continue;
+      if (p.vehicleId) {
+        this.processEdges(p, now, true);
+        if (!p.alive) continue;
+        if (p.vehicleId) {
+          this.processInVehicleFire(p, now);
+          continue;
+        }
+      }
+      this.movePlayer(p, dt);
+      this.updateReload(p, now);
+      this.processEdges(p, now, false);
+      if (!p.alive) continue;
+      if (p.vehicleId) continue;
+      this.updateZoom(p);
+      if (p.input.reload) this.startReload(p, now);
+      if (p.input.fire) this.tryFire(p, now);
+    }
+
+    this.updateProjectiles(now, dt);
+    this.updatePickups(now);
+    this.updateObjectives(now, dt);
+    this.updateStatus(now, dt);
+    this.checkEndConditions(now);
+    if (this.phase === 'playing' && this.tick % 6 === 0) this.captureReplayFrame(now);
+  }
+
+  private beginPlaying(now: number): void {
+    this.phase = 'playing';
+    this.countdownEndsAt = null;
+    this.startedAt = now;
+    this.endsAt = now + this.settings.timeLimit * 1000;
+    this.lastTickAt = now;
+    if (this.hill) this.hill.nextRotateAt = now + HILL_ROTATE_MS;
+    for (const p of this.players.values()) {
+      p.edgeQueue = [];
+      if (p.alive) p.respawnProtectUntil = Math.max(p.respawnProtectUntil, now + SPAWN_PROTECTION_MS);
+    }
+    this.pushEvent({ type: 'announce', text: 'FIGHT', subtitle: this.mode === 'infection' ? 'Survive the outbreak' : 'First to the objective wins', tone: 'info' });
+    this.captureReplayFrame(now);
+  }
+
+  // ---------- Spawning / loadouts ----------
+
+  private chooseSpawn(p: InternalPlayer): { x: number; z: number; yaw: number } {
+    const enemies = [...this.players.values()].filter((o) => o.alive && o.team !== p.team && o.id !== p.id);
+    const mates = [...this.players.values()].filter((o) => o.alive && o.team === p.team && o.id !== p.id);
+    const teamSpawns = this.map.spawns[p.team].length ? this.map.spawns[p.team] : this.map.spawns.alpha;
+    const infectedApproach = this.mode === 'infection' && p.team === 'bravo';
+    const candidates: Vec3[] = infectedApproach ? [...this.map.spawns.alpha, ...this.map.spawns.bravo] : teamSpawns;
+    let best = candidates[0] ?? [0, 0, 0];
+    let bestScore = -Infinity;
+    for (const s of candidates) {
+      let minEnemy = 45;
+      for (const e of enemies) minEnemy = Math.min(minEnemy, dist2D(s[0], s[2], e.x, e.z));
+      let crowd = 0;
+      for (const m of mates) if (dist2D(s[0], s[2], m.x, m.z) < 1.8) crowd++;
+      let score: number;
+      if (infectedApproach) score = -Math.abs(minEnemy - 13) - crowd * 35;
+      else score = minEnemy - crowd * 90;
+      score += Math.random() * 0.6;
+      if (score > bestScore) {
+        bestScore = score;
+        best = s;
+      }
+    }
+    const lim = this.map.halfSize - PLAYER_RADIUS - 0.05;
+    const x = clamp(best[0], -lim, lim);
+    const z = clamp(best[2], -lim, lim);
+    let yaw = p.team === 'alpha' ? Math.PI : 0;
+    let nearest: InternalPlayer | null = null;
+    let nearestDist = Infinity;
+    for (const e of enemies) {
+      const d = dist2D(x, z, e.x, e.z);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearest = e;
+      }
+    }
+    if (nearest) yaw = Math.atan2(-(nearest.x - x), -(nearest.z - z));
+    return { x, z, yaw };
+  }
+
+  private spawnPlayer(p: InternalPlayer, now: number, initial: boolean): void {
+    if (!initial && this.mode === 'infection' && p.pendingInfected) {
+      p.team = 'bravo';
+    }
+    const spawn = this.chooseSpawn(p);
+    p.pendingInfected = false;
+    p.x = spawn.x;
+    p.y = 0;
+    p.z = spawn.z;
+    p.yaw = normalizeAngle(spawn.yaw);
+    p.pitch = 0;
+    p.vx = 0;
+    p.vy = 0;
+    p.vz = 0;
+    p.onGround = true;
+    p.crouching = false;
+    p.alive = true;
+    p.respawnAt = null;
+    p.respawnProtectUntil = now + SPAWN_PROTECTION_MS;
+    p.overshieldUntil = 0;
+    p.reloading = false;
+    p.reloadEnd = null;
+    p.zoomed = false;
+    p.hasFlag = null;
+    p.hasBall = false;
+    p.vehicleId = null;
+    p.bubbleUntil = 0;
+    p.bubbleCooldownUntil = 0;
+    p.streak = 0;
+    p.edgeQueue = [];
+    p.attackers.clear();
+    p.lastDamageAt = 0;
+    p.lastDamageFrom = null;
+    p.lastShotAt = 0;
+    p.lastMeleeAt = 0;
+
+    if (this.mode === 'infection' && p.team === 'bravo') {
+      p.infected = true;
+      p.weapon = 'voidblade';
+      p.secondary = 'voidblade';
+      p.ammo = 100;
+      p.secondaryAmmo = 100;
+      p.maxShieldBase = 0;
+      p.shield = 0;
+      p.health = 100;
+      p.frags = 0;
+      p.plasmas = 0;
+      p.equipment = null;
+    } else {
+      p.infected = false;
+      p.weapon = 'pulse';
+      p.secondary = 'sidearm';
+      p.ammo = WEAPONS.pulse.magazine;
+      p.secondaryAmmo = WEAPONS.sidearm.magazine;
+      p.maxShieldBase = MAX_SHIELD;
+      p.shield = MAX_SHIELD;
+      p.health = MAX_HEALTH;
+      p.frags = 1;
+      p.plasmas = 1;
+      p.equipment = 'bubble';
+    }
+    p.input = { ...EMPTY_INPUT, yaw: p.yaw, pitch: 0, seq: p.lastInputSeq };
+    this.pushEvent({ type: 'spawn', playerId: p.id, x: n3(p.x), y: 0, z: n3(p.z) });
+  }
+
+  // ---------- Bots ----------
+
+  private updateBots(now: number, dt: number): void {
+    const list = [...this.players.values()];
+    for (const p of list) {
+      if (!(p.isBot || p.botControlled) || !p.alive) continue;
+      if (!p.brain) p.brain = new BotController(p.id, p.botDifficulty ?? this.settings.botDifficulty, this.map);
+      const ctx: BotThinkContext = {
+        now,
+        dt,
+        mode: this.mode,
+        map: this.map,
+        colliders: this.map.colliders,
+        self: p,
+        players: list,
+        pickups: this.pickups.map((pk) => ({ id: pk.id, kind: pk.kind, item: pk.item, x: pk.x, y: pk.y, z: pk.z, available: pk.available, respawnAt: pk.respawnAt })),
+        ball: this.ball,
+        flags: this.flags,
+        hill: this.hill,
+        lineBlocked: (ax, az, bx, bz) => segmentBlocked(ax, az, bx, bz, this.map.colliders),
+      };
+      const input = p.brain.think(ctx);
+      this.applyIncoming(p, input, p.lastInputSeq + 1);
+    }
+  }
+
+  // ---------- Player movement and actions ----------
+
+  private eyeHeight(p: InternalPlayer): number {
+    return p.y + (p.crouching ? CROUCH_EYE : PLAYER_EYE);
+  }
+
+  private movePlayer(p: InternalPlayer, dt: number): void {
+    const inp = p.input;
+    p.crouching = inp.crouch && p.onGround;
+    p.yaw = normalizeAngle(inp.yaw);
+    p.pitch = clamp(inp.pitch, -1.45, 1.45);
+    let fwd = inp.forward;
+    let str = inp.strafe;
+    const len = Math.hypot(fwd, str);
+    if (len > 1) {
+      fwd /= len;
+      str /= len;
+    }
+    let speed = p.crouching ? CROUCH_SPEED : MOVE_SPEED;
+    if (p.infected) speed *= 1.12;
+    if (p.hasBall) speed *= 0.95;
+    const sin = Math.sin(p.yaw);
+    const cos = Math.cos(p.yaw);
+    const wx = (-sin * fwd + cos * str) * speed;
+    const wz = (-cos * fwd - sin * str) * speed;
+    p.vx = wx;
+    p.vz = wz;
+    const res = resolveCircleVsColliders(p.x + wx * dt, p.z + wz * dt, PLAYER_RADIUS, this.map.colliders);
+    const lim = this.map.halfSize - PLAYER_RADIUS;
+    p.x = clamp(res.x, -lim, lim);
+    p.z = clamp(res.z, -lim, lim);
+    if (inp.jump && p.onGround) {
+      p.vy = JUMP_SPEED;
+      p.onGround = false;
+    }
+    if (!p.onGround) {
+      p.vy -= GRAVITY * dt;
+      p.y += p.vy * dt;
+      if (p.y <= 0) {
+        p.y = 0;
+        p.vy = 0;
+        p.onGround = true;
+      }
+    } else {
+      p.y = 0;
+      p.vy = 0;
+    }
+  }
+
+  private updateReload(p: InternalPlayer, now: number): void {
+    if (p.reloading && p.reloadEnd !== null && now >= p.reloadEnd) {
+      p.ammo = WEAPONS[p.weapon].magazine;
+      p.reloading = false;
+      p.reloadEnd = null;
+    }
+  }
+
+  private startReload(p: InternalPlayer, now: number): void {
+    if (!p.alive || p.reloading || p.vehicleId) return;
+    if (p.hasFlag || p.hasBall) return;
+    const def = WEAPONS[p.weapon];
+    if (def.reloadTime <= 0 || p.ammo >= def.magazine) return;
+    p.reloading = true;
+    p.reloadEnd = now + def.reloadTime * 1000;
+    p.zoomed = false;
+  }
+
+  private updateZoom(p: InternalPlayer): void {
+    const inp = p.input;
+    p.zoomed = Boolean(inp.zoom) && !p.hasFlag && !p.hasBall && !p.vehicleId && p.weapon !== 'voidblade' && !p.reloading;
+  }
+
+  private processEdges(p: InternalPlayer, now: number, inVehicle: boolean): void {
+    while (p.edgeQueue.length > 0 && p.alive) {
+      const e = p.edgeQueue.shift()!;
+      if (e.drop) this.handleDrop(p, now);
+      if (inVehicle || p.vehicleId) {
+        if (e.interact) this.handleInteract(p, now);
+        continue;
+      }
+      if (e.swap) this.swapWeapon(p);
+      if (e.interact) {
+        this.handleInteract(p, now);
+        if (p.vehicleId) continue;
+      }
+      if (e.equipment) this.useEquipment(p, now);
+      if (e.grenade) this.throwGrenade(p, e.grenade, now);
+      if (e.melee) this.doMelee(p, now);
+    }
+  }
+
+  private handleDrop(p: InternalPlayer, now: number): void {
+    if (p.hasFlag) this.dropFlag(p.hasFlag, now, p.x, p.z);
+    else if (p.hasBall) this.dropBall(p, now);
+  }
+
+  private swapWeapon(p: InternalPlayer): void {
+    if (p.reloading || p.vehicleId) return;
+    const w = p.weapon;
+    const a = p.ammo;
+    p.weapon = p.secondary;
+    p.ammo = p.secondaryAmmo;
+    p.secondary = w;
+    p.secondaryAmmo = a;
+    p.zoomed = false;
+  }
+
+  private useEquipment(p: InternalPlayer, now: number): void {
+    if (p.equipment !== 'bubble' || p.hasFlag || p.hasBall || p.vehicleId) return;
+    if (now < p.bubbleCooldownUntil) return;
+    const expiresAt = now + BUBBLE_DURATION;
+    this.bubbles.push({
+      id: randomId('bub-'),
+      ownerId: p.id,
+      team: p.team,
+      x: n3(p.x),
+      y: n3(p.y + 1.0),
+      z: n3(p.z),
+      radius: BUBBLE_RADIUS,
+      expiresAt,
+    });
+    p.equipment = null;
+    p.bubbleUntil = expiresAt;
+    p.bubbleCooldownUntil = now + 15_000;
+    this.pushEvent({ type: 'bubble', ownerId: p.id, x: n3(p.x), y: n3(p.y + 1.0), z: n3(p.z), radius: BUBBLE_RADIUS });
+  }
+
+  private throwGrenade(p: InternalPlayer, type: GrenadeId, now: number): void {
+    if (p.hasFlag || p.hasBall || p.vehicleId || !p.alive) return;
+    if (type === 'frag') {
+      if (p.frags <= 0) return;
+      p.frags--;
+    } else {
+      if (p.plasmas <= 0) return;
+      p.plasmas--;
+    }
+    if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
+    const g = GRENADES[type];
+    const yaw = p.yaw;
+    const pitch = clamp(p.pitch + 0.12, -1.45, 1.45);
+    const dir = forwardFrom(yaw, pitch);
+    const ox = p.x + dir[0] * 0.4;
+    const oy = this.eyeHeight(p) + dir[1] * 0.4;
+    const oz = p.z + dir[2] * 0.4;
+    this.projectiles.push({
+      id: randomId('gr-'),
+      kind: type,
+      ownerId: p.id,
+      team: p.team,
+      x: ox,
+      y: Math.max(0.25, oy),
+      z: oz,
+      vx: dir[0] * g.speed + p.vx * 0.3,
+      vy: dir[1] * g.speed + 3.4,
+      vz: dir[2] * g.speed + p.vz * 0.3,
+      stickyTarget: null,
+      createdAt: now,
+      fuseAt: now + g.fuseMs,
+      dead: false,
+    });
+  }
+
+  private tryFire(p: InternalPlayer, now: number): void {
+    if (!p.alive || p.vehicleId) return;
+    if (p.hasFlag || p.hasBall) return;
+    const weapon = p.weapon;
+    const def = WEAPONS[weapon];
+    if (p.reloading) return;
+    if (now - p.lastShotAt < 1000 / def.fireRate) return;
+
+    if (weapon === 'voidblade') {
+      if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
+      p.lastShotAt = now;
+      this.performBladeStrike(p, now);
+      return;
+    }
+    if (p.ammo <= 0 || p.ammo < def.burst) {
+      this.startReload(p, now);
+      return;
+    }
+    if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
+    p.ammo -= def.burst;
+    p.lastShotAt = now;
+
+    const baseDir = forwardFrom(p.yaw, p.pitch);
+    const origin: Vec3 = [n3(p.x), n3(this.eyeHeight(p)), n3(p.z)];
+
+    if (weapon === 'rocket') {
+      this.pushEvent({ type: 'shot', playerId: p.id, weapon, origin, dir: baseDir, hit: false });
+      const speed = def.projectileSpeed;
+      this.projectiles.push({
+        id: randomId('rk-'),
+        kind: 'rocket',
+        ownerId: p.id,
+        team: p.team,
+        x: p.x + baseDir[0] * 0.55,
+        y: this.eyeHeight(p) + baseDir[1] * 0.55,
+        z: p.z + baseDir[2] * 0.55,
+        vx: baseDir[0] * speed,
+        vy: baseDir[1] * speed,
+        vz: baseDir[2] * speed,
+        stickyTarget: null,
+        createdAt: now,
+        fuseAt: now + 4000,
+        dead: false,
+      });
+      return;
+    }
+
+    const spread = p.zoomed ? def.spreadZoom : def.spreadHip * (p.crouching ? 0.8 : 1);
+    const traces = def.burst * def.pellets;
+    let anyHit = false;
+    let firstTarget: string | undefined;
+    for (let i = 0; i < traces; i++) {
+      const yaw = p.yaw + (Math.random() + Math.random() - 1) * spread;
+      const pitch = clamp(p.pitch + (Math.random() + Math.random() - 1) * spread, -1.45, 1.45);
+      const dir = forwardFrom(yaw, pitch);
+      const res = this.traceHitscan(p, origin, dir, def.range, now, def.damage, def.headshotMultiplier, weapon);
+      if (res.connected) {
+        anyHit = true;
+        if (!firstTarget) firstTarget = res.targetId;
+      }
+    }
+    this.pushEvent({ type: 'shot', playerId: p.id, weapon, origin, dir: baseDir, hit: anyHit, ...(firstTarget ? { targetId: firstTarget } : {}) });
+  }
+
+  // ---------- Combat ----------
+
+  private traceHitscan(
+    shooter: InternalPlayer,
+    origin: Vec3,
+    dir: Vec3,
+    range: number,
+    now: number,
+    damage: number,
+    multiplier: number,
+    weaponKind: KillWeapon,
+  ): { connected: boolean; targetId?: string } {
+    const [ox, oy, oz] = origin;
+    const [dx, dy, dz] = dir;
+    const hx = Math.hypot(dx, dz);
+    let limit = range;
+    if (hx > 1e-5) {
+      const wall2d = raycastColliders(ox, oz, dx, dz, hx * range, this.map.colliders);
+      limit = Math.min(limit, wall2d / hx);
+    }
+    const half = this.map.halfSize;
+    if (dx > 1e-6) limit = Math.min(limit, (half - ox) / dx);
+    else if (dx < -1e-6) limit = Math.min(limit, (-half - ox) / dx);
+    if (dz > 1e-6) limit = Math.min(limit, (half - oz) / dz);
+    else if (dz < -1e-6) limit = Math.min(limit, (-half - oz) / dz);
+
+    for (const b of this.bubbles) {
+      if (b.expiresAt <= now) continue;
+      if (Math.hypot(ox - b.x, oy - b.y, oz - b.z) <= b.radius - 0.05) continue;
+      const t = raySphereDistance(ox, oy, oz, dx, dy, dz, b.x, b.y, b.z, b.radius);
+      if (t !== null && t >= 0 && t < limit) limit = t;
+    }
+
+    let bestT = limit;
+    let hitPlayer: InternalPlayer | null = null;
+    let hitVehicle: VehicleInternal | null = null;
+    let headshot = false;
+
+    for (const target of this.players.values()) {
+      if (!target.alive || target.id === shooter.id || target.team === shooter.team || target.vehicleId) continue;
+      const height = target.crouching ? 1.25 : PLAYER_HEIGHT;
+      const bodyT = rayBoxDistance(
+        ox, oy, oz, dx, dy, dz,
+        target.x - PLAYER_RADIUS, target.y, target.z - PLAYER_RADIUS,
+        target.x + PLAYER_RADIUS, target.y + height, target.z + PLAYER_RADIUS,
+      );
+      const headY = target.y + (target.crouching ? 0.95 : PLAYER_EYE);
+      const headT = raySphereDistance(ox, oy, oz, dx, dy, dz, target.x, headY, target.z, 0.28);
+      let candT: number | null = null;
+      let candHead = false;
+      if (bodyT !== null && bodyT < bestT) {
+        candT = bodyT;
+        candHead = headT !== null && headT <= bodyT + 0.5;
+      } else if (headT !== null && headT < bestT) {
+        candT = headT;
+        candHead = true;
+      }
+      if (candT !== null && candT < bestT) {
+        bestT = candT;
+        hitPlayer = target;
+        hitVehicle = null;
+        headshot = candHead;
+      }
+    }
+
+    for (const v of this.vehicles.values()) {
+      if (v.destroyedAt !== null) continue;
+      const driver = v.driverId ? this.players.get(v.driverId) : null;
+      if (driver && driver.team === shooter.team) continue;
+      const t = rayBoxDistance(ox, oy, oz, dx, dy, dz, v.x - 1.5, 0, v.z - 1.5, v.x + 1.5, 2.4, v.z + 1.5);
+      if (t !== null && t < bestT) {
+        bestT = t;
+        hitVehicle = v;
+        hitPlayer = null;
+        headshot = false;
+      }
+    }
+
+    if (hitPlayer) {
+      const res = this.applyDamage(hitPlayer, damage, shooter, { kind: weaponKind, headshot, multiplier: headshot ? multiplier : 1 }, now);
+      if (res.dealt > 0) {
+        this.pushEvent({
+          type: 'hit',
+          by: shooter.id,
+          target: hitPlayer.id,
+          damage: n1(res.dealt),
+          shieldBroken: res.shieldBroken,
+          headshot,
+          killed: res.killed,
+        });
+      }
+      return { connected: true, targetId: hitPlayer.id };
+    }
+    if (hitVehicle) {
+      const vd = damage * (weaponKind === 'turret' ? 0.8 : 0.5);
+      this.damageVehicle(hitVehicle, vd, shooter, now);
+      return { connected: true, targetId: hitVehicle.id };
+    }
+    return { connected: false };
+  }
+
+  private applyDamage(target: InternalPlayer, amount: number, attacker: InternalPlayer | null, info: DamageInfo, now: number): DamageResult {
+    const miss: DamageResult = { dealt: 0, killed: false, shieldBroken: false, protected: false, hit: false };
+    if (!target.alive || this.phase !== 'playing') return miss;
+    if (now < target.respawnProtectUntil) return { ...miss, protected: true };
+    if (attacker && attacker.id !== target.id && attacker.team === target.team) return miss;
+    if (!(amount > 0)) return miss;
+
+    let remaining = amount;
+    let shieldBroken = false;
+    const shieldBefore = target.shield;
+    let shieldDmg = 0;
+    if (target.shield > 0) {
+      shieldDmg = Math.min(target.shield, remaining);
+      target.shield -= shieldDmg;
+      remaining -= shieldDmg;
+      if (shieldBefore > 0 && target.shield <= 0.001) {
+        target.shield = 0;
+        shieldBroken = true;
+      }
+    }
+    const healthDmg = remaining > 0 ? remaining * (info.headshot ? info.multiplier : 1) : 0;
+    if (healthDmg > 0) target.health = Math.max(0, target.health - healthDmg);
+    const dealt = shieldDmg + healthDmg;
+    target.lastDamageAt = now;
+    if (attacker) {
+      target.lastDamageFrom = attacker.id;
+      if (attacker.id !== target.id) target.attackers.set(attacker.id, now);
+    } else {
+      target.lastDamageFrom = null;
+    }
+
+    if (target.health <= 0.001) {
+      target.health = 0;
+      this.killPlayer(target, attacker, info, now);
+      return { dealt, killed: true, shieldBroken, protected: false, hit: true };
+    }
+    return { dealt, killed: false, shieldBroken, protected: false, hit: true };
+  }
+
+  private killPlayer(victim: InternalPlayer, attacker: InternalPlayer | null, info: DamageInfo, now: number): void {
+    if (!victim.alive) return;
+    const killer = attacker && attacker.id !== victim.id ? attacker : null;
+    const victimTeamBefore = victim.team;
+    const infectedNow = this.mode === 'infection' && victim.team === 'alpha';
+
+    if (victim.vehicleId) this.exitVehicle(victim, now, true);
+    if (victim.hasFlag) this.dropFlag(victim.hasFlag, now, victim.x, victim.z);
+    if (victim.hasBall) this.dropBall(victim, now);
+
+    victim.alive = false;
+    victim.health = 0;
+    victim.shield = 0;
+    victim.respawnAt = now + RESPAWN_TIME;
+    victim.deaths++;
+    victim.reloading = false;
+    victim.reloadEnd = null;
+    victim.zoomed = false;
+    victim.hasFlag = null;
+    victim.hasBall = false;
+    victim.streak = 0;
+    victim.edgeQueue = [];
+    victim.pendingInfected = infectedNow;
+
+    for (const [aid, t] of victim.attackers) {
+      if (aid === killer?.id || aid === victim.id || now - t > 5000) continue;
+      const assister = this.players.get(aid);
+      if (!assister || assister.team === victimTeamBefore) continue;
+      assister.assists++;
+      assister.score += 50;
+    }
+    victim.attackers.clear();
+
+    if (killer) {
+      killer.kills++;
+      killer.score += 100;
+      killer.streak++;
+      killer.recentKills = killer.recentKills.filter((t) => now - t <= 4000);
+      killer.recentKills.push(now);
+      if (this.mode === 'slayer' && killer.team !== victimTeamBefore) {
+        this.score[killer.team] += 1;
+      }
+    }
+
+    this.pushEvent({
+      type: 'kill',
+      killerId: killer?.id ?? null,
+      killerName: killer?.name ?? '',
+      killerTeam: killer?.team ?? null,
+      victimId: victim.id,
+      victimName: victim.name,
+      victimTeam: victimTeamBefore,
+      weapon: info.kind,
+      headshot: info.headshot,
+      teamKill: false,
+      infected: infectedNow,
+    });
+    this.recordReplayEvent({
+      type: 'kill',
+      text: killer ? `${killer.name} eliminated ${victim.name}` : `${victim.name} was eliminated`,
+      team: killer?.team ?? null,
+      x: n1(victim.x),
+      z: n1(victim.z),
+    });
+
+    if (killer) {
+      if (!this.firstBloodAwarded) {
+        this.firstBloodAwarded = true;
+        this.awardMedal(killer, 'first-blood', 'First Blood');
+      }
+      const n = killer.recentKills.length;
+      if (n === 2) this.awardMedal(killer, 'double', 'Double Kill');
+      else if (n === 3) this.awardMedal(killer, 'triple', 'Triple Kill');
+      else if (n === 4) this.awardMedal(killer, 'overkill', 'Overkill');
+      else if (n >= 5) this.awardMedal(killer, 'killtacular', 'Killtacular');
+      if (killer.streak > 0 && killer.streak % 5 === 0) this.awardMedal(killer, 'spree', 'Killing Spree');
+      if (info.kind === 'sniper' && dist2D(killer.x, killer.z, victim.x, victim.z) > 30) this.awardMedal(killer, 'sniper', 'Longshot');
+      if (info.sticky && info.kind === 'grenade') this.awardMedal(killer, 'stick', 'Stick');
+    }
+  }
+
+  private awardMedal(p: InternalPlayer, medal: string, label: string): void {
+    if (!p.medals.includes(label)) p.medals.push(label);
+    this.pushEvent({ type: 'medal', playerId: p.id, medal, label });
+    this.recordReplayEvent({ type: 'medal', text: `${p.name}: ${label}`, team: p.team });
+  }
+
+  private performBladeStrike(p: InternalPlayer, now: number): void {
+    const def = WEAPONS.voidblade;
+    const fx = -Math.sin(p.yaw);
+    const fz = -Math.cos(p.yaw);
+    const origin: Vec3 = [n3(p.x), n3(this.eyeHeight(p)), n3(p.z)];
+    let target: InternalPlayer | null = null;
+    let bestDist = def.range + 0.9;
+    for (const o of this.players.values()) {
+      if (!o.alive || o.id === p.id || o.team === p.team || o.vehicleId) continue;
+      const dx = o.x - p.x;
+      const dz = o.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > bestDist) continue;
+      const dot = d > 1e-4 ? (fx * dx + fz * dz) / d : 1;
+      if (dot < 0.3) continue;
+      if (segmentBlocked(p.x, p.z, o.x, o.z, this.map.colliders)) continue;
+      bestDist = d;
+      target = o;
+    }
+    if (!target) {
+      this.pushEvent({ type: 'shot', playerId: p.id, weapon: 'voidblade', origin, dir: [fx, 0, fz], hit: false });
+      return;
+    }
+    const dx = target.x - p.x;
+    const dz = target.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 1.25) {
+      const move = d - 1.25;
+      const nx = p.x + (dx / d) * move;
+      const nz = p.z + (dz / d) * move;
+      const res = resolveCircleVsColliders(nx, nz, PLAYER_RADIUS, this.map.colliders);
+      const lim = this.map.halfSize - PLAYER_RADIUS;
+      p.x = clamp(res.x, -lim, lim);
+      p.z = clamp(res.z, -lim, lim);
+    }
+    const dir: Vec3 = d > 1e-4 ? [dx / d, 0, dz / d] : [fx, 0, fz];
+    const res = this.applyDamage(target, def.damage, p, { kind: 'voidblade', headshot: false, multiplier: 1 }, now);
+    this.pushEvent({ type: 'shot', playerId: p.id, weapon: 'voidblade', origin, dir, hit: res.dealt > 0 || res.protected, targetId: target.id });
+  }
+
+  private doMelee(p: InternalPlayer, now: number): void {
+    if (!p.alive || p.vehicleId || p.hasFlag || p.hasBall) return;
+    if (now - p.lastMeleeAt < 650) return;
+    p.lastMeleeAt = now;
+    if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
+    const fx = -Math.sin(p.yaw);
+    const fz = -Math.cos(p.yaw);
+    let target: InternalPlayer | null = null;
+    let bestDist = WEAPONS.pulse.meleeRange + 0.15;
+    for (const o of this.players.values()) {
+      if (!o.alive || o.id === p.id || o.team === p.team || o.vehicleId) continue;
+      const dx = o.x - p.x;
+      const dz = o.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > bestDist || d < 1e-4) continue;
+      const dot = (fx * dx + fz * dz) / d;
+      if (dot < 0.25) continue;
+      if (segmentBlocked(p.x, p.z, o.x, o.z, this.map.colliders)) continue;
+      bestDist = d;
+      target = o;
+    }
+    if (!target) {
+      this.pushEvent({ type: 'melee', playerId: p.id, hit: false, lunge: false });
+      return;
+    }
+    const dx = target.x - p.x;
+    const dz = target.z - p.z;
+    const d = Math.hypot(dx, dz);
+    let lunge = false;
+    if (d > 1.15) {
+      lunge = true;
+      const move = d - 1.15;
+      const res = resolveCircleVsColliders(p.x + (dx / d) * move, p.z + (dz / d) * move, PLAYER_RADIUS, this.map.colliders);
+      const lim = this.map.halfSize - PLAYER_RADIUS;
+      p.x = clamp(res.x, -lim, lim);
+      p.z = clamp(res.z, -lim, lim);
+    }
+    const tfx = -Math.sin(target.yaw);
+    const tfz = -Math.cos(target.yaw);
+    const toAttackerX = (p.x - target.x) / Math.max(d, 0.001);
+    const toAttackerZ = (p.z - target.z) / Math.max(d, 0.001);
+    const behind = tfx * toAttackerX + tfz * toAttackerZ < -0.3;
+    const dmg = behind ? 200 : 70;
+    const res = this.applyDamage(target, dmg, p, { kind: 'melee', headshot: false, multiplier: 1 }, now);
+    this.pushEvent({ type: 'melee', playerId: p.id, hit: res.dealt > 0 || res.protected, lunge });
+  }
+
+  // ---------- Vehicles ----------
+
+  private handleInteract(p: InternalPlayer, now: number): void {
+    if (!p.alive) return;
+    if (p.vehicleId) {
+      this.exitVehicle(p, now, false);
+      return;
+    }
+    if (p.hasFlag || p.hasBall) return;
+    let best: VehicleInternal | null = null;
+    let bestD = VEHICLE_ENTER_RANGE;
+    for (const v of this.vehicles.values()) {
+      if (v.destroyedAt !== null || v.driverId) continue;
+      const d = dist2D(p.x, p.z, v.x, v.z);
+      if (d <= bestD) {
+        bestD = d;
+        best = v;
+      }
+    }
+    if (best) this.enterVehicle(p, best, now);
+  }
+
+  private enterVehicle(p: InternalPlayer, v: VehicleInternal, now: number): void {
+    p.vehicleId = v.id;
+    v.driverId = p.id;
+    p.x = v.x;
+    p.z = v.z;
+    p.y = 0.55;
+    p.yaw = v.yaw;
+    p.pitch = 0;
+    p.vx = 0;
+    p.vy = 0;
+    p.vz = 0;
+    p.onGround = true;
+    p.crouching = false;
+    p.reloading = false;
+    p.reloadEnd = null;
+    p.zoomed = false;
+    p.bubbleUntil = 0;
+    p.input = { ...p.input, yaw: normalizeAngle(p.yaw), pitch: 0 };
+    this.pushEvent({ type: 'vehicle', action: 'enter', playerId: p.id, vehicleId: v.id });
+    void now;
+  }
+
+  private exitVehicle(p: InternalPlayer, now: number, silent: boolean): void {
+    const id = p.vehicleId;
+    if (!id) return;
+    const v = this.vehicles.get(id);
+    p.vehicleId = null;
+    if (v) {
+      if (v.driverId === p.id) v.driverId = null;
+      const lim = this.map.halfSize - PLAYER_RADIUS;
+      const offsets: [number, number][] = [
+        [Math.cos(v.yaw) * 1.9, -Math.sin(v.yaw) * 1.9],
+        [-Math.cos(v.yaw) * 1.9, Math.sin(v.yaw) * 1.9],
+        [Math.sin(v.yaw) * 2.2, Math.cos(v.yaw) * 2.2],
+      ];
+      let placed = false;
+      for (const [ox, oz] of offsets) {
+        const res = resolveCircleVsColliders(v.x + ox, v.z + oz, PLAYER_RADIUS, this.map.colliders);
+        const cx = clamp(res.x, -lim, lim);
+        const cz = clamp(res.z, -lim, lim);
+        if (Math.abs(cx - (v.x + ox)) < 0.3 && Math.abs(cz - (v.z + oz)) < 0.3) {
+          p.x = cx;
+          p.z = cz;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        const res = resolveCircleVsColliders(v.x, v.z, PLAYER_RADIUS + 0.2, this.map.colliders);
+        p.x = clamp(res.x, -lim, lim);
+        p.z = clamp(res.z, -lim, lim);
+      }
+      p.y = 0;
+      p.onGround = true;
+      p.vx = 0;
+      p.vy = 0;
+      p.vz = 0;
+      if (!silent) this.pushEvent({ type: 'vehicle', action: 'exit', playerId: p.id, vehicleId: v.id });
+    }
+    void now;
+  }
+
+  private updateVehicles(now: number, dt: number): void {
+    for (const v of this.vehicles.values()) {
+      if (v.destroyedAt !== null) {
+        v.speed = 0;
+        v.vx = 0;
+        v.vz = 0;
+        v.steer = 0;
+        v.boost = 0;
+        continue;
+      }
+      let driver = v.driverId ? this.players.get(v.driverId) : null;
+      if (driver && (!driver.alive || driver.vehicleId !== v.id)) {
+        if (driver.vehicleId === v.id) driver.vehicleId = null;
+        driver = null;
+      }
+      if (!driver) {
+        v.driverId = null;
+        v.speed = approach(v.speed, 0, 16 * dt);
+        v.vx = 0;
+        v.vz = 0;
+        v.steer = 0;
+        v.boost = 0;
+        continue;
+      }
+      const inp = driver.input;
+      const throttle = clamp(inp.forward, -1, 1);
+      const steer = clamp(inp.strafe, -1, 1);
+      const wantsBoost = inp.jump && throttle > 0;
+      v.steer = steer;
+      const maxSpeed = wantsBoost ? VEHICLE_BOOST_SPEED : VEHICLE_SPEED;
+      const targetSpeed = throttle * maxSpeed;
+      const rate = throttle !== 0 ? (wantsBoost ? 26 : 19) * dt : 13 * dt;
+      v.speed = approach(v.speed, targetSpeed, rate);
+      if (throttle === 0 && Math.abs(v.speed) < 0.05) v.speed = 0;
+      const dirSign = v.speed >= 0 ? 1 : -1;
+      const steerRate = 1.55 * (0.45 + 0.55 * Math.min(1, Math.abs(v.speed) / 6));
+      if (Math.abs(steer) > 0.01 && (Math.abs(v.speed) > 0.3 || throttle !== 0)) {
+        v.yaw = normalizeAngle(v.yaw - steer * steerRate * dt * dirSign);
+      }
+      const fx = -Math.sin(v.yaw);
+      const fz = -Math.cos(v.yaw);
+      v.vx = fx * v.speed;
+      v.vz = fz * v.speed;
+      const lim = this.map.halfSize - VEHICLE_RADIUS;
+      const res = resolveCircleVsColliders(v.x + v.vx * dt, v.z + v.vz * dt, VEHICLE_RADIUS, this.map.colliders);
+      const boundary = Math.abs(res.x) > lim || Math.abs(res.z) > lim;
+      const tx = clamp(res.x, -lim, lim);
+      const tz = clamp(res.z, -lim, lim);
+      if (res.hit || boundary) {
+        v.speed *= 0.3;
+        v.vx = fx * v.speed;
+        v.vz = fz * v.speed;
+      }
+      v.x = tx;
+      v.z = tz;
+      v.boost = clamp(wantsBoost ? v.boost + dt * 2.5 : v.boost - dt * 2.5, 0, 1);
+      v.wheelSpin += (v.speed * dt) / 0.45;
+
+      driver.x = v.x;
+      driver.z = v.z;
+      driver.y = 0.55;
+      driver.vx = v.vx;
+      driver.vz = v.vz;
+      driver.vy = 0;
+      driver.onGround = true;
+      driver.crouching = false;
+      driver.yaw = normalizeAngle(inp.yaw);
+      driver.pitch = clamp(inp.pitch, -1.25, 1.25);
+
+      if (Math.abs(v.speed) > 6) {
+        for (const victim of this.players.values()) {
+          if (!victim.alive || victim.vehicleId || victim.team === driver.team) continue;
+          if (dist2D(v.x, v.z, victim.x, victim.z) > VEHICLE_RADIUS + PLAYER_RADIUS + 0.25) continue;
+          if (now < (v.ram.get(victim.id) ?? 0)) continue;
+          v.ram.set(victim.id, now + 750);
+          this.applyDamage(victim, 55 + Math.abs(v.speed) * 1.4, driver, { kind: 'vehicle', headshot: false, multiplier: 1 }, now);
+        }
+      }
+    }
+  }
+
+  private processInVehicleFire(p: InternalPlayer, now: number): void {
+    if (!p.alive || !p.vehicleId) return;
+    const v = this.vehicles.get(p.vehicleId);
+    if (!v || v.destroyedAt !== null) return;
+    p.zoomed = Boolean(p.input.zoom);
+    if (!p.input.fire) return;
+    const def = WEAPONS.turret;
+    if (now - p.lastShotAt < 1000 / def.fireRate) return;
+    if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
+    p.lastShotAt = now;
+    const spread = p.input.zoom ? def.spreadZoom : def.spreadHip;
+    const yaw = p.yaw + (Math.random() + Math.random() - 1) * spread;
+    const pitch = clamp(p.pitch + (Math.random() + Math.random() - 1) * spread, -1.45, 1.45);
+    const dir = forwardFrom(yaw, pitch);
+    const origin: Vec3 = [n3(p.x), n3(p.y + 1.15), n3(p.z)];
+    const res = this.traceHitscan(p, origin, dir, def.range, now, def.damage, 1, 'turret');
+    this.pushEvent({ type: 'shot', playerId: p.id, weapon: 'turret', origin, dir, hit: res.connected, ...(res.targetId ? { targetId: res.targetId } : {}) });
+  }
+
+  private damageVehicle(v: VehicleInternal, amount: number, attacker: InternalPlayer | null, now: number): void {
+    if (v.destroyedAt !== null || !(amount > 0)) return;
+    v.health = Math.max(0, v.health - amount);
+    if (v.health <= 0) this.destroyVehicle(v, attacker, now);
+  }
+
+  private destroyVehicle(v: VehicleInternal, attacker: InternalPlayer | null, now: number): void {
+    if (v.destroyedAt !== null) return;
+    v.destroyedAt = now;
+    v.health = 0;
+    v.speed = 0;
+    v.vx = 0;
+    v.vz = 0;
+    v.steer = 0;
+    v.boost = 0;
+    const driver = v.driverId ? this.players.get(v.driverId) : null;
+    v.driverId = null;
+    if (driver && driver.vehicleId === v.id) {
+      driver.vehicleId = null;
+      const lim = this.map.halfSize - PLAYER_RADIUS;
+      const res = resolveCircleVsColliders(v.x + 2.0, v.z, PLAYER_RADIUS, this.map.colliders);
+      driver.x = clamp(res.x, -lim, lim);
+      driver.z = clamp(res.z, -lim, lim);
+      driver.y = 0;
+      driver.onGround = true;
+    }
+    this.pushEvent({ type: 'vehicle', action: 'destroyed', vehicleId: v.id, ...(driver ? { playerId: driver.id } : {}) });
+    if (driver && driver.alive) {
+      this.applyDamage(driver, 50, attacker, { kind: 'vehicle', headshot: false, multiplier: 1 }, now);
+    }
+  }
+
+  // ---------- Projectiles and explosions ----------
+
+  private isPointInBubble(x: number, y: number, z: number, now: number): boolean {
+    for (const b of this.bubbles) {
+      if (b.expiresAt <= now) continue;
+      if (Math.hypot(x - b.x, y - b.y, z - b.z) <= b.radius) return true;
+    }
+    return false;
+  }
+
+  private applyBlast(
+    x: number,
+    y: number,
+    z: number,
+    ownerId: string,
+    ownerTeam: Team,
+    radius: number,
+    maxDmg: number,
+    kind: 'rocket' | 'grenade',
+    now: number,
+    sticky: boolean,
+  ): void {
+    const owner = this.players.get(ownerId) ?? null;
+    const centerInBubble = this.isPointInBubble(x, y, z, now);
+
+    for (const v of [...this.vehicles.values()]) {
+      if (v.destroyedAt !== null) continue;
+      const driver = v.driverId ? this.players.get(v.driverId) : null;
+      if (driver && owner && driver.id !== owner.id && driver.team === ownerTeam) continue;
+      const d = dist2D(v.x, v.z, x, z);
+      if (d > radius + 1.0) continue;
+      if (!centerInBubble && this.isPointInBubble(v.x, 1, v.z, now)) continue;
+      const dmg = maxDmg * (1 - 0.5 * clamp(d / radius, 0, 1));
+      this.damageVehicle(v, dmg, owner, now);
+    }
+
+    for (const target of [...this.players.values()]) {
+      if (!target.alive || target.vehicleId) continue;
+      const d = dist2D(target.x, target.z, x, z);
+      if (d > radius) continue;
+      if (owner && target.id !== owner.id && target.team === owner.team) continue;
+      if (!centerInBubble && this.isPointInBubble(target.x, target.y + 1.0, target.z, now)) continue;
+      const dmg = maxDmg * (1 - 0.6 * clamp(d / radius, 0, 1));
+      this.applyDamage(target, dmg, owner, { kind, headshot: false, multiplier: 1, sticky }, now);
+    }
+  }
+
+  private explodeProjectile(proj: ProjectileInternal, x: number, y: number, z: number, now: number, sticky: boolean): void {
+    if (proj.kind === 'rocket') {
+      const def = WEAPONS.rocket;
+      this.pushEvent({ type: 'explosion', kind: 'rocket', x: n3(x), y: n3(y), z: n3(z), radius: def.explosionRadius, ownerId: proj.ownerId, team: proj.team });
+      this.applyBlast(x, y, z, proj.ownerId, proj.team, def.explosionRadius, def.damage, 'rocket', now, false);
+    } else {
+      const g = GRENADES[proj.kind];
+      this.pushEvent({ type: 'explosion', kind: proj.kind, x: n3(x), y: n3(y), z: n3(z), radius: g.radius, ownerId: proj.ownerId, team: proj.team });
+      this.applyBlast(x, y, z, proj.ownerId, proj.team, g.radius, g.damage, 'grenade', now, sticky);
+    }
+  }
+
+  private updateProjectiles(now: number, dt: number): void {
+    const half = this.map.halfSize;
+    for (const proj of [...this.projectiles]) {
+      if (proj.dead) continue;
+
+      if (proj.kind === 'rocket') {
+        const speed = Math.hypot(proj.vx, proj.vy, proj.vz);
+        if (speed < 1e-4) {
+          proj.dead = true;
+          this.explodeProjectile(proj, proj.x, proj.y, proj.z, now, false);
+          continue;
+        }
+        const ux = proj.vx / speed;
+        const uy = proj.vy / speed;
+        const uz = proj.vz / speed;
+        const step = speed * dt;
+        const nx = proj.x + proj.vx * dt;
+        const ny = proj.y + proj.vy * dt;
+        const nz = proj.z + proj.vz * dt;
+        let bestFrac = 1;
+        let hit = false;
+
+        const hx = Math.hypot(proj.vx, proj.vz);
+        if (hx > 1e-5) {
+          const wall2d = raycastColliders(proj.x, proj.z, proj.vx, proj.vz, hx * dt, this.map.colliders);
+          if (wall2d < hx * dt - 1e-4) {
+            bestFrac = wall2d / (hx * dt);
+            hit = true;
+          }
+        }
+        if (proj.vx > 1e-6) {
+          const f = (half - proj.x) / (proj.vx * dt);
+          if (f >= 0 && f < bestFrac) { bestFrac = f; hit = true; }
+        } else if (proj.vx < -1e-6) {
+          const f = (-half - proj.x) / (proj.vx * dt);
+          if (f >= 0 && f < bestFrac) { bestFrac = f; hit = true; }
+        }
+        if (proj.vz > 1e-6) {
+          const f = (half - proj.z) / (proj.vz * dt);
+          if (f >= 0 && f < bestFrac) { bestFrac = f; hit = true; }
+        } else if (proj.vz < -1e-6) {
+          const f = (-half - proj.z) / (proj.vz * dt);
+          if (f >= 0 && f < bestFrac) { bestFrac = f; hit = true; }
+        }
+        for (const b of this.bubbles) {
+          if (b.expiresAt <= now) continue;
+          if (Math.hypot(proj.x - b.x, proj.y - b.y, proj.z - b.z) <= b.radius - 0.05) continue;
+          const t = raySphereDistance(proj.x, proj.y, proj.z, ux, uy, uz, b.x, b.y, b.z, b.radius);
+          if (t !== null && t >= 0 && t <= step) {
+            // Back the explosion off the dome boundary so it counts as an outside blast.
+            const f = Math.max(0, (t - 0.45) / step);
+            if (f < bestFrac) { bestFrac = f; hit = true; }
+          }
+        }
+        for (const target of this.players.values()) {
+          if (!target.alive || target.id === proj.ownerId || target.team === proj.team || target.vehicleId) continue;
+          const cx = target.x;
+          const cy = target.y + 1.0;
+          const cz = target.z;
+          const ex = nx - proj.x, ey = ny - proj.y, ez = nz - proj.z;
+          const len2 = ex * ex + ey * ey + ez * ez;
+          const s = len2 > 1e-9 ? clamp(((cx - proj.x) * ex + (cy - proj.y) * ey + (cz - proj.z) * ez) / len2, 0, 1) : 0;
+          const qx = proj.x + ex * s, qy = proj.y + ey * s, qz = proj.z + ez * s;
+          if (Math.hypot(qx - cx, qy - cy, qz - cz) <= 1.0 && s < bestFrac) { bestFrac = s; hit = true; }
+        }
+        for (const v of this.vehicles.values()) {
+          if (v.destroyedAt !== null) continue;
+          const driver = v.driverId ? this.players.get(v.driverId) : null;
+          if (driver && driver.team === proj.team) continue;
+          const cx = v.x, cy = 1.1, cz = v.z;
+          const ex = nx - proj.x, ey = ny - proj.y, ez = nz - proj.z;
+          const len2 = ex * ex + ey * ey + ez * ez;
+          const s = len2 > 1e-9 ? clamp(((cx - proj.x) * ex + (cy - proj.y) * ey + (cz - proj.z) * ez) / len2, 0, 1) : 0;
+          const qx = proj.x + ex * s, qy = proj.y + ey * s, qz = proj.z + ez * s;
+          if (Math.hypot(qx - cx, qy - cy, qz - cz) <= 1.65 && s < bestFrac) { bestFrac = s; hit = true; }
+        }
+        if (hit) {
+          const ex = proj.x + (nx - proj.x) * bestFrac;
+          const ey = proj.y + (ny - proj.y) * bestFrac;
+          const ez = proj.z + (nz - proj.z) * bestFrac;
+          proj.dead = true;
+          this.explodeProjectile(proj, ex, ey, ez, now, false);
+        } else if (now - proj.createdAt >= 4000) {
+          proj.dead = true;
+          this.explodeProjectile(proj, nx, ny, nz, now, false);
+        } else {
+          proj.x = nx;
+          proj.y = ny;
+          proj.z = nz;
+        }
+        continue;
+      }
+
+      // Frag and plasma grenades.
+      if (proj.kind === 'plasma' && proj.stickyTarget) {
+        const stuck = this.players.get(proj.stickyTarget);
+        if (!stuck || !stuck.alive) {
+          proj.dead = true;
+          this.explodeProjectile(proj, proj.x, proj.y, proj.z, now, true);
+          continue;
+        }
+        proj.x = stuck.x;
+        proj.y = stuck.y + 1.0;
+        proj.z = stuck.z;
+        proj.vx = 0;
+        proj.vy = 0;
+        proj.vz = 0;
+        if (now >= proj.fuseAt) {
+          proj.dead = true;
+          this.explodeProjectile(proj, proj.x, proj.y, proj.z, now, true);
+        }
+        continue;
+      }
+      if (now >= proj.fuseAt) {
+        proj.dead = true;
+        this.explodeProjectile(proj, proj.x, proj.y, proj.z, now, false);
+        continue;
+      }
+
+      const prevX = proj.x;
+      const prevY = proj.y;
+      const prevZ = proj.z;
+      proj.vy -= 18 * dt;
+      const wallR = 0.2;
+      let nx = proj.x + proj.vx * dt;
+      if (Math.abs(nx) > half - 0.3) {
+        proj.vx *= -0.45;
+        nx = proj.x;
+      } else {
+        const res = resolveCircleVsColliders(nx, proj.z, wallR, this.map.colliders);
+        if (res.hit) {
+          proj.vx *= -0.45;
+          nx = proj.x;
+        }
+      }
+      proj.x = nx;
+      let nz = proj.z + proj.vz * dt;
+      if (Math.abs(nz) > half - 0.3) {
+        proj.vz *= -0.45;
+        nz = proj.z;
+      } else {
+        const res = resolveCircleVsColliders(proj.x, nz, wallR, this.map.colliders);
+        if (res.hit) {
+          proj.vz *= -0.45;
+          nz = proj.z;
+        }
+      }
+      proj.z = nz;
+      const ny = proj.y + proj.vy * dt;
+      if (ny < 0.22) {
+        proj.y = 0.22;
+        if (proj.vy < -0.6) {
+          proj.vy = -proj.vy * 0.35;
+          proj.vx *= 0.72;
+          proj.vz *= 0.72;
+        } else {
+          proj.vy = 0;
+          proj.vx *= 0.8;
+          proj.vz *= 0.8;
+        }
+      } else {
+        proj.y = ny;
+      }
+
+      // Bubble shields deflect grenades thrown from outside.
+      for (const b of this.bubbles) {
+        if (b.expiresAt <= now) continue;
+        const startD = Math.hypot(prevX - b.x, prevY - b.y, prevZ - b.z);
+        if (startD <= b.radius) continue;
+        const endD = Math.hypot(proj.x - b.x, proj.y - b.y, proj.z - b.z);
+        if (endD >= b.radius) continue;
+        let bx = prevX - b.x, by = prevY - b.y, bz = prevZ - b.z;
+        const bl = Math.hypot(bx, by, bz) || 1;
+        bx /= bl;
+        by /= bl;
+        bz /= bl;
+        proj.x = b.x + bx * (b.radius + 0.3);
+        proj.y = Math.max(0.22, b.y + by * (b.radius + 0.3));
+        proj.z = b.z + bz * (b.radius + 0.3);
+        const vn = proj.vx * bx + proj.vy * by + proj.vz * bz;
+        if (vn < 0) {
+          proj.vx -= 1.6 * vn * bx;
+          proj.vy -= 1.6 * vn * by;
+          proj.vz -= 1.6 * vn * bz;
+        }
+        proj.vx *= 0.55;
+        proj.vy *= 0.55;
+        proj.vz *= 0.55;
+        break;
+      }
+
+      if (proj.kind === 'plasma' && now - proj.createdAt > 120) {
+        let stuck: InternalPlayer | null = null;
+        let bestD = 0.85;
+        for (const t of this.players.values()) {
+          if (!t.alive || t.team === proj.team || t.vehicleId) continue;
+          const d = dist2D(proj.x, proj.z, t.x, t.z);
+          if (d < bestD && proj.y > t.y - 0.2 && proj.y < t.y + 2.05) {
+            bestD = d;
+            stuck = t;
+          }
+        }
+        if (stuck) {
+          proj.stickyTarget = stuck.id;
+          proj.x = stuck.x;
+          proj.y = stuck.y + 1.0;
+          proj.z = stuck.z;
+          proj.vx = 0;
+          proj.vy = 0;
+          proj.vz = 0;
+        }
+      }
+    }
+    this.projectiles = this.projectiles.filter((p) => !p.dead);
+  }
+
+  // ---------- Pickups ----------
+
+  private updatePickups(now: number): void {
+    for (const pk of this.pickups) {
+      if (!pk.available && pk.respawnAt !== null && now >= pk.respawnAt) {
+        pk.available = true;
+        pk.respawnAt = null;
+      }
+    }
+    for (const p of this.players.values()) {
+      if (!p.alive || p.vehicleId) continue;
+      let best: PickupInternal | null = null;
+      let bestD = PICKUP_RADIUS;
+      for (const pk of this.pickups) {
+        if (!pk.available) continue;
+        const d = dist2D(p.x, p.z, pk.x, pk.z);
+        if (d <= bestD) {
+          bestD = d;
+          best = pk;
+        }
+      }
+      if (best && this.tryPickup(p, best, now)) {
+        // One pickup per player per tick is enough.
+      }
+    }
+  }
+
+  private tryPickup(p: InternalPlayer, pk: PickupInternal, now: number): boolean {
+    const item = pk.item;
+    let consumed = false;
+    if (PICKUP_WEAPON_SET.has(item)) {
+      const wid = item as PickupWeaponId;
+      const def = WEAPONS[wid];
+      if (p.weapon === wid) {
+        if (p.ammo >= def.magazine) return false;
+        p.ammo = def.magazine;
+        p.reloading = false;
+        p.reloadEnd = null;
+      } else if (p.secondary === wid) {
+        if (p.secondaryAmmo >= def.magazine) return false;
+        p.secondaryAmmo = def.magazine;
+      } else {
+        p.weapon = wid;
+        p.ammo = def.magazine;
+        p.reloading = false;
+        p.reloadEnd = null;
+        p.zoomed = false;
+      }
+      consumed = true;
+    } else if (item === 'overshield') {
+      if (p.maxShieldBase > 0) {
+        p.overshieldUntil = now + OVERSHIELD_DURATION;
+        p.shield = p.maxShieldBase + OVERSHIELD_EXTRA;
+        consumed = true;
+      } else if (p.health < 100) {
+        p.health = Math.min(100, p.health + 35);
+        consumed = true;
+      }
+    } else if (item === 'grenades') {
+      if (p.frags >= MAX_GRENADES_PER_TYPE && p.plasmas >= MAX_GRENADES_PER_TYPE) return false;
+      p.frags = Math.min(MAX_GRENADES_PER_TYPE, p.frags + 1);
+      p.plasmas = Math.min(MAX_GRENADES_PER_TYPE, p.plasmas + 1);
+      consumed = true;
+    } else if (item === 'bubble') {
+      if (p.equipment === 'bubble') return false;
+      p.equipment = 'bubble';
+      consumed = true;
+    }
+    if (!consumed) return false;
+    pk.available = false;
+    pk.respawnAt = now + (PICKUP_WEAPON_SET.has(item) ? 25_000 : item === 'bubble' ? 30_000 : 40_000);
+    this.pushEvent({ type: 'pickup', playerId: p.id, item, x: pk.x, y: pk.y + 0.8, z: pk.z });
+    return true;
+  }
+
+  // ---------- Objectives ----------
+
+  private flagHome(team: Team): void {
+    if (!this.flags) return;
+    const flag = this.flags[team];
+    const base = this.map.bases[team];
+    flag.state = 'home';
+    flag.carrier = null;
+    flag.x = base.x;
+    flag.y = 0.3;
+    flag.z = base.z;
+    flag.droppedAt = null;
+    flag.returnAt = null;
+  }
+
+  private returnFlag(team: Team, now: number): void {
+    if (!this.flags) return;
+    const flag = this.flags[team];
+    const c = flag.carrier ? this.players.get(flag.carrier) : null;
+    if (c) c.hasFlag = null;
+    this.flagHome(team);
+    this.pushEvent({ type: 'flag', action: 'returned', team, x: flag.x, z: flag.z });
+    this.pushEvent({ type: 'announce', text: `${TEAM_NAMES[team]} FLAG RETURNED`, tone: team === 'alpha' ? 'good' : 'warn' });
+    this.recordReplayEvent({ type: 'flag', text: `${TEAM_NAMES[team]} flag returned`, team, x: n1(flag.x), z: n1(flag.z) });
+    void now;
+  }
+
+  private dropFlag(flagTeam: Team, now: number, x: number, z: number): void {
+    if (!this.flags) return;
+    const flag = this.flags[flagTeam];
+    if (flag.state !== 'carried') return;
+    const c = flag.carrier ? this.players.get(flag.carrier) : null;
+    if (c) c.hasFlag = null;
+    flag.state = 'dropped';
+    flag.carrier = null;
+    flag.x = clamp(x, -(this.map.halfSize - 1), this.map.halfSize - 1);
+    flag.y = 0.35;
+    flag.z = clamp(z, -(this.map.halfSize - 1), this.map.halfSize - 1);
+    flag.droppedAt = now;
+    flag.returnAt = now + FLAG_RETURN_MS;
+    this.pushEvent({ type: 'flag', action: 'dropped', team: flagTeam, x: flag.x, z: flag.z });
+    this.pushEvent({ type: 'announce', text: `${TEAM_NAMES[flagTeam]} FLAG DROPPED`, tone: 'info' });
+    this.recordReplayEvent({ type: 'flag', text: `${TEAM_NAMES[flagTeam]} flag dropped`, team: flagTeam, x: n1(flag.x), z: n1(flag.z) });
+  }
+
+  private updateFlags(now: number): void {
+    const flags = this.flags;
+    if (!flags) return;
+    const teams: Team[] = ['alpha', 'bravo'];
+
+    for (const team of teams) {
+      const flag = flags[team];
+      if (flag.state === 'carried') {
+        const c = flag.carrier ? this.players.get(flag.carrier) : null;
+        if (!c || !c.alive || c.hasFlag !== team) {
+          if (c) c.hasFlag = null;
+          flag.state = 'dropped';
+          flag.carrier = null;
+          flag.droppedAt = now;
+          flag.returnAt = now + FLAG_RETURN_MS;
+          flag.y = 0.35;
+          continue;
+        }
+        flag.x = c.x;
+        flag.y = c.y + 0.9;
+        flag.z = c.z;
+      } else if (flag.state === 'dropped' && flag.returnAt !== null && now >= flag.returnAt) {
+        this.returnFlag(team, now);
+      }
+    }
+
+    for (const team of teams) {
+      const flag = flags[team];
+      if (flag.state === 'carried') continue;
+      if (flag.state === 'dropped') {
+        let returned = false;
+        for (const p of this.players.values()) {
+          if (!p.alive || p.vehicleId || p.hasFlag || p.hasBall || p.team !== team) continue;
+          if (dist2D(p.x, p.z, flag.x, flag.z) > FLAG_PICKUP_RADIUS) continue;
+          this.returnFlag(team, now);
+          returned = true;
+          break;
+        }
+        if (returned) continue;
+      }
+      for (const p of this.players.values()) {
+        if (!p.alive || p.vehicleId || p.hasFlag || p.hasBall || p.team === team) continue;
+        if (dist2D(p.x, p.z, flag.x, flag.z) > FLAG_PICKUP_RADIUS) continue;
+        flag.state = 'carried';
+        flag.carrier = p.id;
+        flag.droppedAt = null;
+        flag.returnAt = null;
+        p.hasFlag = team;
+        p.reloading = false;
+        p.reloadEnd = null;
+        p.zoomed = false;
+        this.pushEvent({ type: 'flag', action: 'taken', team, playerId: p.id, playerName: p.name });
+        this.pushEvent({ type: 'announce', text: `${TEAM_NAMES[team]} FLAG TAKEN`, subtitle: `${p.name} has the flag`, tone: p.team === 'alpha' ? 'good' : 'warn' });
+        this.recordReplayEvent({ type: 'flag', text: `${p.name} took the ${TEAM_NAMES[team]} flag`, team: p.team, x: n1(p.x), z: n1(p.z) });
+        break;
+      }
+    }
+
+    for (const p of this.players.values()) {
+      if (!p.alive || !p.hasFlag) continue;
+      const enemyTeam = p.hasFlag;
+      const ownTeam = p.team;
+      if (flags[ownTeam].state !== 'home') continue;
+      const base = this.map.bases[ownTeam];
+      if (dist2D(p.x, p.z, base.x, base.z) > 2.3) continue;
+      this.score[ownTeam] += 1;
+      p.score += 250;
+      p.objectivePoints += 250;
+      p.hasFlag = null;
+      this.flagHome(enemyTeam);
+      this.pushEvent({ type: 'flag', action: 'captured', team: ownTeam, playerId: p.id, playerName: p.name });
+      this.pushEvent({ type: 'announce', text: `${TEAM_NAMES[ownTeam]} CAPTURED THE FLAG`, subtitle: p.name, tone: ownTeam === 'alpha' ? 'good' : 'warn' });
+      this.recordReplayEvent({ type: 'flag', text: `${p.name} captured the ${TEAM_NAMES[enemyTeam]} flag`, team: ownTeam, x: n1(p.x), z: n1(p.z) });
+      this.awardMedal(p, 'flag', 'Flag Captured');
+    }
+  }
+
+  private resetBallHome(now: number): void {
+    if (!this.ball) return;
+    this.ball.state = 'home';
+    this.ball.carrier = null;
+    this.ball.x = this.map.ballSpawn[0];
+    this.ball.y = 0.8;
+    this.ball.z = this.map.ballSpawn[2];
+    this.ball.droppedAt = null;
+    this.ball.returnAt = null;
+    this.lastBallCarrierId = null;
+    this.ballPickupCooldownUntil = 0;
+    this.pushEvent({ type: 'ball', action: 'returned' });
+    this.pushEvent({ type: 'announce', text: 'SKULL RESET', tone: 'info' });
+    this.recordReplayEvent({ type: 'ball', text: 'The skull returned to the center', x: n1(this.ball.x), z: n1(this.ball.z) });
+    void now;
+  }
+
+  private dropBall(carrier: InternalPlayer, now: number): void {
+    if (!this.ball) return;
+    this.dropBallAt(now, carrier.x, carrier.z, carrier.id);
+  }
+
+  private dropBallAt(now: number, x: number, z: number, carrierId: string | null): void {
+    const ball = this.ball;
+    if (!ball || ball.state !== 'carried') return;
+    const c = ball.carrier ? this.players.get(ball.carrier) : null;
+    if (c) c.hasBall = false;
+    const lim = this.map.halfSize - 1;
+    ball.state = 'dropped';
+    ball.carrier = null;
+    ball.x = clamp(x, -lim, lim);
+    ball.y = 0.55;
+    ball.z = clamp(z, -lim, lim);
+    ball.droppedAt = now;
+    ball.returnAt = now + BALL_RESET_MS;
+    this.lastBallCarrierId = carrierId;
+    this.ballPickupCooldownUntil = now + 900;
+    this.pushEvent({ type: 'ball', action: 'dropped', ...(carrierId ? { playerId: carrierId } : {}) });
+    this.pushEvent({ type: 'announce', text: 'SKULL DROPPED', tone: 'info' });
+    this.recordReplayEvent({ type: 'ball', text: c ? `${c.name} dropped the skull` : 'The skull was dropped', x: n1(ball.x), z: n1(ball.z) });
+  }
+
+  private updateBall(now: number, dt: number): void {
+    const ball = this.ball;
+    if (!ball) return;
+    if (ball.state === 'carried') {
+      const c = ball.carrier ? this.players.get(ball.carrier) : null;
+      if (!c || !c.alive || !c.hasBall) {
+        const cid = ball.carrier;
+        if (c) c.hasBall = false;
+        this.dropBallAt(now, c?.x ?? ball.x, c?.z ?? ball.z, cid);
+        return;
+      }
+      ball.x = c.x;
+      ball.y = c.y + 1.15;
+      ball.z = c.z;
+      this.score[c.team] += dt;
+      const milestone = Math.floor(this.score[c.team] / 10 + 1e-6);
+      if (milestone > this.ballMilestone[c.team]) {
+        this.ballMilestone[c.team] = milestone;
+        this.pushEvent({ type: 'ball', action: 'scored', playerId: c.id, playerName: c.name });
+        this.pushEvent({ type: 'announce', text: `${TEAM_NAMES[c.team]} SCORES`, subtitle: `${Math.floor(this.score[c.team])} / ${this.settings.killGoal}`, tone: c.team === 'alpha' ? 'good' : 'warn' });
+        this.recordReplayEvent({ type: 'ball', text: `${TEAM_NAMES[c.team]} scored with the skull`, team: c.team, x: n1(c.x), z: n1(c.z) });
+      }
+      return;
+    }
+    if (ball.state === 'dropped' && ball.returnAt !== null && now >= ball.returnAt) {
+      this.resetBallHome(now);
+      return;
+    }
+    for (const p of this.players.values()) {
+      if (!p.alive || p.vehicleId || p.hasFlag || p.hasBall) continue;
+      if (dist2D(p.x, p.z, ball.x, ball.z) > BALL_PICKUP_RADIUS) continue;
+      if (p.id === this.lastBallCarrierId && now < this.ballPickupCooldownUntil) continue;
+      ball.state = 'carried';
+      ball.carrier = p.id;
+      ball.droppedAt = null;
+      ball.returnAt = null;
+      p.hasBall = true;
+      p.reloading = false;
+      p.reloadEnd = null;
+      p.zoomed = false;
+      this.lastBallCarrierId = null;
+      this.ballPickupCooldownUntil = 0;
+      this.pushEvent({ type: 'ball', action: 'taken', playerId: p.id, playerName: p.name });
+      this.pushEvent({ type: 'announce', text: `${TEAM_NAMES[p.team]} HAS THE SKULL`, subtitle: p.name, tone: p.team === 'alpha' ? 'good' : 'warn' });
+      this.recordReplayEvent({ type: 'ball', text: `${p.name} picked up the skull`, team: p.team, x: n1(p.x), z: n1(p.z) });
+      break;
+    }
+  }
+
+  private updateHill(now: number, dt: number): void {
+    const hill = this.hill;
+    if (!hill) return;
+    if (now >= hill.nextRotateAt) {
+      hill.index = (hill.index + 1) % Math.max(1, this.map.hillPoints.length);
+      const pt = this.map.hillPoints[hill.index] ?? [0, 0, 0];
+      hill.x = pt[0];
+      hill.z = pt[2];
+      hill.nextRotateAt = now + HILL_ROTATE_MS;
+      hill.controllingTeam = null;
+      this.pushEvent({ type: 'announce', text: 'THE HILL HAS MOVED', subtitle: 'New hill marked on your HUD', tone: 'info' });
+      this.recordReplayEvent({ type: 'announce', text: 'The hill moved', x: n1(hill.x), z: n1(hill.z) });
+    }
+    let a = 0;
+    let b = 0;
+    for (const p of this.players.values()) {
+      if (!p.alive || p.vehicleId) continue;
+      if (dist2D(p.x, p.z, hill.x, hill.z) > hill.radius) continue;
+      if (p.team === 'alpha') a++;
+      else b++;
+    }
+    if (a > 0 && b === 0) {
+      hill.controllingTeam = 'alpha';
+      this.score.alpha += dt;
+    } else if (b > 0 && a === 0) {
+      hill.controllingTeam = 'bravo';
+      this.score.bravo += dt;
+    } else {
+      hill.controllingTeam = null;
+    }
+  }
+
+  private updateObjectives(now: number, dt: number): void {
+    if (this.mode === 'ctf') this.updateFlags(now);
+    else if (this.mode === 'oddball') this.updateBall(now, dt);
+    else if (this.mode === 'koth') this.updateHill(now, dt);
+  }
+
+  private updateStatus(now: number, dt: number): void {
+    this.bubbles = this.bubbles.filter((b) => b.expiresAt > now);
+    for (const p of this.players.values()) {
+      if (!p.alive) continue;
+      if (p.overshieldUntil > 0 && now >= p.overshieldUntil) {
+        p.overshieldUntil = 0;
+        p.shield = Math.min(p.shield, p.maxShieldBase);
+      }
+      if (p.bubbleUntil > 0 && now >= p.bubbleUntil) p.bubbleUntil = 0;
+      const maxShield = p.maxShieldBase + (p.overshieldUntil > now ? OVERSHIELD_EXTRA : 0);
+      if (maxShield > 0 && now - p.lastDamageAt >= 4000 && p.shield < maxShield) {
+        p.shield = Math.min(maxShield, p.shield + 25 * dt);
+      }
+    }
+  }
+
+  private infectionCounts(): { remaining: number; converted: number } {
+    let remaining = 0;
+    for (const p of this.players.values()) {
+      if (p.team === 'alpha' && !p.pendingInfected) remaining++;
+    }
+    return { remaining, converted: this.players.size - remaining };
+  }
+
+  private checkEndConditions(now: number): void {
+    if (this.phase !== 'playing') return;
+    if (this.mode === 'infection') {
+      const { remaining } = this.infectionCounts();
+      if (remaining <= 0) {
+        this.endMatch(now, 'bravo');
+      } else if (this.endsAt !== null && now >= this.endsAt) {
+        this.endMatch(now, 'alpha');
+      }
+      return;
+    }
+    const target = this.targetScore;
+    if (target > 0 && (this.score.alpha >= target - 1e-9 || this.score.bravo >= target - 1e-9)) {
+      let w: Team;
+      if (this.score.alpha > this.score.bravo + 1e-9) w = 'alpha';
+      else if (this.score.bravo > this.score.alpha + 1e-9) w = 'bravo';
+      else w = this.score.alpha >= target - 1e-9 ? 'alpha' : 'bravo';
+      this.endMatch(now, w);
+      return;
+    }
+    if (this.endsAt !== null && now >= this.endsAt) {
+      const a = Math.round(this.score.alpha * 1000);
+      const b = Math.round(this.score.bravo * 1000);
+      this.endMatch(now, a > b ? 'alpha' : b > a ? 'bravo' : null);
+    }
+  }
+
+  private effectiveScore(): ScoreState {
+    if (this.mode === 'infection') {
+      const { remaining, converted } = this.infectionCounts();
+      return { alpha: remaining, bravo: converted };
+    }
+    return { alpha: n1(this.score.alpha), bravo: n1(this.score.bravo) };
+  }
+
+  // ---------- Events, replay, summary ----------
+
+  private pushEvent(ev: GameEventInput): GameEvent {
+    const full = { ...ev, id: ++this.eventSeq } as GameEvent;
+    this.events.push(full);
+    return full;
+  }
+
+  clearEvents(): void {
+    this.events = [];
+  }
+
+  private recordReplayEvent(ev: { type: ReplayEvent['type']; text: string; team?: Team | null; x?: number; z?: number }): void {
+    if (this.startedAt === null || this.replayEvents.length >= 800) return;
+    const t = Math.max(0, (this.now - this.startedAt) / 1000);
+    this.replayEvents.push({ t: Math.round(t * 100) / 100, type: ev.type, text: ev.text, team: ev.team ?? null, x: ev.x, z: ev.z });
+  }
+
+  private captureReplayFrame(now: number, force = false): void {
+    if (this.startedAt === null) return;
+    if (this.replayFrames.length >= 2400) return;
+    const t = Math.max(0, (now - this.startedAt) / 1000);
+    const last = this.replayFrames[this.replayFrames.length - 1];
+    if (last && (force ? t - last.t < 0.02 : t - last.t < 0.18)) return;
+    const sc = this.effectiveScore();
+    const frame: ReplayFrame = {
+      t: Math.round(t * 100) / 100,
+      scoreAlpha: sc.alpha,
+      scoreBravo: sc.bravo,
+      players: [...this.players.values()].map((p) => ({
+        id: p.id,
+        x: Math.round(p.x * 100) / 100,
+        y: Math.round(p.y * 100) / 100,
+        z: Math.round(p.z * 100) / 100,
+        yaw: Math.round(p.yaw * 1000) / 1000,
+        alive: p.alive,
+        team: p.team,
+        shield: Math.round(Math.max(0, p.shield)),
+        health: Math.round(Math.max(0, p.health)),
+        hasBall: p.hasBall,
+        hasFlag: p.hasFlag,
+        vehicleId: p.vehicleId,
+      })),
+      ball: this.ball ? { x: Math.round(this.ball.x * 100) / 100, z: Math.round(this.ball.z * 100) / 100, state: this.ball.state } : null,
+      flags: this.flags
+        ? {
+            alpha: { x: Math.round(this.flags.alpha.x * 100) / 100, z: Math.round(this.flags.alpha.z * 100) / 100, state: this.flags.alpha.state },
+            bravo: { x: Math.round(this.flags.bravo.x * 100) / 100, z: Math.round(this.flags.bravo.z * 100) / 100, state: this.flags.bravo.state },
+          }
+        : null,
+      hillIndex: this.hill?.index ?? 0,
+    };
+    this.replayFrames.push(frame);
+  }
+
+  private endMatch(now: number, winner: Team | null): void {
+    if (this.phase === 'ended') return;
+    this.phase = 'ended';
+    this.countdownEndsAt = null;
+    this.endsAt = now;
+    this.winner = winner;
+    this.pushEvent({
+      type: 'announce',
+      text: winner === null ? 'DRAW' : `${TEAM_NAMES[winner]} WINS`,
+      subtitle: 'Match complete',
+      tone: winner === null ? 'info' : winner === 'alpha' ? 'good' : 'bad',
+    });
+    this.captureReplayFrame(now, true);
+    this.summary = this.buildSummary(now, winner);
+  }
+
+  private finalTeamOf(p: InternalPlayer): Team {
+    return this.mode === 'infection' && p.pendingInfected ? 'bravo' : p.team;
+  }
+
+  private buildSummary(now: number, winner: Team | null): MatchSummary {
+    const startedAt = this.startedAt ?? now;
+    const durationSec = Math.max(1, Math.round((now - startedAt) / 1000));
+    const finalScore = this.effectiveScore();
+    const diffXp = BOT_DIFFICULTY[this.settings.botDifficulty]?.xp ?? 1;
+    let xpGained = 0;
+
+    const results: MatchPlayerResult[] = [...this.players.values()].map((p) => {
+      const finalTeam = this.finalTeamOf(p);
+      const winBase = winner === null ? 40 : winner === finalTeam ? 80 : 25;
+      const raw = winBase + p.kills * 12 + p.assists * 6 + Math.floor(p.objectivePoints / 20) + p.medals.length * 4;
+      const xp = Math.max(0, Math.round(raw * diffXp * (p.isBot ? 0.8 : 1)));
+      if (!p.isBot) xpGained += xp;
+      return {
+        id: p.id,
+        name: p.name,
+        team: finalTeam,
+        color: p.color,
+        isBot: p.isBot,
+        kills: p.kills,
+        deaths: p.deaths,
+        assists: p.assists,
+        score: p.score,
+        xp,
+        medals: [...p.medals],
+      };
+    });
+
+    const replay: ReplayData = {
+      id: randomId('film-'),
+      mode: this.mode,
+      mapId: this.map.id,
+      mapName: this.map.name,
+      date: startedAt,
+      duration: durationSec,
+      score: [finalScore.alpha, finalScore.bravo],
+      winner,
+      players: [...this.players.values()].map((p) => ({
+        id: p.id,
+        name: p.name,
+        team: this.finalTeamOf(p),
+        color: p.color,
+        emblem: p.emblem,
+        kills: p.kills,
+        deaths: p.deaths,
+        assists: p.assists,
+        score: p.score,
+        isBot: p.isBot,
+      })),
+      frames: this.replayFrames,
+      events: this.replayEvents,
+      halfSize: this.map.halfSize,
+      theme: this.map.theme,
+      colliders: this.map.colliders,
+    };
+
+    return {
+      roomId: this.roomId,
+      mode: this.mode,
+      mapName: this.map.name,
+      score: finalScore,
+      winner,
+      duration: durationSec,
+      players: results,
+      xpGained,
+      replay,
+    };
+  }
+
+  private toPlayerSnapshot(p: InternalPlayer, now: number): PlayerSnapshot {
+    const maxShield = p.maxShieldBase + (p.overshieldUntil > now ? OVERSHIELD_EXTRA : 0);
+    const snap: PlayerSnapshot = {
+      id: p.id,
+      name: p.name,
+      team: p.team,
+      color: p.color,
+      emblem: p.emblem,
+      isBot: p.isBot,
+      x: n3(p.x),
+      y: n3(p.y),
+      z: n3(p.z),
+      yaw: n3(p.yaw),
+      pitch: n3(p.pitch),
+      vx: n3(p.vx),
+      vy: n3(p.vy),
+      vz: n3(p.vz),
+      onGround: p.onGround,
+      alive: p.alive,
+      health: n1(p.health),
+      shield: n1(Math.min(p.shield, maxShield)),
+      maxShield,
+      respawnAt: p.respawnAt,
+      weapon: p.weapon,
+      secondary: p.secondary,
+      ammo: p.ammo,
+      secondaryAmmo: p.secondaryAmmo,
+      reloading: p.reloading,
+      reloadEnd: p.reloadEnd,
+      frags: p.frags,
+      plasmas: p.plasmas,
+      equipment: p.equipment,
+      bubbleUntil: p.bubbleUntil > now ? p.bubbleUntil : 0,
+      bubbleCooldownUntil: p.bubbleCooldownUntil > now ? p.bubbleCooldownUntil : 0,
+      zoomed: p.zoomed,
+      kills: p.kills,
+      deaths: p.deaths,
+      assists: p.assists,
+      score: p.score,
+      streak: p.streak,
+      hasFlag: p.hasFlag,
+      hasBall: p.hasBall,
+      infected: p.infected,
+      vehicleId: p.vehicleId,
+      respawnProtectUntil: p.respawnProtectUntil,
+      lastShotAt: p.lastShotAt,
+      lastDamageFrom: p.lastDamageFrom,
+      ping: p.ping,
+      connected: p.connected,
+    };
+    if (p.botDifficulty) snap.botDifficulty = p.botDifficulty;
+    return snap;
+  }
+
+  buildSnapshot(youId: string): GameSnapshot {
+    const now = this.now;
+    let timeLeft = 0;
+    if (this.phase === 'countdown') timeLeft = this.settings.timeLimit;
+    else if (this.phase === 'playing' && this.endsAt !== null) timeLeft = Math.max(0, (this.endsAt - now) / 1000);
+
+    return {
+      tick: this.tick,
+      serverTime: now,
+      phase: this.phase,
+      countdownEndsAt: this.countdownEndsAt,
+      startedAt: this.startedAt,
+      endsAt: this.endsAt,
+      timeLeft: n1(timeLeft),
+      mode: this.mode,
+      mapId: this.map.id,
+      mapName: this.map.name,
+      players: [...this.players.values()].map((p) => this.toPlayerSnapshot(p, now)),
+      flags: this.flags ? { alpha: { ...this.flags.alpha }, bravo: { ...this.flags.bravo } } : null,
+      ball: this.ball ? { ...this.ball } : null,
+      hill: this.hill ? { ...this.hill } : null,
+      projectiles: this.projectiles.map((pj) => ({
+        id: pj.id,
+        kind: pj.kind,
+        ownerId: pj.ownerId,
+        team: pj.team,
+        x: n3(pj.x),
+        y: n3(pj.y),
+        z: n3(pj.z),
+        vx: n3(pj.vx),
+        vy: n3(pj.vy),
+        vz: n3(pj.vz),
+        stickyTarget: pj.stickyTarget,
+        createdAt: pj.createdAt,
+      })),
+      pickups: this.pickups.map((pk) => ({
+        id: pk.id,
+        kind: pk.kind,
+        item: pk.item,
+        x: pk.x,
+        y: pk.y,
+        z: pk.z,
+        available: pk.available,
+        respawnAt: pk.respawnAt,
+      })),
+      vehicles: [...this.vehicles.values()].map((v) => ({
+        id: v.id,
+        kind: v.kind,
+        x: n3(v.x),
+        y: n3(v.y),
+        z: n3(v.z),
+        yaw: n3(v.yaw),
+        vx: n3(v.vx),
+        vz: n3(v.vz),
+        speed: n1(v.speed),
+        steer: n2(v.steer),
+        health: n1(v.health),
+        maxHealth: v.maxHealth,
+        driverId: v.driverId,
+        boost: n2(v.boost),
+        wheelSpin: n2(v.wheelSpin),
+        destroyedAt: v.destroyedAt,
+      })),
+      bubbles: this.bubbles.map((b) => ({ ...b })),
+      events: this.events,
+      score: this.effectiveScore(),
+      winner: this.winner,
+      targetScore: this.targetScore,
+      settings: this.settings,
+      youId,
+    };
+  }
+}
+
+function n2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+

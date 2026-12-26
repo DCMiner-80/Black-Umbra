@@ -1,0 +1,2017 @@
+import * as THREE from 'three';
+import type {
+  GameEvent,
+  GameMode,
+  GameSettings,
+  GameSnapshot,
+  MapDef,
+  PlayerInput,
+  PlayerProfile,
+  PlayerSnapshot,
+  Team,
+  Vec3,
+  VehicleSnapshot,
+  WeaponId,
+} from '../../shared/types';
+import {
+  CROUCH_SPEED,
+  GRAVITY,
+  INFECTION_TEAM_COLORS,
+  JUMP_SPEED,
+  MOVE_SPEED,
+  PLAYER_RADIUS,
+  TEAM_COLORS,
+  WEAPONS,
+  EQUIPMENT,
+} from '../../shared/weapons';
+import { resolveMap } from '../../shared/maps';
+import { clamp, lerpAngle, raycastColliders, resolveCircleVsColliders } from '../../shared/collision';
+import { World } from './world';
+import { FxSystem } from './effects';
+import { PickupManager, ObjectiveViews } from './entities';
+import { Hud, type HudLiveInfo } from './hud';
+import { SoundSystem } from './audio';
+import {
+  ModelFactory,
+  PlayerModel,
+  createRaiderModel,
+  createWeaponModel,
+  disposeModelGeometry,
+  type RaiderModel,
+  type WeaponModelInfo,
+} from './models';
+import { PostFX, createEnvironmentMap } from './postfx';
+import { makeSoftSprite } from './textures';
+
+export interface EngineCallbacks {
+  onInput: (input: PlayerInput) => void;
+  onExit: () => void;
+}
+
+interface PlayerSample {
+  t: number;
+  s: PlayerSnapshot;
+}
+
+interface PlayerRunner {
+  model: PlayerModel;
+  samples: PlayerSample[];
+  pos: THREE.Vector3;
+  speed: number;
+  firingUntil: number;
+  lookKey: string;
+  weapon: WeaponId | null;
+  labelVisible: boolean;
+  current: PlayerSnapshot;
+}
+
+interface VehicleSample {
+  t: number;
+  x: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+  speed: number;
+  boost: number;
+  health: number;
+  wheelSpin: number;
+  driverId: string | null;
+}
+
+interface VehicleRunner {
+  model: RaiderModel;
+  samples: VehicleSample[];
+  x: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+  speed: number;
+  boost: number;
+  health: number;
+  maxHealth: number;
+  wheelSpin: number;
+  driverId: string | null;
+  smokeTimer: number;
+  current: VehicleSnapshot;
+}
+
+interface PendingEdges {
+  melee: boolean;
+  grenade: 'frag' | 'plasma' | null;
+  swap: boolean;
+  interact: boolean;
+  equipment: boolean;
+  drop: boolean;
+}
+
+const ZERO_EDGES = (): PendingEdges => ({ melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false });
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _v = new THREE.Vector3();
+
+export class GameEngine {
+  private container: HTMLElement;
+  private settings: GameSettings;
+  private profile: PlayerProfile;
+  private callbacks: EngineCallbacks;
+  private renderer: THREE.WebGLRenderer | null = null;
+  private postfx: PostFX | null = null;
+  private envMap: { texture: THREE.Texture; dispose(): void } | null = null;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  private factory = new ModelFactory();
+  private world: World | null = null;
+  private fx: FxSystem | null = null;
+  private pickups: PickupManager | null = null;
+  private objectives: ObjectiveViews | null = null;
+  private hud: Hud;
+  private audio: SoundSystem;
+  private raf = 0;
+  private lastFrameMs = 0;
+  private disposed = false;
+  private time = 0;
+  private map: MapDef | null = null;
+  private mode: GameMode = 'slayer';
+  private viewW = 1280;
+  private viewH = 720;
+  private resizeObs: ResizeObserver | null = null;
+
+  // Snapshot state.
+  private snapshot: GameSnapshot | null = null;
+  private local: PlayerSnapshot | null = null;
+  private lastEventId = -1;
+  private serverOffset: number | null = null;
+  private phase: GameSnapshot['phase'] | null = null;
+  private ended = false;
+  private runners = new Map<string, PlayerRunner>();
+  private vehicles = new Map<string, VehicleRunner>();
+  private revealed = new Map<string, number>();
+
+  // Local state.
+  private localYaw = 0;
+  private localPitch = 0;
+  private vehiclePitch = 0.04;
+  private pred = { x: 0, y: 0, z: 0, vy: 0, onGround: true };
+  private keys = new Set<string>();
+  private fireHeld = false;
+  private zoomHeld = false;
+  private edges: PendingEdges = ZERO_EDGES();
+  private locked = false;
+  private fallbackActive = false;
+  private hasLockedOnce = false;
+  private paused = false;
+  private briefingOpen = false;
+  private suppressPause = false;
+  private inputSeq = 0;
+  private sendAccum = 0;
+  private lastSentActive = false;
+  private neutralDirty = false;
+  private wasAlive = true;
+  private scoreboardShown = false;
+
+  // Camera / viewmodel.
+  private viewGroup = new THREE.Group();
+  private viewModels = new Map<WeaponId, WeaponModelInfo>();
+  private muzzleFlash = new THREE.Group();
+  private muzzleFlashMats: THREE.MeshBasicMaterial[] = [];
+  private muzzleLight!: THREE.PointLight;
+  private activeViewModel: WeaponId | null = null;
+  private swayX = 0;
+  private swayY = 0;
+  private recoil = 0;
+  private adsAmt = 0;
+  private reloadAmt = 0;
+  private bobPhase = 0;
+  private bobAmt = 0;
+  private crouchAmt = 0;
+  private landPos = 0;
+  private landVel = 0;
+  private roll = 0;
+  private shake = 0;
+  private stepAccum = 0;
+  private controlsShown = false;
+  private prevLocalAlive = true;
+  private prevReloading = false;
+  private prevWeapon: WeaponId | null = null;
+  private prevVehicleId: string | null = null;
+  private prevPhase: GameSnapshot['phase'] | null = null;
+  private effectiveZoomed = false;
+
+  // Timing.
+  private lastCountdownSec = -1;
+  private countdownClearAt = 0;
+  private muzzleUntil = 0;
+  private crosshairBloom = 0;
+  private lastLocalShotPerf = -10000;
+  private urgent = false;
+  private fps = 60;
+  private fpsAccum = 0;
+  private fpsFrames = 0;
+  private radarAccum = 0;
+  private toastUntil = 0;
+  private lastHurtSfx = -10000;
+  private lastHitSfx = -10000;
+
+  // Bound handlers.
+  private onKeyDownBound = (e: KeyboardEvent) => this.onKeyDown(e);
+  private onKeyUpBound = (e: KeyboardEvent) => this.onKeyUp(e);
+  private onMouseMoveBound = (e: MouseEvent) => this.onMouseMove(e);
+  private onMouseDownBound = (e: MouseEvent) => this.onMouseDown(e);
+  private onMouseUpBound = (e: MouseEvent) => this.onMouseUp(e);
+  private onWheelBound = (e: WheelEvent) => this.onWheel(e);
+  private onContextBound = (e: Event) => e.preventDefault();
+  private onPointerLockBound = () => this.onPointerLockChange();
+  private onBlurBound = () => this.onWindowBlur();
+  private onResizeBound = () => this.resize();
+
+  constructor(container: HTMLElement, settings: GameSettings, profile: PlayerProfile, callbacks: EngineCallbacks) {
+    this.container = container;
+    this.settings = { ...settings };
+    this.profile = { ...profile };
+    this.callbacks = callbacks;
+    this.camera = new THREE.PerspectiveCamera(settings.fov, 16 / 9, 0.07, 520);
+    this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera);
+    this.camera.add(this.viewGroup);
+    this.viewGroup.visible = false;
+
+    this.audio = new SoundSystem(settings);
+    this.hud = new Hud(container, {
+      onEnterBattle: () => this.enterBattle(),
+      onResume: () => this.resumeBattle(),
+      onLeave: () => this.leaveMatch(),
+    });
+    this.hud.setFpsVisible(settings.showFps);
+
+    // Muzzle flash and light (soft sprite planes, so the flash glows instead of showing a hard quad).
+    const flashColor = '#ffe4a8';
+    const flashSprites: [THREE.Texture, string, number][] = [
+      [makeSoftSprite('muzzle', 64), '#fff0cf', 0.24],
+      [makeSoftSprite('glow', 64), flashColor, 0.34],
+    ];
+    for (let i = 0; i < flashSprites.length; i++) {
+      const [map, color, size] = flashSprites[i];
+      const mat = new THREE.MeshBasicMaterial({
+        map,
+        color,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        depthTest: false,
+        side: THREE.DoubleSide,
+        fog: false,
+      });
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+      plane.rotation.z = i * (Math.PI / 4);
+      plane.rotation.x = i === 0 ? 0 : Math.PI / 2;
+      plane.renderOrder = 20;
+      this.muzzleFlashMats.push(mat);
+      this.muzzleFlash.add(plane);
+    }
+    const flashCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.035, 8, 6),
+      new THREE.MeshBasicMaterial({ color: '#fff6d8', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, fog: false }),
+    );
+    flashCore.renderOrder = 21;
+    this.muzzleFlash.add(flashCore);
+    this.muzzleFlash.visible = false;
+    this.viewGroup.add(this.muzzleFlash);
+    this.muzzleLight = new THREE.PointLight('#ffd9a0', 0, 12, 2);
+    this.muzzleLight.position.set(0.3, -0.1, -1.1);
+    this.camera.add(this.muzzleLight);
+
+    // Renderer.
+    try {
+      const renderer = new THREE.WebGLRenderer({ antialias: settings.quality !== 'low', powerPreference: 'high-performance', alpha: false });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.04;
+      renderer.shadowMap.enabled = settings.quality !== 'low';
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.domElement.className = 'bu-canvas';
+      renderer.domElement.setAttribute('aria-label', 'BLACK UMBRA game view');
+      container.appendChild(renderer.domElement);
+      this.renderer = renderer;
+    } catch {
+      this.renderer = null;
+      this.hud.setFatal('WebGL could not start. Enable hardware acceleration or use a WebGL-capable browser.');
+      return;
+    }
+
+    this.resize();
+    this.renderer.domElement.addEventListener('click', () => {
+      if (!this.locked && !this.fallbackActive && !this.ended && this.snapshot && !this.briefingOpen && !this.paused) this.requestPointer();
+    });
+    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
+    document.addEventListener('mousemove', this.onMouseMoveBound);
+    document.addEventListener('mousedown', this.onMouseDownBound);
+    window.addEventListener('mouseup', this.onMouseUpBound);
+    window.addEventListener('wheel', this.onWheelBound, { passive: false });
+    window.addEventListener('contextmenu', this.onContextBound);
+    document.addEventListener('pointerlockchange', this.onPointerLockBound);
+    document.addEventListener('visibilitychange', this.onBlurBound);
+    window.addEventListener('blur', this.onBlurBound);
+    window.addEventListener('resize', this.onResizeBound);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObs = new ResizeObserver(() => this.resize());
+      this.resizeObs.observe(container);
+    }
+
+    this.lastFrameMs = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  // =========================================================================
+  // Public API
+  // =========================================================================
+
+  pushSnapshot(snapshot: GameSnapshot): void {
+    if (this.disposed || !this.renderer) return;
+    const first = this.snapshot === null;
+    const rawOffset = snapshot.serverTime - Date.now();
+    if (this.serverOffset === null) this.serverOffset = rawOffset;
+    else this.serverOffset += (rawOffset - this.serverOffset) * 0.1;
+    const now = this.serverNow();
+
+    const prevLocal = this.local;
+    const prevSnapshot = this.snapshot;
+    this.snapshot = snapshot;
+    this.mode = snapshot.mode;
+    this.local = snapshot.players.find((p) => p.id === snapshot.youId) ?? null;
+    this.prevPhase = prevSnapshot?.phase ?? null;
+
+    if (first) {
+      this.initWorld(snapshot);
+      this.hud.setLinking(false);
+      this.briefingOpen = true;
+      this.hud.setBriefing(true, snapshot);
+    } else if (this.briefingOpen) {
+      this.hud.setBriefing(true, snapshot);
+    }
+
+    this.syncPlayers(snapshot, now);
+    this.syncVehicles(snapshot, now);
+    this.fx?.syncSnapshot(snapshot, this.serverOffset ?? 0);
+    this.pickups?.sync(snapshot);
+    this.objectives?.syncSnapshot(snapshot);
+
+    this.handleLocalSnapshot(prevLocal, snapshot, now);
+    this.handleEvents(snapshot, now);
+    this.handlePhase(snapshot, now);
+
+    this.hud.setSnapshot(snapshot, now);
+    this.radarAccum = 0;
+  }
+
+  releasePointer(): void {
+    this.suppressPause = true;
+    this.fallbackActive = false;
+    this.clearInputs();
+    this.sendNeutral();
+    this.hud.setBriefing(false);
+    this.hud.setPaused(false);
+    this.hud.setLocked(false);
+    this.briefingOpen = false;
+    this.paused = false;
+    const canvas = this.renderer?.domElement;
+    if (canvas && document.pointerLockElement === canvas) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // Ignore.
+      }
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    this.audio.vehicleStop();
+    this.audio.dispose();
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
+    document.removeEventListener('mousemove', this.onMouseMoveBound);
+    document.removeEventListener('mousedown', this.onMouseDownBound);
+    window.removeEventListener('mouseup', this.onMouseUpBound);
+    window.removeEventListener('wheel', this.onWheelBound);
+    window.removeEventListener('contextmenu', this.onContextBound);
+    document.removeEventListener('pointerlockchange', this.onPointerLockBound);
+    document.removeEventListener('visibilitychange', this.onBlurBound);
+    window.removeEventListener('blur', this.onBlurBound);
+    window.removeEventListener('resize', this.onResizeBound);
+    this.resizeObs?.disconnect();
+    this.resizeObs = null;
+    if (this.renderer && document.pointerLockElement === this.renderer.domElement) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // Ignore.
+      }
+    }
+    for (const r of this.runners.values()) r.model.dispose();
+    this.runners.clear();
+    for (const v of this.vehicles.values()) {
+      disposeModelGeometry(v.model.group);
+      v.model.group.removeFromParent();
+    }
+    this.vehicles.clear();
+    this.fx?.dispose();
+    this.pickups?.dispose();
+    this.objectives?.dispose();
+    this.teardownPostFX();
+    this.world?.dispose();
+    this.hud.dispose();
+    for (const vm of this.viewModels.values()) {
+      disposeModelGeometry(vm.group);
+      vm.group.removeFromParent();
+    }
+    this.viewModels.clear();
+    this.muzzleFlashMats.forEach((m) => m.dispose());
+    this.muzzleFlash.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.geometry.dispose();
+        const mat = mesh.material as THREE.Material | THREE.Material[];
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
+      }
+    });
+    this.factory.dispose();
+    this.scene.clear();
+    if (this.renderer) {
+      try {
+        this.renderer.dispose();
+        this.renderer.forceContextLoss();
+      } catch {
+        // Ignore.
+      }
+      this.renderer.domElement.remove();
+      this.renderer = null;
+    }
+  }
+
+  // =========================================================================
+  // Initialization
+  // =========================================================================
+
+  private initWorld(snapshot: GameSnapshot): void {
+    this.map = resolveMap(snapshot.settings.mapId, snapshot.settings.customMap);
+    if (!this.renderer) return;
+    this.world = new World(this.scene, this.map, this.settings.quality);
+    this.setupPostFX();
+    this.hud.setBases(this.map.bases);
+    this.fx = new FxSystem(this.scene, this.factory);
+    this.fx.setServerOffset(this.serverOffset ?? 0);
+    this.pickups = new PickupManager(this.scene, this.factory);
+    this.objectives = new ObjectiveViews(this.scene, this.factory, this.map.halfSize);
+    for (const id of Object.keys(WEAPONS) as WeaponId[]) {
+      const model = createWeaponModel(this.factory, id, 'view');
+      model.group.visible = false;
+      this.viewModels.set(id, model);
+      this.viewGroup.add(model.group);
+    }
+    this.viewGroup.position.set(0.28, -0.26, -0.55);
+    this.viewGroup.rotation.set(0, 0.07, 0);
+    const local = snapshot.players.find((p) => p.id === snapshot.youId);
+    if (local) {
+      this.localYaw = local.yaw;
+      this.localPitch = local.pitch;
+      this.pred = { x: local.x, y: local.y, z: local.z, vy: 0, onGround: true };
+      this.prevLocalAlive = local.alive;
+    }
+  }
+
+  // =========================================================================
+  // Post-processing + PBR environment
+  // =========================================================================
+
+  private currentPixelRatio(): number {
+    const q = this.settings.quality;
+    return q === 'low' ? 1 : q === 'medium' ? Math.min(window.devicePixelRatio || 1, 1.35) : Math.min(window.devicePixelRatio || 1, 1.75);
+  }
+
+  private setupPostFX(): void {
+    if (!this.renderer || !this.map) return;
+    this.teardownPostFX();
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera, {
+      quality: this.settings.quality,
+      theme: this.map.theme,
+      width: this.viewW,
+      height: this.viewH,
+      pixelRatio: this.currentPixelRatio(),
+    });
+    const env = createEnvironmentMap(this.renderer, this.map.theme);
+    if (env) {
+      this.envMap = env;
+      this.scene.environment = env.texture;
+      const envBase = this.settings.quality === 'low' ? 0.5 : 0.62;
+      // Frostline's snow is near-white already; a softer environment keeps it from clipping.
+      this.scene.environmentIntensity = this.map.theme === 'frost' ? Math.min(envBase, 0.42) : envBase;
+    }
+  }
+
+  private teardownPostFX(): void {
+    this.postfx?.dispose();
+    this.postfx = null;
+    if (this.envMap) {
+      if (this.scene.environment === this.envMap.texture) this.scene.environment = null;
+      this.envMap.dispose();
+      this.envMap = null;
+    }
+  }
+
+  // =========================================================================
+  // Snapshot handling
+  // =========================================================================
+
+  private syncPlayers(snapshot: GameSnapshot, now: number): void {
+    const seen = new Set<string>();
+    for (const p of snapshot.players) {
+      if (p.id === snapshot.youId) continue;
+      seen.add(p.id);
+      let r = this.runners.get(p.id);
+      if (!r) {
+        const model = new PlayerModel(
+          this.factory,
+          { id: p.id, name: p.name, team: p.team, color: p.color, emblem: p.emblem, infected: p.infected },
+          this.hud.labelsLayer,
+        );
+        model.root.position.set(p.x, p.y, p.z);
+        this.scene.add(model.root);
+        r = {
+          model,
+          samples: [],
+          pos: new THREE.Vector3(p.x, p.y, p.z),
+          speed: 0,
+          firingUntil: 0,
+          lookKey: this.lookKey(p),
+          weapon: null,
+          labelVisible: false,
+          current: p,
+        };
+        this.runners.set(p.id, r);
+      }
+      const last = r.samples[r.samples.length - 1];
+      if (!last || last.t !== snapshot.serverTime) {
+        r.samples.push({ t: snapshot.serverTime, s: p });
+        if (r.samples.length > 20) r.samples.shift();
+      }
+      r.current = p;
+      const key = this.lookKey(p);
+      if (key !== r.lookKey) {
+        r.lookKey = key;
+        r.model.setLook({ id: p.id, name: p.name, team: p.team, color: p.color, emblem: p.emblem, infected: p.infected });
+      }
+    }
+    for (const [id, r] of this.runners) {
+      if (!seen.has(id)) {
+        r.model.dispose();
+        this.runners.delete(id);
+      }
+    }
+    void now;
+  }
+
+  private lookKey(p: PlayerSnapshot): string {
+    return `${p.team}|${p.color}|${p.emblem}|${p.name}|${p.infected}`;
+  }
+
+  private syncVehicles(snapshot: GameSnapshot, now: number): void {
+    const seen = new Set<string>();
+    for (const v of snapshot.vehicles) {
+      seen.add(v.id);
+      let r = this.vehicles.get(v.id);
+      if (!r) {
+        const model = createRaiderModel(this.factory);
+        this.scene.add(model.group);
+        r = {
+          model,
+          samples: [],
+          x: v.x,
+          z: v.z,
+          yaw: v.yaw,
+          vx: v.vx,
+          vz: v.vz,
+          speed: v.speed,
+          boost: v.boost,
+          health: v.health,
+          maxHealth: v.maxHealth,
+          wheelSpin: v.wheelSpin,
+          driverId: v.driverId,
+          smokeTimer: 0,
+          current: v,
+        };
+        this.vehicles.set(v.id, r);
+      }
+      const last = r.samples[r.samples.length - 1];
+      if (!last || last.t !== snapshot.serverTime) {
+        r.samples.push({
+          t: snapshot.serverTime,
+          x: v.x,
+          z: v.z,
+          yaw: v.yaw,
+          vx: v.vx,
+          vz: v.vz,
+          speed: v.speed,
+          boost: v.boost,
+          health: v.health,
+          wheelSpin: v.wheelSpin,
+          driverId: v.driverId,
+        });
+        if (r.samples.length > 20) r.samples.shift();
+      }
+      r.current = v;
+      r.maxHealth = v.maxHealth;
+    }
+    for (const [id, r] of this.vehicles) {
+      if (!seen.has(id)) {
+        disposeModelGeometry(r.model.group);
+        r.model.group.removeFromParent();
+        this.vehicles.delete(id);
+      }
+    }
+    void now;
+  }
+
+  private handleLocalSnapshot(prevLocal: PlayerSnapshot | null, snapshot: GameSnapshot, now: number): void {
+    const local = this.local;
+    if (!local) return;
+    const wasAlive = this.prevLocalAlive;
+    const justExitedVehicle = Boolean(prevLocal?.vehicleId && !local.vehicleId);
+    if (local.alive && !wasAlive) {
+      // Respawn: reset camera and prediction to the new spawn.
+      this.pred = { x: local.x, y: local.y, z: local.z, vy: 0, onGround: true };
+      this.localYaw = local.yaw;
+      this.localPitch = 0;
+      this.vehiclePitch = 0.04;
+      this.landPos = 0;
+      this.landVel = 0;
+      this.recoil = 0;
+    } else if (local.alive) {
+      if (!local.vehicleId) {
+        if (justExitedVehicle) {
+          this.pred = { x: local.x, y: local.y, z: local.z, vy: 0, onGround: local.y <= 0.02 };
+          this.landVel -= 0.2;
+        }
+        const ex = local.x - this.pred.x;
+        const ez = local.z - this.pred.z;
+        const err = Math.hypot(ex, ez);
+        if (err > 2.2) {
+          this.pred.x = local.x;
+          this.pred.z = local.z;
+          this.pred.vy = 0;
+          this.pred.y = local.y;
+          this.pred.onGround = local.y <= 0.02;
+          if (this.map) {
+            const res = resolveCircleVsColliders(this.pred.x, this.pred.z, PLAYER_RADIUS, this.map.colliders);
+            this.pred.x = res.x;
+            this.pred.z = res.z;
+          }
+        } else if (err > 0.95) {
+          this.pred.x += ex * 0.28;
+          this.pred.z += ez * 0.28;
+          if (this.map) {
+            const res = resolveCircleVsColliders(this.pred.x, this.pred.z, PLAYER_RADIUS, this.map.colliders);
+            this.pred.x = res.x;
+            this.pred.z = res.z;
+          }
+        }
+        if (Math.abs(this.pred.y - local.y) > 1.4) {
+          this.pred.y = local.y;
+          this.pred.vy = 0;
+        }
+      } else {
+        // In a vehicle: keep predicted camera pivot near the vehicle for a clean exit.
+        const v = this.vehicles.get(local.vehicleId);
+        if (v) {
+          this.pred.x = v.x;
+          this.pred.z = v.z;
+          this.pred.y = 0;
+          this.pred.vy = 0;
+          this.pred.onGround = true;
+        }
+      }
+    }
+    this.prevLocalAlive = local.alive;
+
+    // Sound transitions.
+    const justRespawned = local.alive && !wasAlive;
+    if (local.reloading && !this.prevReloading) {
+      this.audio.reload(WEAPONS[local.weapon].reloadTime);
+    }
+    this.prevReloading = local.reloading;
+    if (prevLocal && !justRespawned && prevLocal.alive && local.alive && prevLocal.weapon !== local.weapon) {
+      this.audio.swap();
+    }
+    if (local.vehicleId && !this.prevVehicleId) {
+      this.vehiclePitch = 0.04;
+      this.audio.vehicleStart();
+    } else if (!local.vehicleId && this.prevVehicleId) {
+      this.audio.vehicleStop();
+    }
+    this.prevVehicleId = local.vehicleId;
+
+    // Track revealed enemies.
+    for (const [id, until] of this.revealed) {
+      if (until < now) this.revealed.delete(id);
+    }
+  }
+
+  private handlePhase(snapshot: GameSnapshot, now: number): void {
+    const prev = this.phase;
+    if (prev === 'countdown' && snapshot.phase === 'playing') {
+      this.hud.setCountdown('FIGHT', true);
+      if (this.audio.ready) this.audio.countdownBeep(true);
+      this.countdownClearAt = performance.now() + 1100;
+      this.lastCountdownSec = -1;
+    }
+    this.phase = snapshot.phase;
+    if (snapshot.phase === 'ended' && !this.ended) {
+      this.finishMatch();
+    }
+    if (snapshot.phase === 'playing' && !this.controlsShown && this.inputLive()) {
+      this.controlsShown = true;
+      this.hud.showControlsHint();
+    }
+    void now;
+  }
+
+  private finishMatch(): void {
+    this.ended = true;
+    this.fallbackActive = false;
+    this.suppressPause = true;
+    this.clearInputs();
+    this.sendNeutral();
+    this.audio.setUrgent(false);
+    this.urgent = false;
+    this.audio.vehicleStop();
+    this.hud.setCountdown(null);
+    this.hud.setScoreboardVisible(false);
+    this.scoreboardShown = false;
+    this.hud.setBriefing(false);
+    this.hud.setPaused(false);
+    this.hud.setLocked(false);
+    this.briefingOpen = false;
+    this.paused = false;
+    if (this.renderer && document.pointerLockElement === this.renderer.domElement) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // Ignore.
+      }
+    }
+  }
+
+  // =========================================================================
+  // Events
+  // =========================================================================
+
+  private handleEvents(snapshot: GameSnapshot, now: number): void {
+    if (!snapshot.events.length) return;
+    const sorted = snapshot.events.slice().sort((a, b) => a.id - b.id);
+    for (const ev of sorted) {
+      if (ev.id <= this.lastEventId) continue;
+      this.lastEventId = ev.id;
+      try {
+        this.handleEvent(ev, snapshot, now);
+      } catch (err) {
+        // Never let a malformed event break the render loop.
+        console.warn('[BLACK UMBRA] event error', ev.type, err);
+      }
+    }
+  }
+
+  private handleEvent(ev: GameEvent, snapshot: GameSnapshot, now: number): void {
+    const youId = snapshot.youId;
+    const fx = this.fx;
+    switch (ev.type) {
+      case 'shot': {
+        const local = ev.playerId === youId;
+        const def = WEAPONS[ev.weapon];
+        if (local) {
+          this.lastLocalShotPerf = performance.now();
+          this.recoil = Math.min(1.25, this.recoil + (def.hudMode === 'shotgun' || def.hudMode === 'sniper' || def.hudMode === 'rocket' ? 1.1 : 0.55));
+          this.muzzleUntil = performance.now() + 65;
+          this.muzzleLight.intensity = 22;
+          if (this.local?.vehicleId) this.shake = Math.min(1, this.shake + 0.1);
+        } else {
+          const r = this.runners.get(ev.playerId);
+          if (r) r.firingUntil = performance.now() + 140;
+        }
+        if (local && ev.hit && ev.targetId && !snapshot.players.some((p) => p.id === ev.targetId)) {
+          // Vehicle hit (trace target is a vehicle id, not a player).
+          this.hud.hitmarker('hit');
+          const np = performance.now();
+          if (np - this.lastHitSfx > 45) {
+            this.lastHitSfx = np;
+            this.audio.hitmarker('hit');
+          }
+        }
+        if (fx) {
+          const dir = new THREE.Vector3(ev.dir[0], ev.dir[1], ev.dir[2]);
+          if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+          dir.normalize();
+          const end = this.computeShotEnd(ev, dir, snapshot);
+          const origin = new THREE.Vector3(ev.origin[0], ev.origin[1], ev.origin[2]);
+          let from = origin;
+          if (local) {
+            from = this.localShotOrigin(ev.weapon, origin, dir);
+            if (ev.weapon === 'rocket') from.addScaledVector(dir, 0.8);
+          }
+          if (ev.weapon !== 'rocket' && ev.weapon !== 'voidblade') {
+            fx.shotBeam(from, end, ev.weapon);
+          }
+        }
+        let vol = 1;
+        if (!local) {
+          const dist = this.camera.position.distanceTo(_a.set(ev.origin[0], ev.origin[1], ev.origin[2]));
+          vol = clamp(1 - dist / 62, 0.16, 1);
+        }
+        this.audio.shot(ev.weapon, local, vol);
+        if (ev.playerId !== youId) {
+          this.revealed.set(ev.playerId, now + 1500);
+        }
+        break;
+      }
+      case 'hit': {
+        const target = this.runners.get(ev.target);
+        const targetPos = this.entityPos(ev.target);
+        const col = this.teamColor(target?.current.team ?? 'bravo');
+        if (targetPos && fx) {
+          fx.sparks({ x: targetPos.x, y: targetPos.y + 1.2, z: targetPos.z }, col, ev.shieldBroken ? 20 : 6, ev.shieldBroken ? 6.5 : 3.5, 0.35, 6, 0.2);
+        }
+        if (target) {
+          target.model.flashShield();
+          target.firingUntil = 0;
+        }
+        const nowPerf = performance.now();
+        if (ev.by === youId) {
+          const kind = ev.killed ? 'kill' : ev.shieldBroken ? 'shield' : ev.headshot ? 'head' : 'hit';
+          this.hud.hitmarker(kind);
+          if (!ev.killed && nowPerf - this.lastHitSfx > 40) {
+            this.lastHitSfx = nowPerf;
+            this.audio.hitmarker(kind);
+          }
+          this.revealed.set(ev.target, now + 2400);
+        }
+        if (ev.target === youId) {
+          this.revealed.set(ev.by, now + 2600);
+          this.hud.flashDamage();
+          this.shake = Math.min(1, this.shake + clamp(ev.damage / 80, 0.18, 0.6));
+          this.hud.damageFrom(this.angleTo(ev.by), ev.damage / 40);
+          if (nowPerf - this.lastHurtSfx > 55) {
+            this.lastHurtSfx = nowPerf;
+            this.audio.hurt();
+          }
+          if (ev.shieldBroken) {
+            this.hud.flashShieldBreak();
+            this.audio.shieldBreak();
+          }
+        }
+        if (ev.shieldBroken && targetPos && fx) {
+          fx.shieldHit({ x: targetPos.x, y: targetPos.y + 1.15, z: targetPos.z }, col, true);
+        }
+        break;
+      }
+      case 'kill': {
+        this.hud.addKillFeed(ev, snapshot.players, youId);
+        const vpos = this.entityPos(ev.victimId);
+        if (vpos && fx) {
+          const col = this.teamColor(ev.victimTeam);
+          fx.sparks({ x: vpos.x, y: vpos.y + 1.1, z: vpos.z }, col, 18, 6, 0.55, 9, 0.3);
+          fx.shockwave({ x: vpos.x, y: 1.0, z: vpos.z }, col, 1.4, 0.4);
+        }
+        if (ev.killerId === youId) {
+          this.audio.hitmarker('kill');
+          const label = ev.headshot ? 'HEADSHOT ELIMINATION' : ev.infected ? 'INFECTION' : 'ELIMINATION';
+          this.hud.popup(`+100 ${label}`);
+        } else if (ev.victimId === youId) {
+          this.hud.popup(ev.infected ? 'YOU WERE INFECTED' : 'YOU WERE ELIMINATED', 'info');
+        }
+        break;
+      }
+      case 'explosion': {
+        const pos = { x: ev.x, y: Math.max(0.8, ev.y), z: ev.z };
+        fx?.explosion(pos.x, pos.y, pos.z, ev.radius, ev.kind === 'plasma' ? '#67e8ff' : '#ff9a4b');
+        const dist = Math.hypot(this.camera.position.x - ev.x, this.camera.position.y - pos.y, this.camera.position.z - ev.z);
+        this.audio.explosion(clamp(1.15 - dist / 55, 0.14, 1));
+        this.shake = Math.min(1.3, this.shake + clamp(1 - dist / 26, 0, 0.95));
+        break;
+      }
+      case 'pickup': {
+        fx?.impact({ x: ev.x, y: ev.y + 0.9, z: ev.z }, '#eafcff', 9);
+        const near = this.camera.position.distanceTo(_a.set(ev.x, ev.y + 1, ev.z)) < 14;
+        if (ev.playerId === youId || near) this.audio.pickup();
+        if (ev.playerId === youId) {
+          const names: Record<string, string> = {
+            pulse: 'VX-9 PULSE RIFLE', sidearm: 'K-7 SIDEARM', shotgun: 'M90 BREACHER', sniper: 'SR-4 LONGSHOT',
+            rocket: 'HAVOC LAUNCHER', voidblade: 'VOID BLADE', overshield: 'OVERSHIELD', grenades: 'GRENADE PACK', bubble: 'BUBBLE SHIELD',
+          };
+          this.hud.popup(names[ev.item] ?? ev.item.toUpperCase(), 'objective');
+        }
+        break;
+      }
+      case 'flag': {
+        this.audio.flag(ev.action);
+        if (ev.x !== undefined && ev.z !== undefined) fx?.shockwave({ x: ev.x, y: 0.8, z: ev.z }, this.teamColor(ev.team), 2.2, 0.5);
+        if (ev.playerId === youId) {
+          if (ev.action === 'taken') this.hud.popup('FLAG SECURED — RETURN TO BASE', 'objective');
+          else if (ev.action === 'captured') this.hud.popup('+1 FLAG CAPTURE', 'objective');
+        }
+        break;
+      }
+      case 'ball': {
+        if (ev.action === 'scored') this.audio.flag('captured');
+        else this.audio.flag(ev.action === 'taken' ? 'taken' : ev.action === 'dropped' ? 'dropped' : 'returned');
+        if (ev.playerId === youId) {
+          if (ev.action === 'taken') this.hud.popup('SKULL SECURED — HOLD TO SCORE', 'objective');
+          else if (ev.action === 'scored') this.hud.popup('+10 SKULL POINTS', 'objective');
+        }
+        break;
+      }
+      case 'announce': {
+        // The local countdown already displays a big FIGHT banner; don't stack a duplicate.
+        if (ev.text.trim().toUpperCase() === 'FIGHT' && this.countdownClearAt > performance.now()) break;
+        this.hud.announce(ev.text, ev.subtitle, ev.tone ?? 'info');
+        if (ev.tone && ev.tone !== 'info') this.audio.announceTone(ev.tone);
+        break;
+      }
+      case 'spawn': {
+        if (ev.playerId === youId) {
+          this.audio.spawn();
+          fx?.shockwave({ x: ev.x, y: 0.8, z: ev.z }, this.teamColor(this.local?.team ?? 'alpha'), 2.6, 0.55);
+          this.hud.setCountdown(null);
+        }
+        break;
+      }
+      case 'bubble': {
+        const near = this.camera.position.distanceTo(_a.set(ev.x, ev.y, ev.z)) < 24;
+        if (ev.ownerId === youId || near) this.audio.bubbleDeploy();
+        fx?.shockwave({ x: ev.x, y: 0.7, z: ev.z }, '#66e6ff', ev.radius, 0.55);
+        break;
+      }
+      case 'vehicle': {
+        const v = this.vehicles.get(ev.vehicleId);
+        if (ev.action === 'destroyed') {
+          const vx = v?.x ?? 0;
+          const vz = v?.z ?? 0;
+          fx?.explosion(vx, 1.1, vz, 6.2, '#ff944a');
+          const dist = this.camera.position.distanceTo(_a.set(vx, 1, vz));
+          this.audio.explosion(clamp(1.1 - dist / 55, 0.16, 1));
+          this.shake = Math.min(1.3, this.shake + clamp(1 - dist / 24, 0, 0.9));
+        } else if (ev.playerId === youId) {
+          this.audio.swap();
+          if (ev.action === 'exit') this.audio.land();
+        }
+        break;
+      }
+      case 'melee': {
+        const local = ev.playerId === youId;
+        const r = local ? null : this.runners.get(ev.playerId);
+        const from = r?.pos ?? this.pred;
+        const dist = this.camera.position.distanceTo(_a.set(from.x, 1, from.z));
+        if (local || dist < 26) this.audio.melee(ev.hit, ev.lunge);
+        if (local) this.recoil = Math.min(1.2, this.recoil + 0.75);
+        if (ev.hit && r) r.firingUntil = performance.now() + 170;
+        break;
+      }
+      case 'medal': {
+        if (ev.playerId === youId) {
+          this.hud.medal(ev.label, ev.medal);
+          this.audio.announceTone('good');
+          this.hud.popup(`MEDAL · ${ev.label.toUpperCase()}  +25 XP`, 'objective');
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private computeShotEnd(ev: Extract<GameEvent, { type: 'shot' }>, dir: THREE.Vector3, snapshot: GameSnapshot): THREE.Vector3 {
+    const def = WEAPONS[ev.weapon];
+    let maxRange = def.range;
+    if (ev.weapon === 'voidblade') maxRange = def.meleeRange;
+    const origin = _a.set(ev.origin[0], ev.origin[1], ev.origin[2]);
+    const horiz = Math.hypot(dir.x, dir.z);
+    let dist = maxRange;
+    if (this.map && horiz > 0.0001) {
+      const wallH = raycastColliders(ev.origin[0], ev.origin[2], dir.x, dir.z, maxRange * horiz, this.map.colliders);
+      dist = Math.min(maxRange, wallH / horiz);
+    }
+    if (ev.hit && ev.targetId) {
+      const tp = this.entityPos(ev.targetId, snapshot);
+      if (tp) {
+        const d = Math.hypot(tp.x - ev.origin[0], tp.y + 1.15 - ev.origin[1], tp.z - ev.origin[2]);
+        if (d > 0.2) dist = Math.max(1.4, Math.min(maxRange + 2, d));
+      }
+    }
+    return new THREE.Vector3().copy(origin).addScaledVector(dir, dist);
+  }
+
+  private localShotOrigin(weapon: WeaponId, fallback: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3 {
+    void fallback;
+    if (this.local?.vehicleId) {
+      _b.set(this.camera.position.x, this.camera.position.y - 0.4, this.camera.position.z);
+      return new THREE.Vector3().copy(_b).addScaledVector(dir, 8.2);
+    }
+    const vm = this.viewModels.get(weapon);
+    if (vm) {
+      _c.copy(vm.muzzle);
+      _c.z -= 0.08;
+      this.viewGroup.localToWorld(_c);
+      return _c.clone();
+    }
+    return this.camera.position.clone().addScaledVector(dir, 0.7);
+  }
+
+  private entityPos(id: string, snapshot?: GameSnapshot): { x: number; y: number; z: number } | null {
+    if (this.snapshot && id === this.snapshot.youId && this.local) {
+      if (this.local.vehicleId) {
+        const v = this.vehicles.get(this.local.vehicleId);
+        if (v) return { x: v.x, y: 0.8, z: v.z };
+      }
+      return { x: this.pred.x, y: this.pred.y, z: this.pred.z };
+    }
+    const r = this.runners.get(id);
+    if (r) return { x: r.pos.x, y: r.pos.y, z: r.pos.z };
+    const snap = snapshot ?? this.snapshot;
+    const p = snap?.players.find((pl) => pl.id === id);
+    return p ? { x: p.x, y: p.y, z: p.z } : null;
+  }
+
+  private angleTo(attackerId: string): number {
+    const p = this.entityPos(attackerId);
+    if (!p) return Math.random() * Math.PI * 2;
+    const dx = p.x - this.pred.x;
+    const dz = p.z - this.pred.z;
+    const forwardX = -Math.sin(this.localYaw);
+    const forwardZ = -Math.cos(this.localYaw);
+    const rightX = Math.cos(this.localYaw);
+    const rightZ = -Math.sin(this.localYaw);
+    const rf = dx * forwardX + dz * forwardZ;
+    const rr = dx * rightX + dz * rightZ;
+    return Math.atan2(rr, rf);
+  }
+
+  private teamColor(team: Team): string {
+    if (this.mode === 'infection') return INFECTION_TEAM_COLORS[team];
+    return TEAM_COLORS[team];
+  }
+
+  // =========================================================================
+  // Pointer lock / overlays / input
+  // =========================================================================
+
+  private enterBattle(): void {
+    this.audio.ensure();
+    this.audio.resume();
+    this.audio.startMusic();
+    this.requestPointer();
+  }
+
+  private resumeBattle(): void {
+    this.audio.ensure();
+    this.audio.resume();
+    if (!this.audio.ready) this.audio.startMusic();
+    if (this.fallbackActive) {
+      this.activateFallback(false);
+      return;
+    }
+    this.requestPointer();
+  }
+
+  private inputLive(): boolean {
+    return this.locked || this.fallbackActive;
+  }
+
+  /**
+   * Free-cursor mode for embedded frames or browsers that reject pointer lock.
+   * The player aims by moving the mouse over the game and pauses with Escape.
+   */
+  private activateFallback(announce: boolean): void {
+    this.fallbackActive = true;
+    this.hasLockedOnce = true;
+    this.paused = false;
+    this.briefingOpen = false;
+    this.suppressPause = false;
+    this.hud.setBriefing(false);
+    this.hud.setPaused(false);
+    this.hud.setLocked(true);
+    this.audio.ensure();
+    this.audio.resume();
+    this.audio.startMusic();
+    if (!this.controlsShown) {
+      this.controlsShown = true;
+      this.hud.showControlsHint();
+    }
+    if (announce) {
+      this.hud.showLockMessage('FREE-CURSOR MODE — MOVE MOUSE TO AIM. PRESS ESC TO PAUSE.');
+    }
+    this.sendAccum = 1;
+  }
+
+  private toggleFallbackPause(): void {
+    if (this.ended || !this.fallbackActive) return;
+    this.paused = !this.paused;
+    this.clearInputs();
+    this.sendNeutral();
+    if (this.paused && this.scoreboardShown) {
+      this.scoreboardShown = false;
+      this.hud.setScoreboardVisible(false);
+    }
+    this.hud.setPaused(this.paused);
+  }
+
+  private leaveMatch(): void {
+    this.suppressPause = true;
+    this.clearInputs();
+    this.sendNeutral();
+    this.audio.vehicleStop();
+    if (this.renderer && document.pointerLockElement === this.renderer.domElement) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // Ignore.
+      }
+    }
+    this.callbacks.onExit();
+  }
+
+  private requestPointer(): void {
+    const canvas = this.renderer?.domElement;
+    if (!canvas || this.ended) return;
+    try {
+      const maybe = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (maybe && typeof maybe.catch === 'function') {
+        maybe.catch(() => this.onPointerLockFail());
+      }
+    } catch {
+      this.onPointerLockFail();
+    }
+  }
+
+  private onPointerLockFail(): void {
+    // Pointer lock can be rejected (embedded frames, unusual browser settings).
+    // Fall back to a playable free-cursor mode instead of trapping the player.
+    if (!this.ended && this.snapshot) this.activateFallback(true);
+  }
+
+  private onPointerLockChange(): void {
+    const canvas = this.renderer?.domElement;
+    const isLocked = Boolean(canvas && document.pointerLockElement === canvas);
+    if (isLocked === this.locked) return;
+    this.locked = isLocked;
+    if (isLocked) {
+      this.fallbackActive = false;
+      this.hasLockedOnce = true;
+      this.paused = false;
+      this.briefingOpen = false;
+      this.suppressPause = false;
+      this.hud.setBriefing(false);
+      this.hud.setPaused(false);
+      this.hud.setLocked(true);
+      this.audio.ensure();
+      this.audio.resume();
+      this.audio.startMusic();
+      if (!this.controlsShown) {
+        this.controlsShown = true;
+        this.hud.showControlsHint();
+      }
+      this.sendAccum = 1;
+    } else {
+      this.hud.setLocked(false);
+      this.clearInputs();
+      if (this.scoreboardShown) {
+        this.scoreboardShown = false;
+        this.hud.setScoreboardVisible(false);
+      }
+      this.sendNeutral();
+      if (!this.ended && !this.suppressPause && this.hasLockedOnce) {
+        this.paused = true;
+        this.hud.setPaused(true);
+      }
+    }
+  }
+
+  private onWindowBlur(): void {
+    if (this.inputLive()) {
+      this.keys.clear();
+      this.fireHeld = false;
+      this.zoomHeld = false;
+      this.edges = ZERO_EDGES();
+      if (this.scoreboardShown) {
+        this.scoreboardShown = false;
+        this.hud.setScoreboardVisible(false);
+      }
+      this.sendNeutral();
+    }
+  }
+
+  private clearInputs(): void {
+    this.keys.clear();
+    this.fireHeld = false;
+    this.zoomHeld = false;
+    this.edges = ZERO_EDGES();
+    this.swayX = 0;
+    this.swayY = 0;
+  }
+
+  private isTypingTarget(e: Event): boolean {
+    const t = e.target as HTMLElement | null;
+    if (!t) return false;
+    const tag = t.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable;
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (this.disposed || this.isTypingTarget(e)) return;
+    const code = e.code;
+    if (e.metaKey || e.ctrlKey) return;
+    if (code === 'Escape') {
+      if (this.fallbackActive) {
+        e.preventDefault();
+        this.toggleFallbackPause();
+      } else if (this.locked) {
+        // Most browsers release pointer lock before this keydown arrives. If it
+        // does reach the page, release lock here so Escape still pauses.
+        try {
+          document.exitPointerLock();
+        } catch {
+          // Ignore.
+        }
+      }
+      return;
+    }
+    if (!this.inputLive()) return;
+    if (e.repeat) return;
+    const playing = this.snapshot?.phase === 'playing';
+    const alive = Boolean(this.local?.alive);
+    if (code === 'Tab') {
+      e.preventDefault();
+      if (playing) {
+        this.scoreboardShown = true;
+        this.hud.setScoreboardVisible(true);
+      }
+      return;
+    }
+    if (code === 'KeyM') {
+      const m = this.audio.toggleMuted();
+      this.hud.setMuted(m);
+      return;
+    }
+    const handled = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyQ', 'KeyG', 'KeyF', 'KeyE', 'KeyX', 'KeyZ', 'Digit1', 'Digit2'];
+    if (!handled.includes(code)) return;
+    e.preventDefault();
+    this.keys.add(code);
+    if (!playing || !alive) return;
+    switch (code) {
+      case 'KeyQ': this.edges.grenade = 'frag'; break;
+      case 'KeyG': this.edges.grenade = 'plasma'; break;
+      case 'KeyF': this.edges.melee = true; break;
+      case 'KeyE': this.edges.interact = true; break;
+      case 'KeyX': this.edges.equipment = true; break;
+      case 'KeyZ': this.edges.drop = true; break;
+      case 'Digit1':
+      case 'Digit2': this.edges.swap = true; break;
+      default: break;
+    }
+  }
+
+  private onKeyUp(e: KeyboardEvent): void {
+    const code = e.code;
+    if (code === 'Tab') {
+      if (this.scoreboardShown) {
+        this.scoreboardShown = false;
+        this.hud.setScoreboardVisible(false);
+      }
+      return;
+    }
+    this.keys.delete(code);
+  }
+
+  private onMouseMove(e: MouseEvent): void {
+    if (!this.inputLive() || !this.snapshot || this.ended) return;
+    const canvas = this.renderer?.domElement;
+    if (this.locked && (!canvas || document.pointerLockElement !== canvas)) return;
+    const sens = 0.0022 * this.settings.sensitivity;
+    const dx = clamp(e.movementX || 0, -120, 120);
+    const dy = clamp(e.movementY || 0, -120, 120);
+    const invert = this.settings.invertY ? -1 : 1;
+    const driving = Boolean(this.local?.vehicleId);
+    if (driving) {
+      this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, -0.28, 0.42);
+    } else {
+      this.localYaw -= dx * sens;
+      this.localPitch = clamp(this.localPitch - dy * sens * invert, -1.45, 1.45);
+      // Keep yaw bounded to avoid float drift.
+      if (this.localYaw > Math.PI * 3) this.localYaw -= Math.PI * 2;
+      if (this.localYaw < -Math.PI * 3) this.localYaw += Math.PI * 2;
+    }
+    this.swayX = clamp(this.swayX + dx * 0.32, -22, 22);
+    this.swayY = clamp(this.swayY + dy * 0.32, -22, 22);
+  }
+
+  private onMouseDown(e: MouseEvent): void {
+    if (!this.inputLive() || this.ended) return;
+    if (e.button === 0) {
+      this.fireHeld = true;
+      e.preventDefault();
+    } else if (e.button === 2) {
+      this.zoomHeld = true;
+      e.preventDefault();
+    }
+  }
+
+  private onMouseUp(e: MouseEvent): void {
+    if (e.button === 0) this.fireHeld = false;
+    else if (e.button === 2) this.zoomHeld = false;
+  }
+
+  private onWheel(e: WheelEvent): void {
+    if (!this.inputLive() || this.ended) return;
+    e.preventDefault();
+    if (Math.abs(e.deltaY) < 1 && Math.abs(e.deltaX) < 1) return;
+    if (this.snapshot?.phase === 'playing' && this.local?.alive) this.edges.swap = true;
+  }
+
+  private buildInput(active: boolean): PlayerInput {
+    const local = this.local;
+    const veh = local?.vehicleId ? this.vehicles.get(local.vehicleId) : null;
+    const yaw = veh ? veh.yaw : this.localYaw;
+    const pitch = veh ? this.vehiclePitch : this.localPitch;
+    if (!active) {
+      return {
+        seq: ++this.inputSeq,
+        forward: 0, strafe: 0, yaw, pitch,
+        jump: false, crouch: false, fire: false, zoom: false, reload: false,
+        melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false,
+      };
+    }
+    const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const input: PlayerInput = {
+      seq: ++this.inputSeq,
+      forward,
+      strafe,
+      yaw,
+      pitch,
+      jump: this.keys.has('Space'),
+      crouch: this.keys.has('KeyC'),
+      fire: this.fireHeld,
+      zoom: this.zoomHeld,
+      reload: this.keys.has('KeyR'),
+      melee: this.edges.melee,
+      grenade: this.edges.grenade,
+      swap: this.edges.swap,
+      interact: this.edges.interact,
+      equipment: this.edges.equipment,
+      drop: this.edges.drop,
+    };
+    this.edges = ZERO_EDGES();
+    return input;
+  }
+
+  private sendNeutral(): void {
+    if (!this.snapshot) return;
+    this.callbacks.onInput(this.buildInput(false));
+    this.lastSentActive = false;
+  }
+
+  private serverNow(): number {
+    return Date.now() + (this.serverOffset ?? 0);
+  }
+
+  // =========================================================================
+  // Frame loop
+  // =========================================================================
+
+  private frame = (nowMs: number): void => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.frame);
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+    this.lastFrameMs = nowMs;
+    this.time += dt;
+
+    // FPS smoothing.
+    this.fpsAccum += dt;
+    this.fpsFrames++;
+    if (this.fpsAccum >= 0.35) {
+      this.fps = this.fpsFrames / this.fpsAccum;
+      this.fpsAccum = 0;
+      this.fpsFrames = 0;
+    }
+
+    const renderer = this.renderer;
+    if (!renderer) return;
+    const serverNow = this.serverNow();
+    const active = this.isActive();
+
+    if (this.world) this.world.update(dt, this.time);
+
+    // Input and local prediction.
+    if (active) {
+      this.updatePrediction(dt);
+      this.sendAccum += dt;
+      if (this.sendAccum >= 1 / 30) {
+        this.sendAccum = this.sendAccum % (1 / 30);
+        this.callbacks.onInput(this.buildInput(true));
+        this.lastSentActive = true;
+      }
+    } else if (this.lastSentActive) {
+      this.sendAccum = 0;
+      this.sendNeutral();
+    }
+
+    // Vehicles -> camera -> remote entities -> world effects.
+    const renderTime = serverNow - 100;
+    this.updateVehicles(dt, serverNow - 55, serverNow);
+    this.updateCameraAndViewmodel(dt, serverNow, active);
+    this.updateRemotePlayers(dt, renderTime, serverNow);
+    this.pickups?.update(dt, this.time);
+    this.objectives?.update(dt, this.time);
+    this.fx?.update(dt);
+
+    this.updateLiveSystems(dt, serverNow);
+    this.updateHudLive(dt, serverNow, active);
+
+    if (this.postfx) {
+      const local = this.local;
+      const veh = local?.vehicleId ? this.vehicles.get(local.vehicleId) : null;
+      const damage = active && local?.alive ? clamp(1 - local.health / 40, 0, 1) * 0.85 : 0;
+      const speed = veh ? clamp(veh.boost * 0.7 + Math.abs(veh.speed) / 42, 0, 1) : 0;
+      const flash = this.world?.lightningFlash ?? 0;
+      this.postfx.update(dt, this.time, { flash, damage, speed });
+      this.postfx.render(this.scene, this.camera);
+    } else {
+      renderer.render(this.scene, this.camera);
+    }
+  };
+
+  private isActive(): boolean {
+    return Boolean(
+      this.inputLive() &&
+      !this.paused &&
+      !this.ended &&
+      this.snapshot &&
+      this.snapshot.phase === 'playing' &&
+      this.local,
+    );
+  }
+
+  private updatePrediction(dt: number): void {
+    const local = this.local;
+    if (!local || !local.alive || local.vehicleId || !this.map) return;
+    const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const crouch = this.keys.has('KeyC');
+    let wishX = 0;
+    let wishZ = 0;
+    if (forward !== 0 || strafe !== 0) {
+      const fx = -Math.sin(this.localYaw);
+      const fz = -Math.cos(this.localYaw);
+      const rx = Math.cos(this.localYaw);
+      const rz = -Math.sin(this.localYaw);
+      wishX = fx * forward + rx * strafe;
+      wishZ = fz * forward + rz * strafe;
+      const len = Math.hypot(wishX, wishZ);
+      if (len > 1) {
+        wishX /= len;
+        wishZ /= len;
+      }
+    }
+    let speed = crouch ? CROUCH_SPEED : MOVE_SPEED;
+    if (local.infected) speed *= 1.12;
+    if (local.hasBall) speed *= 0.97;
+    if (local.hasFlag) speed *= 0.98;
+
+    const totalDx = wishX * speed * dt;
+    const totalDz = wishZ * speed * dt;
+    const dist = Math.hypot(totalDx, totalDz);
+    if (dist > 0.0001) {
+      const steps = Math.max(1, Math.ceil(dist / 0.22));
+      const sx = totalDx / steps;
+      const sz = totalDz / steps;
+      for (let i = 0; i < steps; i++) {
+        this.pred.x += sx;
+        this.pred.z += sz;
+        const res = resolveCircleVsColliders(this.pred.x, this.pred.z, PLAYER_RADIUS, this.map.colliders);
+        this.pred.x = res.x;
+        this.pred.z = res.z;
+      }
+    }
+    const limit = this.map.halfSize - PLAYER_RADIUS - 0.02;
+    this.pred.x = clamp(this.pred.x, -limit, limit);
+    this.pred.z = clamp(this.pred.z, -limit, limit);
+
+    // Jump and gravity.
+    if (this.keys.has('Space') && this.pred.onGround && !crouch) {
+      this.pred.vy = JUMP_SPEED;
+      this.pred.onGround = false;
+      this.audio.jump();
+    }
+    if (!this.pred.onGround || this.pred.y > 0) {
+      this.pred.vy -= GRAVITY * dt;
+      this.pred.y += this.pred.vy * dt;
+      if (this.pred.y <= 0) {
+        const impact = this.pred.vy;
+        this.pred.y = 0;
+        this.pred.vy = 0;
+        if (!this.pred.onGround) {
+          this.pred.onGround = true;
+          this.landVel -= clamp(-impact * 0.07, 0.15, 0.65);
+          this.audio.land();
+        }
+      }
+    }
+
+    // Bob & footsteps.
+    const moving = (forward !== 0 || strafe !== 0) && this.pred.onGround;
+    const targetBob = moving ? (crouch ? 0.62 : 1) : 0;
+    this.bobAmt += (targetBob - this.bobAmt) * Math.min(1, dt * 9);
+    if (moving) {
+      this.bobPhase += dt * (crouch ? 7.6 : 10.6);
+      this.stepAccum += dt * (crouch ? 0.72 : 1);
+      if (this.stepAccum >= 0.44) {
+        this.stepAccum = 0;
+        this.audio.footstep(this.map.theme);
+      }
+    } else {
+      this.stepAccum = Math.min(this.stepAccum, 0.3);
+    }
+  }
+
+  // =========================================================================
+  // Remote entities
+  // =========================================================================
+
+  private samplePlayers(r: PlayerRunner, renderTime: number): { pos: THREE.Vector3; yaw: number; pitch: number; s: PlayerSnapshot } {
+    const samples = r.samples;
+    if (samples.length === 1) {
+      const s = samples[0].s;
+      return { pos: _v.set(s.x, s.y, s.z), yaw: s.yaw, pitch: s.pitch, s };
+    }
+    // Find bracketing samples around renderTime.
+    let nextIdx = samples.findIndex((x) => x.t >= renderTime);
+    if (nextIdx === -1) {
+      // Extrapolate from latest sample.
+      const latest = samples[samples.length - 1];
+      const s = latest.s;
+      const extra = clamp((renderTime - latest.t) / 1000, 0, 0.18);
+      let x = s.x;
+      let z = s.z;
+      let y = s.y;
+      if (s.alive && extra > 0) {
+        x += s.vx * extra;
+        z += s.vz * extra;
+        if (this.map) {
+          const res = resolveCircleVsColliders(x, z, 0.32, this.map.colliders);
+          x = res.x;
+          z = res.z;
+          const lim = this.map.halfSize - 0.35;
+          x = clamp(x, -lim, lim);
+          z = clamp(z, -lim, lim);
+        }
+        y = Math.max(0, s.y + s.vy * extra - 0.5 * GRAVITY * extra * extra);
+        if (y < 0.01) y = 0;
+      }
+      return { pos: _v.set(x, y, z), yaw: s.yaw, pitch: s.pitch, s };
+    }
+    if (nextIdx === 0) {
+      const s = samples[0].s;
+      return { pos: _v.set(s.x, s.y, s.z), yaw: s.yaw, pitch: s.pitch, s };
+    }
+    const prev = samples[nextIdx - 1];
+    const next = samples[nextIdx];
+    const span = Math.max(1, next.t - prev.t);
+    const alpha = clamp((renderTime - prev.t) / span, 0, 1);
+    const a = prev.s;
+    const b = next.s;
+    // Death/respawn/teleport discontinuities: never slide a body across the arena.
+    const jump = a.alive !== b.alive || Math.hypot(b.x - a.x, b.z - a.z) > 6;
+    if (jump) {
+      const useNext = alpha >= 0.999;
+      const ss = useNext ? b : a;
+      return { pos: _v.set(ss.x, ss.y, ss.z), yaw: ss.yaw, pitch: ss.pitch, s: ss };
+    }
+    const x = a.x + (b.x - a.x) * alpha;
+    const z = a.z + (b.z - a.z) * alpha;
+    const y = a.y + (b.y - a.y) * alpha;
+    const yaw = lerpAngle(a.yaw, b.yaw, alpha);
+    const pitch = a.pitch + (b.pitch - a.pitch) * alpha;
+    return { pos: _v.set(x, y, z), yaw, pitch, s: alpha < 0.5 ? a : b };
+  }
+
+  private updateRemotePlayers(dt: number, renderTime: number, serverNow: number): void {
+    const local = this.local;
+    const nowPerf = performance.now();
+    let width = this.viewW;
+    let height = this.viewH;
+    for (const r of this.runners.values()) {
+      const interp = this.samplePlayers(r, renderTime);
+      const pos = interp.pos;
+      const s = interp.s;
+      const prevX = r.pos.x;
+      const prevZ = r.pos.z;
+      const moved = Math.hypot(pos.x - prevX, pos.z - prevZ);
+      const instSpeed = dt > 0.0001 ? moved / dt : 0;
+      r.speed += (Math.min(instSpeed, 12) - r.speed) * Math.min(1, dt * 9);
+      r.pos.copy(pos);
+      r.model.root.position.set(pos.x, pos.y, pos.z);
+      r.model.root.rotation.y = interp.yaw;
+
+      const inVehicle = Boolean(s.vehicleId);
+      const alive = s.alive;
+      const showModel = alive && !inVehicle;
+      r.model.root.visible = alive && !inVehicle;
+      if (alive && !inVehicle) {
+        if (r.weapon !== s.weapon) {
+          r.weapon = s.weapon;
+          r.model.setWeapon(s.weapon);
+        }
+        r.model.update(
+          dt,
+          {
+            alive: true,
+            movingSpeed: r.speed,
+            firing: nowPerf < r.firingUntil ? 1 : 0,
+            reloading: s.reloading,
+            vehicleId: s.vehicleId,
+            time: this.time,
+          },
+          s.health,
+          s.maxShield,
+          s.shield,
+        );
+      } else if (!alive) {
+        // Allow the death fall animation to run, then keep the body on the ground.
+        if (r.weapon !== null) {
+          r.weapon = null;
+          r.model.setWeapon(null);
+        }
+        r.model.root.visible = true;
+        r.model.update(dt, { alive: false, movingSpeed: 0, firing: 0, reloading: false, vehicleId: null, time: this.time }, s.health, s.maxShield, s.shield);
+      } else {
+        r.model.root.visible = false;
+      }
+
+      // Nameplate.
+      const isEnemy = Boolean(local && s.team !== local.team);
+      if (alive && !inVehicle && this.inputLive()) {
+        r.model.updateLabel(this.camera, width, height, pos.x, pos.y, pos.z, true, local?.team ?? 'alpha', isEnemy);
+      } else {
+        r.model.updateLabel(this.camera, width, height, pos.x, pos.y, pos.z, false, local?.team ?? 'alpha', isEnemy);
+      }
+      void serverNow;
+    }
+  }
+
+  private updateVehicles(dt: number, renderTime: number, serverNow: number): void {
+    const nowPerf = performance.now();
+    for (const r of this.vehicles.values()) {
+      const samples = r.samples;
+      let x = r.x;
+      let z = r.z;
+      let yaw = r.yaw;
+      let vx = r.vx;
+      let vz = r.vz;
+      let speed = r.speed;
+      let boost = r.boost;
+      let health = r.health;
+      let wheelSpin = r.wheelSpin;
+      let driverId = r.driverId;
+      if (samples.length > 0) {
+        let nextIdx = samples.findIndex((s) => s.t >= renderTime);
+        if (nextIdx === -1) {
+          const latest = samples[samples.length - 1];
+          const extra = clamp((renderTime - latest.t) / 1000, 0, 0.2);
+          x = latest.x + latest.vx * extra;
+          z = latest.z + latest.vz * extra;
+          yaw = latest.yaw;
+          vx = latest.vx; vz = latest.vz;
+          speed = latest.speed; boost = latest.boost; health = latest.health; wheelSpin = latest.wheelSpin; driverId = latest.driverId;
+        } else if (nextIdx === 0) {
+          const s = samples[0];
+          x = s.x; z = s.z; yaw = s.yaw; vx = s.vx; vz = s.vz;
+          speed = s.speed; boost = s.boost; health = s.health; wheelSpin = s.wheelSpin; driverId = s.driverId;
+        } else {
+          const a = samples[nextIdx - 1];
+          const b = samples[nextIdx];
+          const alpha = clamp((renderTime - a.t) / Math.max(1, b.t - a.t), 0, 1);
+          x = a.x + (b.x - a.x) * alpha;
+          z = a.z + (b.z - a.z) * alpha;
+          yaw = lerpAngle(a.yaw, b.yaw, alpha);
+          vx = b.vx; vz = b.vz;
+          speed = a.speed + (b.speed - a.speed) * alpha;
+          boost = a.boost + (b.boost - a.boost) * alpha;
+          health = a.health + (b.health - a.health) * alpha;
+          wheelSpin = a.wheelSpin + (b.wheelSpin - a.wheelSpin) * alpha;
+          driverId = b.driverId;
+        }
+      }
+      r.x = x; r.z = z; r.yaw = yaw; r.vx = vx; r.vz = vz;
+      r.speed = speed; r.boost = boost; r.health = health; r.wheelSpin = wheelSpin; r.driverId = driverId;
+      const destroyed = health <= 0;
+      const group = r.model.group;
+      group.position.set(x, destroyed ? -0.22 : 0, z);
+      group.rotation.y = yaw;
+      group.rotation.z += ((destroyed ? 0.24 : 0) - group.rotation.z) * Math.min(1, dt * 4);
+      group.rotation.x += ((destroyed ? -0.1 : 0) - group.rotation.x) * Math.min(1, dt * 4);
+      for (const w of r.model.wheels) w.rotation.x = wheelSpin;
+      r.model.boostGlow.visible = !destroyed && boost > 0.15;
+      if (r.model.boostGlow.visible) {
+        const s = 0.8 + boost * 0.5 + Math.sin(nowPerf * 0.03) * 0.08;
+        r.model.boostGlow.scale.set(0.32 * s, 1.15 * s, 0.32 * s);
+      }
+      // Damage smoke / wreck sparks.
+      r.smokeTimer -= dt;
+      if (r.smokeTimer <= 0 && this.fx) {
+        r.smokeTimer = destroyed ? 0.09 : health < r.maxHealth * 0.38 ? 0.16 : 1;
+        if (destroyed) {
+          this.fx.sparks({ x: x - Math.sin(yaw) * 0.9, y: 1.2, z: z - Math.cos(yaw) * 0.9 }, Math.random() > 0.5 ? '#ff9d4b' : '#5a5a5a', 2, 2.4, 0.7, 5, 0.5);
+          if (Math.random() > 0.55) this.fx.sparks({ x, y: 1.1, z }, '#ffcf8a', 2, 1.4, 0.3, 3, 0.2);
+        } else if (health < r.maxHealth * 0.38) {
+          this.fx.sparks({ x: x + (Math.random() - 0.5) * 0.5, y: 1.45, z: z + 0.8 + (Math.random() - 0.5) * 0.5 }, '#676a70', 2, 1.8, 0.85, -2.5, 0.8);
+        }
+      }
+      void serverNow;
+    }
+  }
+
+  // =========================================================================
+  // Camera + viewmodel
+  // =========================================================================
+
+  private updateCameraAndViewmodel(dt: number, serverNow: number, active: boolean): void {
+    const local = this.local;
+    const snap = this.snapshot;
+    const camera = this.camera;
+    if (!snap || !local) {
+      camera.position.set(0, 12, 26);
+      camera.lookAt(0, 2, 0);
+      this.viewGroup.visible = false;
+      return;
+    }
+
+    const driving = Boolean(local.vehicleId);
+    const veh = driving ? this.vehicles.get(local.vehicleId!) : null;
+    let zoomed = Boolean(local.zoomed) && local.alive && !driving;
+    if (!driving) {
+      // Use held zoom directly for a snappier scope transition; server snapshots take over quickly.
+      if (active && local.alive && this.zoomHeld && local.weapon !== 'voidblade' && WEAPONS[local.weapon].zoomFov < this.settings.fov) zoomed = true;
+      if (!this.zoomHeld || local.weapon === 'voidblade') zoomed = false;
+    }
+    this.effectiveZoomed = zoomed;
+    const weaponDef = WEAPONS[local.weapon];
+
+    // Landing spring + shake decay.
+    this.landVel += (-this.landPos * 95 - this.landVel * 13) * dt;
+    this.landPos += this.landVel * dt;
+    this.landPos = clamp(this.landPos, -0.5, 0.25);
+    this.shake *= Math.exp(-5.5 * dt);
+    this.swayX *= Math.exp(-8 * dt);
+    this.swayY *= Math.exp(-8 * dt);
+    this.recoil += (0 - this.recoil) * Math.min(1, dt * 11);
+
+    if (driving && veh) {
+      // Chase camera behind the Raider.
+      const targetYaw = veh.yaw;
+      this.localYaw = lerpAngle(this.localYaw, targetYaw, 1 - Math.exp(-10 * dt));
+      const fx = -Math.sin(targetYaw);
+      const fz = -Math.cos(targetYaw);
+      const rx = Math.cos(targetYaw);
+      const rz = -Math.sin(targetYaw);
+      const shakeX = (Math.random() - 0.5) * this.shake * 0.16;
+      const shakeY = (Math.random() - 0.5) * this.shake * 0.16;
+      const camX = veh.x - fx * 6.4 + shakeX;
+      const camZ = veh.z - fz * 6.4 + (Math.random() - 0.5) * this.shake * 0.16;
+      const camY = 3.15 + Math.sin(this.time * 7) * 0.025 * Math.min(1, Math.abs(veh.speed) / 10) + shakeY;
+      camera.position.set(camX, camY, camZ);
+      // Look along the turret pitch so the crosshair matches where the cannon fires.
+      const cp = Math.cos(this.vehiclePitch);
+      const sp = Math.sin(this.vehiclePitch);
+      _a.set(veh.x + fx * (18 * cp - 6.4), 3.15 + 18 * sp, veh.z + fz * (18 * cp - 6.4));
+      camera.up.set(0, 1, 0);
+      camera.lookAt(_a);
+      camera.rotation.z += (-this.boostSteerVisual(veh) * 0.035) + (Math.random() - 0.5) * this.shake * 0.02;
+      void rx;
+      void rz;
+      const targetFov = Math.max(72, this.settings.fov * 0.92) + (veh.boost > 0.15 ? 5 : 0) + Math.min(5, Math.abs(veh.speed) * 0.18);
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
+      camera.updateProjectionMatrix();
+      this.viewGroup.visible = false;
+      this.muzzleFlash.visible = false;
+      this.effectiveZoomed = false;
+      return;
+    }
+
+    if (!local.alive) {
+      this.effectiveZoomed = false;
+      // Death camera.
+      camera.position.set(this.pred.x, Math.max(0.5, this.pred.y + 0.72), this.pred.z);
+      camera.rotation.set(this.localPitch * 0.6, this.localYaw, 0.22 + this.roll * 0.1, 'YXZ');
+      this.roll += (0.4 - this.roll) * Math.min(1, dt * 2);
+      camera.fov += (this.settings.fov - camera.fov) * Math.min(1, dt * 8);
+      camera.updateProjectionMatrix();
+      this.viewGroup.visible = false;
+      this.muzzleFlash.visible = false;
+      return;
+    }
+
+    // First person camera.
+    const crouching = active && this.keys.has('KeyC');
+    this.crouchAmt += ((crouching ? 1 : 0) - this.crouchAmt) * Math.min(1, dt * 11);
+    const eye = 1.62 - (1.62 - 1.05) * this.crouchAmt;
+    const bobY = Math.sin(this.bobPhase * 2) * 0.032 * this.bobAmt;
+    const bobX = Math.cos(this.bobPhase) * 0.022 * this.bobAmt;
+    const fx = -Math.sin(this.localYaw);
+    const fz = -Math.cos(this.localYaw);
+    const rx = Math.cos(this.localYaw);
+    const rz = -Math.sin(this.localYaw);
+    const shakeX = (Math.random() - 0.5) * this.shake * 0.15;
+    const shakeY = (Math.random() - 0.5) * this.shake * 0.15;
+    camera.position.set(
+      this.pred.x + rx * bobX + shakeX,
+      this.pred.y + eye + bobY + this.landPos + shakeY,
+      this.pred.z + rz * bobX,
+    );
+    const strafe = active ? (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) : 0;
+    const targetRoll = -strafe * 0.018 + Math.cos(this.bobPhase) * 0.006 * this.bobAmt;
+    this.roll += (targetRoll - this.roll) * Math.min(1, dt * 8);
+    camera.rotation.set(
+      clamp(this.localPitch + this.recoil * 0.012 + shakeY * 0.1, -1.5, 1.5),
+      this.localYaw + shakeX * 0.06,
+      this.roll + (Math.random() - 0.5) * this.shake * 0.015,
+      'YXZ',
+    );
+    const targetFov = zoomed ? weaponDef.zoomFov : this.settings.fov;
+    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 15);
+    camera.updateProjectionMatrix();
+
+    // Viewmodel.
+    const weapon = local.weapon;
+    if (this.activeViewModel !== weapon || !this.viewGroup.children.includes(this.viewModels.get(weapon)!.group)) {
+      this.activeViewModel = weapon;
+      for (const [id, vm] of this.viewModels) vm.group.visible = id === weapon;
+    }
+    const sniperScoped = zoomed && weapon === 'sniper';
+    this.viewGroup.visible = !sniperScoped && !this.ended;
+    const model = this.viewModels.get(weapon);
+    const muzzle = model?.muzzle ?? _b.set(0, 0.06, -0.7);
+    this.muzzleFlash.position.copy(muzzle);
+    this.muzzleFlash.position.z -= 0.04;
+    const flashOn = performance.now() < this.muzzleUntil;
+    this.muzzleFlash.visible = flashOn && this.viewGroup.visible;
+    if (flashOn) {
+      this.muzzleFlash.rotation.z = Math.random() * Math.PI;
+      const fs = 0.68 + Math.random() * 0.32;
+      this.muzzleFlash.scale.setScalar(fs);
+      for (const m of this.muzzleFlashMats) m.opacity = 0.5 + Math.random() * 0.3;
+    }
+    this.muzzleLight.intensity *= Math.exp(-22 * dt);
+
+    const wantAds = zoomed && weapon !== 'sniper' && weapon !== 'voidblade';
+    this.adsAmt += ((wantAds ? 1 : 0) - this.adsAmt) * Math.min(1, dt * 13);
+    const wdef = WEAPONS[weapon];
+    let reloadTarget = 0;
+    if (local.reloading && local.reloadEnd) {
+      const remain = Math.max(0, local.reloadEnd - serverNow);
+      const p = 1 - remain / Math.max(1, wdef.reloadTime * 1000);
+      reloadTarget = Math.sin(clamp(p, 0, 1) * Math.PI);
+    }
+    this.reloadAmt += (reloadTarget - this.reloadAmt) * Math.min(1, dt * 14);
+
+    const adsX = weapon === 'sidearm' || weapon === 'shotgun' ? 0.0 : 0.035;
+    const adsY = weapon === 'sidearm' ? 0.03 : 0.035;
+    const swayScale = 1 - this.adsAmt * 0.7;
+    const baseX = 0.28 + (adsX - 0.28) * this.adsAmt + (this.swayX * 0.0011 + bobX * 0.55) * swayScale;
+    const baseY = -0.27 + (adsY + 0.27) * this.adsAmt - (this.reloadAmt * 0.2 + Math.abs(this.swayY) * 0.0012) * swayScale + bobY * 0.5 + this.landPos * 0.35;
+    const baseZ = -0.55 + this.adsAmt * 0.035 + this.recoil * (weapon === 'sniper' || weapon === 'shotgun' || weapon === 'rocket' ? 0.075 : 0.04);
+    this.viewGroup.position.set(baseX, baseY, baseZ);
+    this.viewGroup.rotation.set(
+      -this.swayY * 0.0012 * swayScale + this.recoil * 0.085 - this.reloadAmt * 0.62,
+      0.07 * (1 - this.adsAmt * 0.85) - this.swayX * 0.001 * swayScale,
+      this.reloadAmt * 0.5 + strafe * 0.014 * (1 - this.adsAmt),
+      'XYZ',
+    );
+    void fx;
+    void fz;
+  }
+
+  private boostSteerVisual(veh: VehicleRunner): number {
+    // Visual body roll while steering is approximated from lateral velocity relative to heading.
+    const fx = -Math.sin(veh.yaw);
+    const fz = -Math.cos(veh.yaw);
+    const rx = Math.cos(veh.yaw);
+    const rz = -Math.sin(veh.yaw);
+    const lateral = veh.vx * rx + veh.vz * rz;
+    return clamp(lateral / 14, -1, 1) + (Math.sign(veh.speed) * 0);
+  }
+
+  // =========================================================================
+  // Live systems: countdown, music urgency, HUD
+  // =========================================================================
+
+  private updateLiveSystems(dt: number, serverNow: number): void {
+    const snap = this.snapshot;
+    const local = this.local;
+
+    // Countdown numbers.
+    if (snap && snap.phase === 'countdown' && snap.countdownEndsAt) {
+      const sec = Math.ceil((snap.countdownEndsAt - serverNow) / 1000);
+      if (sec !== this.lastCountdownSec) {
+        this.lastCountdownSec = sec;
+        if (sec >= 1 && sec <= 5) {
+          this.hud.setCountdown(String(sec));
+          this.audio.countdownBeep(false);
+        }
+      }
+    }
+    if (this.countdownClearAt > 0 && performance.now() >= this.countdownClearAt) {
+      this.countdownClearAt = 0;
+      this.hud.setCountdown(null);
+    }
+
+    // Music urgency in the final 30 seconds.
+    if (snap && snap.phase === 'playing' && snap.endsAt) {
+      const remain = (snap.endsAt - serverNow) / 1000;
+      const urgent = remain <= 30 && remain > 0;
+      if (urgent !== this.urgent) {
+        this.urgent = urgent;
+        this.audio.setUrgent(urgent);
+      }
+    } else if (this.urgent) {
+      this.urgent = false;
+      this.audio.setUrgent(false);
+    }
+
+    // Vehicle engine audio.
+    if (local?.vehicleId && this.inputLive()) {
+      const v = this.vehicles.get(local.vehicleId);
+      if (v) this.audio.vehicleUpdate(v.speed, v.boost > 0.15);
+    } else if (!local?.vehicleId) {
+      this.audio.vehicleStop();
+    }
+
+    // Muzzle light decay handled in camera; crosshair bloom.
+    const targetBloom = clamp(
+      (this.bobAmt > 0.2 ? 0.28 : 0) +
+      (performance.now() - this.lastLocalShotPerf < 180 ? 0.55 : 0) +
+      (this.landPos < -0.05 ? 0.2 : 0),
+      0,
+      1,
+    );
+    this.crosshairBloom += (targetBloom - this.crosshairBloom) * Math.min(1, dt * 14);
+
+    // Reset countdown if match ends.
+    void serverNow;
+  }
+
+  private updateHudLive(dt: number, serverNow: number, active: boolean): void {
+    const local = this.local;
+    const veh = local?.vehicleId ? this.vehicles.get(local.vehicleId) : null;
+    const info: HudLiveInfo = {
+      serverNow,
+      localYaw: veh ? veh.yaw : this.localYaw,
+      zoomed: this.effectiveZoomed,
+      inVehicle: Boolean(veh),
+      vehicleSpeed: veh?.speed ?? 0,
+      vehicleBoost: veh?.boost ?? 0,
+      vehicleHealth: veh?.health ?? 0,
+      vehicleMaxHealth: veh?.maxHealth ?? 280,
+      fps: this.fps,
+      revealed: this.revealed,
+      bloom: this.crosshairBloom,
+    };
+    this.hud.updateLive(dt, info);
+
+    // Local hitmarker / HUD scope uses server zoom flag (already in snapshot); the scope CSS class
+    // toggles from info.zoomed which matches zoomHeld for responsiveness.
+    void EQUIPMENT;
+  }
+
+  // =========================================================================
+  // Resize
+  // =========================================================================
+
+  private resize(): void {
+    if (!this.renderer) return;
+    const w = Math.max(320, this.container.clientWidth || window.innerWidth || 1280);
+    const h = Math.max(200, this.container.clientHeight || window.innerHeight || 720);
+    this.viewW = w;
+    this.viewH = h;
+    const dpr = this.currentPixelRatio();
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h, false);
+    this.postfx?.setSize(w, h, dpr);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+}
+

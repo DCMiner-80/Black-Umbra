@@ -1,0 +1,190 @@
+import type { CSSProperties } from 'react';
+import {
+  ChevronDown,
+  Clapperboard,
+  Gamepad2,
+  Hammer,
+  HelpCircle,
+  Play,
+  Settings,
+  Users,
+} from 'lucide-react';
+import type { PlaylistId, PlayerProfile, QueueUpdate, RoomSettings, RoomSummary } from '../../shared/types';
+import type { CareerData, Progress } from './progression';
+import type { SocketStatus } from './socket';
+import type { MenuTab } from './types';
+import { CustomGamesTab } from './CustomGamesTab';
+import { PlayTab } from './PlayTab';
+import { EmblemBadge, LogoMark } from './ui';
+
+interface MainMenuProps {
+  tab: MenuTab;
+  onTab: (tab: MenuTab) => void;
+  profile: PlayerProfile;
+  career: CareerData;
+  progress: Progress;
+  connectedReady: boolean;
+  socketStatus: SocketStatus;
+  pingMs: number | null;
+  roomsCount: number;
+  rooms: RoomSummary[];
+  queue: QueueUpdate;
+  activePanel: 'profile' | 'settings' | 'howto' | null;
+  onQueue: (playlist: PlaylistId) => void;
+  onCancelQueue: () => void;
+  onCreateRoom: (name: string, settings: RoomSettings) => void;
+  onJoinRoom: (args: { roomId?: string; code?: string }) => void;
+  onRefreshRooms: () => void;
+  onOpenForge: () => void;
+  onOpenTheater: () => void;
+  onOpenProfile: () => void;
+  onOpenSettings: () => void;
+  onOpenHowTo: () => void;
+}
+
+export function MainMenu(props: MainMenuProps) {
+  const {
+    tab,
+    onTab,
+    profile,
+    career,
+    progress,
+    connectedReady,
+    socketStatus,
+    pingMs,
+    roomsCount,
+    rooms,
+    queue,
+    activePanel,
+    onQueue,
+    onCancelQueue,
+    onCreateRoom,
+    onJoinRoom,
+    onRefreshRooms,
+    onOpenForge,
+    onOpenTheater,
+    onOpenProfile,
+    onOpenSettings,
+    onOpenHowTo,
+  } = props;
+
+  const connectionText = connectedReady
+    ? 'ONLINE'
+    : socketStatus === 'reconnecting'
+      ? 'RECONNECTING'
+      : socketStatus === 'offline'
+        ? 'OFFLINE'
+        : 'CONNECTING';
+
+  return (
+    <div className={`menu-shell menu-shell--${tab}`}>
+      <div className="menu-bg" style={{ backgroundImage: `url(${tab === 'play' ? '/images/hero.jpg' : '/images/map-hero.jpg'})` }} />
+      <div className="menu-bg-overlay" />
+      <div className="menu-grid-overlay" />
+      <div className="menu-scanline" />
+
+      <header className="topbar">
+        <button type="button" className="brand" onClick={() => onTab('play')} aria-label="BLACK UMBRA home">
+          <LogoMark size={36} />
+          <span className="brand-copy">
+            <b>BLACK UMBRA</b>
+            <em>ORBITAL ASSAULT PROTOCOL</em>
+          </span>
+        </button>
+
+        <nav className="topnav" aria-label="Main navigation">
+          <button type="button" className={`topnav-item${tab === 'play' && !activePanel ? ' is-active' : ''}`} onClick={() => onTab('play')}>
+            <Play size={15} /> PLAY
+          </button>
+          <button type="button" className={`topnav-item${tab === 'custom' && !activePanel ? ' is-active' : ''}`} onClick={() => onTab('custom')}>
+            <Users size={15} /> CUSTOM GAMES
+          </button>
+          <button type="button" className="topnav-item" onClick={onOpenForge}>
+            <Hammer size={15} /> FORGE
+          </button>
+          <button type="button" className="topnav-item" onClick={onOpenTheater}>
+            <Clapperboard size={15} /> THEATER
+          </button>
+          <button type="button" className={`topnav-item${activePanel === 'settings' ? ' is-active' : ''}`} onClick={onOpenSettings}>
+            <Settings size={15} /> SETTINGS
+          </button>
+          <button type="button" className={`topnav-item${activePanel === 'howto' ? ' is-active' : ''}`} onClick={onOpenHowTo}>
+            <HelpCircle size={15} /> HOW TO PLAY
+          </button>
+        </nav>
+
+        <div className="topbar-right">
+          <div className="connection-chip" title="Server connection">
+            <span className={`conn-dot conn-dot--${connectedReady ? 'on' : socketStatus}`} />
+            <span className="conn-text">{connectionText}</span>
+            <span className="conn-ping">{pingMs !== null ? `${pingMs} ms` : '—'}</span>
+          </div>
+          <button type="button" className="profile-chip" onClick={onOpenProfile} title="Edit profile">
+            <EmblemBadge emblem={profile.emblem} color={profile.color} size={34} />
+            <span className="profile-chip-copy">
+              <b>{profile.name}</b>
+              <em>
+                {progress.rank} · LVL {progress.level}
+              </em>
+            </span>
+            <ChevronDown size={15} />
+          </button>
+          <button type="button" className="icon-btn topbar-gear" onClick={onOpenSettings} aria-label="Settings">
+            <Settings size={18} />
+          </button>
+        </div>
+      </header>
+
+      <main className="menu-main">
+        {tab === 'play' ? (
+          <PlayTab
+            profileName={profile.name}
+            career={career}
+            progress={progress}
+            connectedReady={connectedReady}
+            socketStatus={socketStatus}
+            pingMs={pingMs}
+            roomsCount={roomsCount}
+            queue={queue}
+            onQueue={onQueue}
+            onCancelQueue={onCancelQueue}
+            onGoCustom={() => onTab('custom')}
+            onOpenForge={onOpenForge}
+            onOpenTheater={onOpenTheater}
+            onOpenHowTo={onOpenHowTo}
+          />
+        ) : (
+          <CustomGamesTab
+            profileName={profile.name}
+            connectedReady={connectedReady}
+            rooms={rooms}
+            onCreateRoom={onCreateRoom}
+            onJoinRoom={onJoinRoom}
+            onRefreshRooms={onRefreshRooms}
+            onOpenForge={onOpenForge}
+          />
+        )}
+      </main>
+
+      <footer className="menu-footer">
+        <div className="footer-left">
+          <span className={`footer-conn footer-conn--${connectedReady ? 'on' : 'off'}`}>
+            <i /> {connectedReady ? 'UPLINK ONLINE' : connectionText}
+          </span>
+          <span>PING {pingMs !== null ? `${pingMs} ms` : '—'}</span>
+          <span className="footer-sep">/</span>
+          <span className="footer-build">BLACK UMBRA // v1.0 // ORIGINAL BUILD</span>
+        </div>
+        <div className="footer-right">
+          <span>
+            <Gamepad2 size={13} /> Desktop · Keyboard + Mouse
+          </span>
+          <span className="footer-disclaimer">An original sci-fi arena shooter. Not affiliated with any existing franchise.</span>
+        </div>
+      </footer>
+
+      <div className="menu-corner menu-corner--tl" style={{ '--corner-color': profile.color } as CSSProperties} />
+      <div className="menu-corner menu-corner--br" style={{ '--corner-color': profile.color } as CSSProperties} />
+    </div>
+  );
+}

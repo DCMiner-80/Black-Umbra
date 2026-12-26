@@ -1,0 +1,1140 @@
+/**
+ * Peer-to-peer voice chat for BLACK UMBRA.
+ *
+ * One RTCPeerConnection per human squad member. Signalling (SDP + ICE) travels
+ * through the game server, audio travels directly between browsers. Local mic
+ * audio is gated through a WebAudio gain node and pushed into a
+ * MediaStreamAudioDestinationNode before it is sent, so mic gain / push-to-talk
+ * / mute all work without feeding audio back into the user's speakers.
+ */
+
+export type VoiceState = 'idle' | 'requesting' | 'active' | 'error' | 'disabled';
+export type PeerStatus = 'connecting' | 'connected' | 'failed';
+
+export interface VoiceClientOptions {
+  selfId: string;
+  sendSignal: (to: string, data: unknown) => void;
+  sendPresence: (muted: boolean, speaking: boolean) => void;
+  onState?: (state: VoiceState, error: string | null) => void;
+  onSpeaking?: (speaking: boolean) => void;
+  onPeers?: (peers: Record<string, PeerStatus>) => void;
+}
+
+interface WireOfferOrAnswer {
+  __umbraVoice: 1;
+  kind: 'offer' | 'answer';
+  sdp: RTCSessionDescriptionInit;
+}
+
+interface WireIce {
+  __umbraVoice: 1;
+  kind: 'ice';
+  candidate: RTCIceCandidateInit;
+}
+
+type WireMessage = WireOfferOrAnswer | WireIce;
+
+interface PeerRecord {
+  id: string;
+  pc: RTCPeerConnection;
+  polite: boolean;
+  makingOffer: boolean;
+  ignoreOffer: boolean;
+  isSettingRemoteAnswerPending: boolean;
+  pendingCandidates: RTCIceCandidateInit[];
+  status: PeerStatus;
+  remoteStream: MediaStream;
+  remoteSource: MediaStreamAudioSourceNode | null;
+  remoteGain: GainNode | null;
+  attached: boolean;
+  closed: boolean;
+  restartTimer: ReturnType<typeof setTimeout> | null;
+  restartCount: number;
+  lastResentAt: number;
+}
+
+const WIRE_VERSION = 1;
+const VAD_INTERVAL_MS = 100;
+const VAD_THRESHOLD = 0.025;
+const VAD_HANGOVER_MS = 350;
+const MAX_PENDING_CANDIDATES = 120;
+const MAX_RESTARTS = 2;
+const DEFAULT_ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+
+function clamp(value: number, lo: number, hi: number): number {
+  if (!Number.isFinite(value)) return lo;
+  return Math.max(lo, Math.min(hi, value));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!target || typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+function parseWire(data: unknown): WireMessage | null {
+  if (!isRecord(data)) return null;
+  if (data.__umbraVoice !== WIRE_VERSION) return null;
+  const kind = data.kind;
+  if (kind === 'offer' || kind === 'answer') {
+    const sdp = data.sdp;
+    if (!isRecord(sdp)) return null;
+    const type = sdp.type;
+    const text = sdp.sdp;
+    if ((type !== 'offer' && type !== 'answer') || typeof text !== 'string') return null;
+    if (text.length === 0 || text.length > 200_000) return null;
+    return { __umbraVoice: WIRE_VERSION, kind, sdp: { type, sdp: text } };
+  }
+  if (kind === 'ice') {
+    const cand = data.candidate;
+    if (!isRecord(cand)) return null;
+    if (typeof cand.candidate !== 'string') return null;
+    const out: RTCIceCandidateInit = { candidate: cand.candidate };
+    if (typeof cand.sdpMid === 'string' || cand.sdpMid === null) out.sdpMid = cand.sdpMid;
+    if (typeof cand.sdpMLineIndex === 'number' || cand.sdpMLineIndex === null) out.sdpMLineIndex = cand.sdpMLineIndex;
+    if (typeof cand.usernameFragment === 'string' || cand.usernameFragment === null) out.usernameFragment = cand.usernameFragment;
+    return { __umbraVoice: WIRE_VERSION, kind: 'ice', candidate: out };
+  }
+  return null;
+}
+
+function describeMicError(error: unknown): string {
+  const fallback = 'Could not start voice chat. Check your microphone and try again.';
+  let name = '';
+  let message = '';
+  if (error instanceof Error) {
+    name = error.name;
+    message = error.message;
+  } else if (typeof error === 'string') {
+    message = error;
+  }
+
+  switch (name) {
+    case 'NotAllowedError':
+    case 'PermissionDeniedError':
+    case 'SecurityError':
+      return 'Microphone permission denied. Allow mic access in the browser address bar and try again.';
+    case 'NotFoundError':
+    case 'DevicesNotFoundError':
+      return 'No microphone was found. Connect a mic and try again.';
+    case 'NotReadableError':
+    case 'TrackStartError':
+      return 'The microphone is busy in another app. Close that app and try again.';
+    case 'OverconstrainedError':
+    case 'ConstraintNotSatisfiedError':
+      return 'This microphone does not support the required audio settings.';
+    case 'AbortError':
+      return 'The microphone did not start. Try again.';
+    default:
+      break;
+  }
+
+  switch (message) {
+    case 'INSECURE_CONTEXT':
+      return 'Voice chat needs HTTPS or localhost. Open the game from a secure address.';
+    case 'NO_MEDIA':
+      return 'This browser does not support microphone capture.';
+    case 'NO_WEBRTC':
+      return 'This browser does not support WebRTC voice chat.';
+    case 'NO_AUDIO':
+      return 'This browser does not support Web Audio.';
+    case 'NO_MIC_TRACK':
+      return 'No usable audio input track was found on the microphone.';
+    case 'NO_OUTBOUND':
+      return 'Could not prepare the microphone stream for voice chat.';
+    default:
+      break;
+  }
+
+  if (error instanceof DOMException && error.name === 'NotAllowedError') {
+    return 'Microphone permission denied. Allow mic access in the browser address bar and try again.';
+  }
+  if (error instanceof Error && error.message) {
+    return `Could not start voice chat: ${error.message}`;
+  }
+  return fallback;
+}
+
+function getAudioContextCtor(): typeof AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as typeof window & { webkitAudioContext?: typeof AudioContext };
+  const ctor = window.AudioContext ?? w.webkitAudioContext;
+  return typeof ctor === 'function' ? ctor : null;
+}
+
+function getPeerConnectionCtor(): typeof RTCPeerConnection | null {
+  if (typeof window === 'undefined') return null;
+  return typeof window.RTCPeerConnection === 'function' ? window.RTCPeerConnection : null;
+}
+
+export class VoiceClient {
+  private readonly selfId: string;
+  private options: VoiceClientOptions;
+
+  private desiredPeers = new Set<string>();
+  private peers = new Map<string, PeerRecord>();
+
+  private state: VoiceState = 'idle';
+  private error: string | null = null;
+  private settingEnabled = true;
+  private muted = false;
+  private speaking = false;
+  private pttEnabled = false;
+  private pttHeld = false;
+  private micGain = 1;
+  private outputVolume = 1;
+
+  private audioCtx: AudioContext | null = null;
+  private rawStream: MediaStream | null = null;
+  private rawTracks: MediaStreamTrack[] = [];
+  private outboundStream: MediaStream | null = null;
+  private outboundTrack: MediaStreamTrack | null = null;
+  private localSource: MediaStreamAudioSourceNode | null = null;
+  private localGain: GainNode | null = null;
+  private localDest: MediaStreamAudioDestinationNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private vadData: Float32Array<ArrayBuffer> | null = null;
+  private vadTimer: ReturnType<typeof setInterval> | null = null;
+  private lastVoiceAt = 0;
+  private presenceSent: { muted: boolean; speaking: boolean } | null = null;
+  private keyListenersAttached = false;
+  private focusListenerAttached = false;
+  private interactionListenerAttached = false;
+
+  private destroyed = false;
+  private enabling = false;
+  private enableToken = 0;
+
+  constructor(options: VoiceClientOptions) {
+    this.options = options;
+    this.selfId = options.selfId;
+  }
+
+  // ---------- Public state ----------
+
+  getState(): VoiceState {
+    return this.state;
+  }
+
+  getError(): string | null {
+    return this.error;
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  isSpeaking(): boolean {
+    return this.speaking;
+  }
+
+  isActive(): boolean {
+    return this.state === 'active';
+  }
+
+  getPeerStates(): Record<string, PeerStatus> {
+    const out: Record<string, PeerStatus> = {};
+    for (const [id, rec] of this.peers) out[id] = rec.status;
+    return out;
+  }
+
+  // ---------- Public controls ----------
+
+  setPeers(ids: string[]): void {
+    if (this.destroyed) return;
+    const next = new Set<string>();
+    for (const id of ids) {
+      if (typeof id === 'string' && id.length > 0 && id !== this.selfId) next.add(id);
+    }
+    this.desiredPeers = next;
+
+    for (const id of Array.from(this.peers.keys())) {
+      if (!next.has(id)) this.removePeer(id);
+    }
+    if (this.state === 'active' && this.outboundTrack) {
+      for (const id of next) this.ensurePeer(id);
+    }
+  }
+
+  setSettingEnabled(enabled: boolean): void {
+    if (this.destroyed) return;
+    const wasEnabled = this.settingEnabled;
+    this.settingEnabled = enabled;
+    if (!enabled) {
+      if (wasEnabled || this.state !== 'disabled') {
+        this.enableToken += 1;
+        this.enabling = false;
+        if (this.presenceSent) this.sendPresenceDirect(true, false);
+        this.teardownPipeline();
+        this.setState('disabled', null);
+      }
+      return;
+    }
+    if (this.state === 'disabled') this.setState('idle', null);
+  }
+
+  setPushToTalk(enabled: boolean): void {
+    if (this.destroyed) return;
+    if (this.pttEnabled === enabled) return;
+    this.pttEnabled = enabled;
+    if (!enabled) this.pttHeld = false;
+    if (this.state === 'active') {
+      this.updateTrackState();
+      this.emitPresence();
+    }
+  }
+
+  setGain(gain: number): void {
+    this.micGain = clamp(gain, 0, 2);
+    if (this.localGain && this.audioCtx) {
+      const target = this.isLive() ? this.micGain : 0;
+      try {
+        this.localGain.gain.setTargetAtTime(target, this.audioCtx.currentTime, 0.015);
+      } catch {
+        this.localGain.gain.value = target;
+      }
+    }
+  }
+
+  setOutputVolume(volume: number): void {
+    this.outputVolume = clamp(volume, 0, 1);
+    for (const rec of this.peers.values()) {
+      if (rec.remoteGain) rec.remoteGain.gain.value = this.outputVolume;
+    }
+  }
+
+  setMuted(muted: boolean): void {
+    if (this.destroyed) return;
+    const next = Boolean(muted);
+    if (this.state !== 'active') {
+      this.muted = next;
+      return;
+    }
+    if (this.muted === next) return;
+    this.muted = next;
+    this.updateTrackState();
+    this.emitPresence();
+  }
+
+  toggleMuted(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  async enable(): Promise<void> {
+    if (this.destroyed || this.enabling || this.state === 'active' || this.state === 'requesting') return;
+    if (!this.settingEnabled) {
+      this.setState('disabled', null);
+      return;
+    }
+
+    const token = ++this.enableToken;
+    this.enabling = true;
+    this.error = null;
+    this.muted = false;
+    this.pttHeld = false;
+    this.setSpeaking(false);
+    this.setState('requesting', null);
+
+    let acquiredCtx: AudioContext | null = null;
+    let acquiredRaw: MediaStream | null = null;
+
+    try {
+      if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+        throw new Error('NO_MEDIA');
+      }
+      if (window.isSecureContext === false) throw new Error('INSECURE_CONTEXT');
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+        throw new Error('NO_MEDIA');
+      }
+      if (!getPeerConnectionCtor()) throw new Error('NO_WEBRTC');
+      const AudioCtor = getAudioContextCtor();
+      if (!AudioCtor) throw new Error('NO_AUDIO');
+
+      // Create and resume the context before awaiting the mic so the call is
+      // still inside the click's user-activation window.
+      const ctx = new AudioCtor({ latencyHint: 'interactive' });
+      acquiredCtx = ctx;
+      this.audioCtx = ctx;
+      try {
+        await ctx.resume();
+      } catch {
+        // The context can still become running after permission resolves.
+      }
+
+      let raw: MediaStream;
+      try {
+        raw = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+      } catch (err) {
+        throw err;
+      }
+      acquiredRaw = raw;
+
+      // Cancelled (disable / setting off / unmount) while the prompt was open.
+      if (token !== this.enableToken || this.destroyed || !this.settingEnabled) {
+        raw.getTracks().forEach((t) => t.stop());
+        if (this.audioCtx === ctx) this.audioCtx = null;
+        await this.closeContext(ctx);
+        return;
+      }
+
+      const rawTracks = raw.getAudioTracks();
+      if (rawTracks.length === 0) throw new Error('NO_MIC_TRACK');
+
+      this.rawStream = raw;
+      this.rawTracks = rawTracks;
+
+      const source = ctx.createMediaStreamSource(raw);
+      const localGain = ctx.createGain();
+      localGain.gain.value = 0;
+      const dest = ctx.createMediaStreamDestination();
+      source.connect(localGain);
+      localGain.connect(dest);
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.35;
+      source.connect(analyser);
+
+      const outboundTrack = dest.stream.getAudioTracks()[0] ?? rawTracks[0] ?? null;
+      if (!outboundTrack) throw new Error('NO_OUTBOUND');
+
+      this.localSource = source;
+      this.localGain = localGain;
+      this.localDest = dest;
+      this.outboundStream = dest.stream;
+      this.outboundTrack = outboundTrack;
+      this.analyser = analyser;
+      this.vadData = new Float32Array(analyser.fftSize);
+
+      this.enabling = false;
+      this.setState('active', null);
+      this.updateTrackState();
+      this.attachKeyListeners();
+      this.attachFocusAndInteractionListeners();
+      this.startVad();
+      this.emitPresence(true);
+
+      for (const id of this.desiredPeers) this.ensurePeer(id);
+
+      // Some browsers keep the context suspended until a later gesture.
+      try {
+        if (ctx.state === 'suspended') await ctx.resume();
+      } catch {
+        // Ignore; the interaction listener retries.
+      }
+    } catch (error) {
+      if (token !== this.enableToken || this.destroyed) {
+        if (acquiredRaw) acquiredRaw.getTracks().forEach((t) => t.stop());
+        if (acquiredCtx && this.audioCtx === acquiredCtx) {
+          this.audioCtx = null;
+          void this.closeContext(acquiredCtx);
+        }
+        return;
+      }
+      this.enabling = false;
+      // Release anything that was partially acquired.
+      if (acquiredRaw && this.rawStream !== acquiredRaw) {
+        acquiredRaw.getTracks().forEach((t) => t.stop());
+      }
+      this.teardownPipeline(true);
+      this.setState('error', describeMicError(error));
+    } finally {
+      if (token === this.enableToken) this.enabling = false;
+    }
+  }
+
+  disable(): void {
+    if (this.destroyed) return;
+    this.enableToken += 1;
+    this.enabling = false;
+    const hadStream = this.state === 'active' || this.state === 'requesting' || this.presenceSent !== null;
+    if (hadStream) {
+      this.sendPresenceDirect(true, false);
+    }
+    this.teardownPipeline();
+    this.muted = false;
+    this.pttHeld = false;
+    this.setState(this.settingEnabled ? 'idle' : 'disabled', null);
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.enableToken += 1;
+    this.enabling = false;
+    if (this.presenceSent !== null) this.sendPresenceDirect(true, false);
+    this.teardownPipeline(true);
+    this.desiredPeers.clear();
+    this.destroyed = true;
+    this.callbacksSuppressed = true;
+  }
+
+  private callbacksSuppressed = false;
+
+  // ---------- Signalling ----------
+
+  async handleSignal(from: string, data: unknown): Promise<void> {
+    if (this.destroyed || typeof from !== 'string' || from.length === 0 || from === this.selfId) return;
+    if (!this.desiredPeers.has(from)) return;
+    const wire = parseWire(data);
+    if (!wire) return;
+    if (this.state !== 'active' || !this.outboundTrack) return;
+
+    let rec: PeerRecord | null | undefined = this.peers.get(from);
+    if (!rec) rec = this.ensurePeer(from);
+    if (!rec) return;
+    const pc = rec.pc;
+
+    try {
+      if (wire.kind === 'offer' || wire.kind === 'answer') {
+        const description = wire.sdp;
+        const readyForOffer =
+          !rec.makingOffer && (pc.signalingState === 'stable' || rec.isSettingRemoteAnswerPending);
+        const offerCollision = description.type === 'offer' && !readyForOffer;
+        rec.ignoreOffer = !rec.polite && offerCollision;
+        if (rec.ignoreOffer) {
+          // The impolite peer wins the glare. If its own offer was sent while
+          // the other user still had voice off, the other side never saw it.
+          // Re-send our pending offer so the polite peer can roll back and answer.
+          const now = Date.now();
+          if (now - rec.lastResentAt > 400) {
+            rec.lastResentAt = now;
+            const pending = pc.localDescription;
+            if (pending && pending.type === 'offer') {
+              this.sendWire(from, {
+                __umbraVoice: WIRE_VERSION,
+                kind: 'offer',
+                sdp: { type: pending.type, sdp: pending.sdp },
+              });
+            }
+          }
+          return;
+        }
+
+        if (offerCollision && rec.polite) {
+          // Polite peer rolls its own offer back and accepts the remote one.
+          try {
+            await pc.setLocalDescription({ type: 'rollback' });
+          } catch {
+            // If rollback is not supported in this state, the remote description
+            // call below will fail cleanly and be logged.
+          }
+        }
+
+        rec.isSettingRemoteAnswerPending = description.type === 'answer';
+        try {
+          await pc.setRemoteDescription(description);
+        } finally {
+          rec.isSettingRemoteAnswerPending = false;
+        }
+        if (rec.closed) return;
+
+        // Flush ICE that arrived before the remote description.
+        const queued = rec.pendingCandidates.splice(0);
+        for (const candidate of queued) {
+          try {
+            await pc.addIceCandidate(candidate);
+          } catch {
+            // A stale candidate is harmless.
+          }
+        }
+
+        if (description.type === 'offer') {
+          const answer = await pc.createAnswer();
+          if (rec.closed) return;
+          await pc.setLocalDescription(answer);
+          if (rec.closed) return;
+          const local = pc.localDescription;
+          if (local) {
+            this.sendWire(from, {
+              __umbraVoice: WIRE_VERSION,
+              kind: 'answer',
+              sdp: { type: local.type, sdp: local.sdp },
+            });
+          }
+        }
+      } else if (wire.kind === 'ice') {
+        // ICE candidate
+        const candidate = wire.candidate;
+        if (!pc.remoteDescription || !pc.remoteDescription.type) {
+          if (rec.pendingCandidates.length < MAX_PENDING_CANDIDATES) {
+            rec.pendingCandidates.push(candidate);
+          }
+          return;
+        }
+        try {
+          await pc.addIceCandidate(candidate);
+        } catch {
+          // Candidates can fail after rollback; perfect negotiation ignores them
+          // while an offer is being ignored.
+          if (!rec.ignoreOffer) {
+            // Harmless in practice; the next candidate or offer recovers.
+          }
+        }
+      }
+    } catch (error) {
+      if (!rec.closed) {
+        console.warn('[voice] signalling error with peer', from, error);
+      }
+    }
+  }
+
+  // ---------- Peer management ----------
+
+  private ensurePeer(peerId: string): PeerRecord | null {
+    if (this.destroyed || peerId === this.selfId) return null;
+    const existing = this.peers.get(peerId);
+    if (existing) return existing;
+
+    const PeerCtor = getPeerConnectionCtor();
+    if (!PeerCtor) return null;
+
+    let pc: RTCPeerConnection;
+    try {
+      pc = new PeerCtor({ iceServers: DEFAULT_ICE });
+    } catch (error) {
+      console.warn('[voice] could not create peer connection', error);
+      return null;
+    }
+
+    const rec: PeerRecord = {
+      id: peerId,
+      pc,
+      polite: this.selfId < peerId,
+      makingOffer: false,
+      ignoreOffer: false,
+      isSettingRemoteAnswerPending: false,
+      pendingCandidates: [],
+      status: 'connecting',
+      remoteStream: new MediaStream(),
+      remoteSource: null,
+      remoteGain: null,
+      attached: false,
+      closed: false,
+      restartTimer: null,
+      restartCount: 0,
+      lastResentAt: 0,
+    };
+
+    pc.onicecandidate = (event) => {
+      if (rec.closed || !event.candidate) return;
+      this.sendWire(peerId, {
+        __umbraVoice: WIRE_VERSION,
+        kind: 'ice',
+        candidate: toCandidateInit(event.candidate),
+      });
+    };
+
+    pc.onnegotiationneeded = () => {
+      void this.negotiate(rec);
+    };
+
+    pc.onconnectionstatechange = () => {
+      this.updatePeerStatus(rec);
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      this.updatePeerStatus(rec, pc.iceConnectionState === 'failed');
+    };
+
+    pc.ontrack = (event) => {
+      this.handleRemoteTrack(rec, event);
+    };
+
+    this.peers.set(peerId, rec);
+
+    if (this.outboundTrack) {
+      try {
+        const stream = this.outboundStream ?? new MediaStream([this.outboundTrack]);
+        pc.addTrack(this.outboundTrack, stream);
+      } catch (error) {
+        console.warn('[voice] could not add microphone track to peer', error);
+      }
+    }
+
+    this.emitPeers();
+    return rec;
+  }
+
+  private async negotiate(rec: PeerRecord): Promise<void> {
+    if (rec.closed || this.destroyed) return;
+    const pc = rec.pc;
+    try {
+      rec.makingOffer = true;
+      const offer = await pc.createOffer();
+      if (rec.closed || this.destroyed) return;
+      // A colliding remote offer may have moved us out of "stable" while the
+      // offer was being created. Let the remote side win in that case.
+      if (pc.signalingState !== 'stable') return;
+      await pc.setLocalDescription(offer);
+      if (rec.closed || this.destroyed) return;
+      const local = pc.localDescription;
+      if (local) {
+        this.sendWire(rec.id, {
+          __umbraVoice: WIRE_VERSION,
+          kind: 'offer',
+          sdp: { type: local.type, sdp: local.sdp },
+        });
+      }
+    } catch (error) {
+      if (!rec.closed) console.warn('[voice] negotiation failed for peer', rec.id, error);
+    } finally {
+      rec.makingOffer = false;
+    }
+  }
+
+  private handleRemoteTrack(rec: PeerRecord, event: RTCTrackEvent): void {
+    if (rec.closed || this.destroyed) return;
+    let stream = event.streams && event.streams[0] ? event.streams[0] : null;
+    if (!stream) {
+      stream = new MediaStream();
+      stream.addTrack(event.track);
+    }
+    rec.remoteStream = stream;
+
+    if (!rec.attached) {
+      rec.attached = true;
+      this.attachRemoteAudio(rec);
+    }
+
+    event.track.addEventListener('ended', () => {
+      if (!rec.closed) this.detachRemoteAudio(rec);
+    });
+  }
+
+  private attachRemoteAudio(rec: PeerRecord): void {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state === 'closed') return;
+    if (rec.remoteSource) return;
+    try {
+      const source = ctx.createMediaStreamSource(rec.remoteStream);
+      const gain = ctx.createGain();
+      gain.gain.value = this.outputVolume;
+      source.connect(gain);
+      gain.connect(ctx.destination);
+      rec.remoteSource = source;
+      rec.remoteGain = gain;
+    } catch (error) {
+      rec.attached = false;
+      console.warn('[voice] could not attach remote audio', error);
+    }
+  }
+
+  private detachRemoteAudio(rec: PeerRecord): void {
+    try {
+      rec.remoteSource?.disconnect();
+    } catch {
+      // Already disconnected.
+    }
+    try {
+      rec.remoteGain?.disconnect();
+    } catch {
+      // Already disconnected.
+    }
+    rec.remoteSource = null;
+    rec.remoteGain = null;
+    rec.attached = false;
+  }
+
+  private updatePeerStatus(rec: PeerRecord, forceFailed = false): void {
+    if (rec.closed || this.destroyed) return;
+    const pc = rec.pc;
+    let next: PeerStatus;
+    if (forceFailed || pc.connectionState === 'failed' || pc.iceConnectionState === 'failed') {
+      next = 'failed';
+    } else if (
+      pc.connectionState === 'connected' ||
+      pc.iceConnectionState === 'connected' ||
+      pc.iceConnectionState === 'completed'
+    ) {
+      next = 'connected';
+    } else {
+      next = 'connecting';
+    }
+
+    if (next !== rec.status) {
+      rec.status = next;
+      this.emitPeers();
+    }
+
+    if (next === 'failed' && !rec.restartTimer && rec.restartCount < MAX_RESTARTS) {
+      const attempt = rec.restartCount;
+      rec.restartTimer = setTimeout(() => {
+        rec.restartTimer = null;
+        if (rec.closed || this.destroyed) return;
+        if (rec.pc.connectionState === 'connected') return;
+        rec.restartCount = attempt + 1;
+        try {
+          rec.pc.restartIce();
+          rec.status = 'connecting';
+          this.emitPeers();
+        } catch {
+          // Keep the failed status if ICE restart is unavailable.
+        }
+      }, 1500);
+    }
+  }
+
+  private removePeer(peerId: string, silent = false): void {
+    const rec = this.peers.get(peerId);
+    if (!rec) return;
+    this.cleanupPeer(rec);
+    this.peers.delete(peerId);
+    if (!silent) this.emitPeers();
+  }
+
+  private cleanupPeer(rec: PeerRecord): void {
+    rec.closed = true;
+    if (rec.restartTimer) {
+      clearTimeout(rec.restartTimer);
+      rec.restartTimer = null;
+    }
+    rec.pc.onicecandidate = null;
+    rec.pc.onnegotiationneeded = null;
+    rec.pc.onconnectionstatechange = null;
+    rec.pc.oniceconnectionstatechange = null;
+    rec.pc.ontrack = null;
+    this.detachRemoteAudio(rec);
+    try {
+      rec.pc.close();
+    } catch {
+      // Already closed.
+    }
+  }
+
+  // ---------- Local audio pipeline ----------
+
+  private isLive(): boolean {
+    return (
+      this.state === 'active' &&
+      !this.muted &&
+      (!this.pttEnabled || this.pttHeld) &&
+      this.outboundTrack !== null
+    );
+  }
+
+  private updateTrackState(): void {
+    const live = this.isLive();
+    // Raw tracks stay enabled so the local voice-activity analyser can read
+    // them, while the outbound gain + destination track enforce mute / PTT.
+    for (const track of this.rawTracks) {
+      track.enabled = true;
+    }
+    if (this.outboundTrack) this.outboundTrack.enabled = live;
+    if (this.localGain && this.audioCtx) {
+      const target = live ? this.micGain : 0;
+      try {
+        this.localGain.gain.setTargetAtTime(target, this.audioCtx.currentTime, 0.015);
+      } catch {
+        this.localGain.gain.value = target;
+      }
+    }
+    if (!live) {
+      this.lastVoiceAt = 0;
+      this.setSpeaking(false);
+    }
+  }
+
+  private startVad(): void {
+    if (this.vadTimer) {
+      clearInterval(this.vadTimer);
+      this.vadTimer = null;
+    }
+    this.vadTimer = setInterval(() => {
+      if (this.state !== 'active' || !this.analyser || !this.vadData) return;
+      const live = this.isLive();
+      let instant = false;
+      if (live) {
+        try {
+          this.analyser.getFloatTimeDomainData(this.vadData);
+          let sum = 0;
+          for (let i = 0; i < this.vadData.length; i++) {
+            const sample = this.vadData[i];
+            sum += sample * sample;
+          }
+          const rms = Math.sqrt(sum / this.vadData.length);
+          instant = rms >= VAD_THRESHOLD;
+        } catch {
+          instant = false;
+        }
+      }
+      const now = Date.now();
+      if (instant) this.lastVoiceAt = now;
+      const next = live && (instant || now - this.lastVoiceAt < VAD_HANGOVER_MS);
+      this.setSpeaking(next);
+    }, VAD_INTERVAL_MS);
+  }
+
+  private setSpeaking(next: boolean): void {
+    if (this.speaking === next) return;
+    this.speaking = next;
+    if (!this.destroyed) {
+      try {
+        this.options.onSpeaking?.(next);
+      } catch {
+        // UI callback errors must not affect audio.
+      }
+      this.emitPresence();
+    }
+  }
+
+  private emitPresence(force = false): void {
+    if (this.destroyed || this.state !== 'active') return;
+    const muted = this.muted;
+    const speaking = this.speaking && !muted && this.isLive();
+    const sent = this.presenceSent;
+    if (!force && sent && sent.muted === muted && sent.speaking === speaking) return;
+    this.presenceSent = { muted, speaking };
+    try {
+      this.options.sendPresence(muted, speaking);
+    } catch {
+      // Transport errors are handled by the socket layer.
+    }
+  }
+
+  private sendPresenceDirect(muted: boolean, speaking: boolean): void {
+    this.presenceSent = { muted, speaking };
+    try {
+      this.options.sendPresence(muted, speaking);
+    } catch {
+      // Ignore transport errors while tearing down.
+    }
+  }
+
+  private sendWire(to: string, message: WireMessage): void {
+    if (this.destroyed) return;
+    try {
+      this.options.sendSignal(to, message);
+    } catch {
+      // Socket errors are handled elsewhere; retries happen on next negotiate.
+    }
+  }
+
+  // ---------- Engine teardown ----------
+
+  private teardownPipeline(silent = false): void {
+    if (this.vadTimer) {
+      clearInterval(this.vadTimer);
+      this.vadTimer = null;
+    }
+    this.detachKeyListeners();
+    this.detachFocusAndInteractionListeners();
+
+    for (const rec of Array.from(this.peers.values())) {
+      this.cleanupPeer(rec);
+    }
+    this.peers.clear();
+
+    try {
+      this.localSource?.disconnect();
+    } catch {
+      // Ignore.
+    }
+    try {
+      this.localGain?.disconnect();
+    } catch {
+      // Ignore.
+    }
+    try {
+      this.analyser?.disconnect();
+    } catch {
+      // Ignore.
+    }
+    try {
+      this.localDest?.disconnect();
+    } catch {
+      // Ignore.
+    }
+
+    for (const track of this.rawTracks) {
+      try {
+        track.stop();
+      } catch {
+        // Ignore.
+      }
+    }
+    if (this.rawStream) {
+      try {
+        this.rawStream.getTracks().forEach((t) => t.stop());
+      } catch {
+        // Ignore.
+      }
+    }
+    if (this.outboundTrack) {
+      try {
+        this.outboundTrack.stop();
+      } catch {
+        // Ignore.
+      }
+    }
+
+    const ctx = this.audioCtx;
+    this.audioCtx = null;
+    this.rawStream = null;
+    this.rawTracks = [];
+    this.outboundStream = null;
+    this.outboundTrack = null;
+    this.localSource = null;
+    this.localGain = null;
+    this.localDest = null;
+    this.analyser = null;
+    this.vadData = null;
+    this.lastVoiceAt = 0;
+    this.presenceSent = null;
+    if (ctx) void this.closeContext(ctx);
+
+    this.speaking = false;
+    if (!silent && !this.destroyed) {
+      try {
+        this.options.onSpeaking?.(false);
+      } catch {
+        // Ignore.
+      }
+      this.emitPeers();
+    }
+  }
+
+  private async closeContext(ctx: AudioContext): Promise<void> {
+    try {
+      if (ctx.state !== 'closed') await ctx.close();
+    } catch {
+      // Ignore close errors.
+    }
+  }
+
+  private setState(state: VoiceState, error: string | null): void {
+    this.state = state;
+    this.error = error;
+    if (!this.destroyed && !this.callbacksSuppressed) {
+      try {
+        this.options.onState?.(state, error);
+      } catch {
+        // Ignore UI callback errors.
+      }
+    }
+  }
+
+  private emitPeers(): void {
+    if (this.destroyed || this.callbacksSuppressed) return;
+    try {
+      this.options.onPeers?.(this.getPeerStates());
+    } catch {
+      // Ignore UI callback errors.
+    }
+  }
+
+  // ---------- Push-to-talk + autoplay helpers ----------
+
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.pttEnabled || this.state !== 'active') return;
+    if (event.code !== 'KeyV' && event.key.toLowerCase() !== 'v') return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (isTypingTarget(event.target)) return;
+    if (event.repeat) {
+      if (this.pttHeld) event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    if (this.pttHeld) return;
+    this.pttHeld = true;
+    this.updateTrackState();
+    this.emitPresence();
+  };
+
+  private readonly onKeyUp = (event: KeyboardEvent): void => {
+    if (!this.pttEnabled) return;
+    if (event.code !== 'KeyV' && event.key.toLowerCase() !== 'v') return;
+    if (!this.pttHeld) return;
+    this.pttHeld = false;
+    if (this.state === 'active') {
+      this.updateTrackState();
+      this.emitPresence();
+    }
+  };
+
+  private readonly onWindowBlur = (): void => {
+    if (!this.pttHeld) return;
+    this.pttHeld = false;
+    if (this.state === 'active') {
+      this.updateTrackState();
+      this.emitPresence();
+    }
+  };
+
+  private readonly onInteraction = (): void => {
+    const ctx = this.audioCtx;
+    if (ctx && ctx.state === 'suspended' && this.state === 'active') {
+      void ctx.resume().catch(() => undefined);
+    }
+  };
+
+  private attachKeyListeners(): void {
+    if (this.keyListenersAttached || typeof window === 'undefined') return;
+    window.addEventListener('keydown', this.onKeyDown, true);
+    window.addEventListener('keyup', this.onKeyUp, true);
+    this.keyListenersAttached = true;
+  }
+
+  private detachKeyListeners(): void {
+    if (!this.keyListenersAttached || typeof window === 'undefined') return;
+    window.removeEventListener('keydown', this.onKeyDown, true);
+    window.removeEventListener('keyup', this.onKeyUp, true);
+    this.keyListenersAttached = false;
+  }
+
+  private attachFocusAndInteractionListeners(): void {
+    if (typeof window === 'undefined') return;
+    if (!this.focusListenerAttached) {
+      window.addEventListener('blur', this.onWindowBlur);
+      this.focusListenerAttached = true;
+    }
+    if (!this.interactionListenerAttached) {
+      window.addEventListener('pointerdown', this.onInteraction, true);
+      window.addEventListener('keydown', this.onInteraction, true);
+      this.interactionListenerAttached = true;
+    }
+  }
+
+  private detachFocusAndInteractionListeners(): void {
+    if (typeof window === 'undefined') return;
+    if (this.focusListenerAttached) {
+      window.removeEventListener('blur', this.onWindowBlur);
+      this.focusListenerAttached = false;
+    }
+    if (this.interactionListenerAttached) {
+      window.removeEventListener('pointerdown', this.onInteraction, true);
+      window.removeEventListener('keydown', this.onInteraction, true);
+      this.interactionListenerAttached = false;
+    }
+  }
+}
+
+function toCandidateInit(candidate: RTCIceCandidate): RTCIceCandidateInit {
+  try {
+    const json = candidate.toJSON();
+    return {
+      candidate: json.candidate ?? candidate.candidate,
+      sdpMid: json.sdpMid ?? candidate.sdpMid ?? null,
+      sdpMLineIndex: json.sdpMLineIndex ?? candidate.sdpMLineIndex ?? null,
+      usernameFragment: json.usernameFragment ?? candidate.usernameFragment ?? null,
+    };
+  } catch {
+    return {
+      candidate: candidate.candidate,
+      sdpMid: candidate.sdpMid ?? null,
+      sdpMLineIndex: candidate.sdpMLineIndex ?? null,
+      usernameFragment: candidate.usernameFragment ?? null,
+    };
+  }
+}

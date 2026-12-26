@@ -1,0 +1,657 @@
+// Shared contracts used by both the browser client and the game server.
+
+export type Vec3 = [number, number, number];
+export type Team = 'alpha' | 'bravo';
+export type GameMode = 'slayer' | 'oddball' | 'ctf' | 'koth' | 'infection';
+export type PlaylistId = 'quick' | 'slayer' | 'objective' | 'infection';
+export type WeaponId = 'pulse' | 'sidearm' | 'shotgun' | 'sniper' | 'rocket' | 'voidblade' | 'turret';
+export type PickupWeaponId = Exclude<WeaponId, 'turret'>;
+export type EquipmentId = 'bubble';
+export type PowerupId = 'overshield' | 'grenades';
+export type GrenadeId = 'frag' | 'plasma';
+export type BotDifficulty = 'recruit' | 'normal' | 'heroic' | 'legendary';
+export type MapTheme = 'canyon' | 'citadel' | 'frost' | 'forge';
+export type Quality = 'low' | 'medium' | 'high';
+
+export interface PlayerProfile {
+  name: string;
+  color: string;
+  emblem: string;
+}
+
+export interface GameSettings {
+  sensitivity: number;
+  fov: number;
+  masterVolume: number;
+  sfxVolume: number;
+  musicVolume: number;
+  voiceVolume: number;
+  invertY: boolean;
+  quality: Quality;
+  showFps: boolean;
+  crosshairColor: string;
+  subtitles: boolean;
+  voiceEnabled: boolean;
+  pushToTalk: boolean;
+  micGain: number;
+}
+
+export const DEFAULT_SETTINGS: GameSettings = {
+  sensitivity: 1,
+  fov: 92,
+  masterVolume: 0.8,
+  sfxVolume: 0.8,
+  musicVolume: 0.45,
+  voiceVolume: 1,
+  invertY: false,
+  quality: 'high',
+  showFps: true,
+  crosshairColor: '#7df9ff',
+  subtitles: true,
+  voiceEnabled: true,
+  pushToTalk: false,
+  micGain: 1,
+};
+
+// ---------- Maps ----------
+
+export interface MapCollider {
+  id: string;
+  /** Center of the box. */
+  pos: Vec3;
+  /** Width, height, depth. */
+  size: Vec3;
+  style?: 'wall' | 'rock' | 'tower' | 'crate' | 'cover' | 'building' | 'ice' | 'metal';
+}
+
+export interface WeaponPadDef {
+  id: string;
+  item: PickupWeaponId | PowerupId | 'bubble';
+  x: number;
+  z: number;
+}
+
+export interface VehicleSpawnDef {
+  id: string;
+  x: number;
+  z: number;
+  yaw: number;
+}
+
+export interface MapDef {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  theme: MapTheme;
+  halfSize: number;
+  colliders: MapCollider[];
+  spawns: { alpha: Vec3[]; bravo: Vec3[] };
+  weaponPads: WeaponPadDef[];
+  vehicles: VehicleSpawnDef[];
+  hillPoints: Vec3[];
+  bases: { alpha: { x: number; z: number }; bravo: { x: number; z: number } };
+  ballSpawn: Vec3;
+  nav: [number, number][];
+  palette: {
+    skyTop: string;
+    skyHorizon: string;
+    fog: string;
+    ground: string;
+    groundAlt: string;
+    accent: string;
+    sun: string;
+  };
+}
+
+export type ForgeObjectKind = 'wall' | 'crate' | 'rock' | 'tower' | 'weaponPad';
+
+export interface ForgeObject {
+  id: string;
+  kind: ForgeObjectKind;
+  /** Grid cell on the forge floor. */
+  x: number;
+  z: number;
+  /** Quarter turns: 0..3. */
+  rot: 0 | 1 | 2 | 3;
+  item?: PickupWeaponId | PowerupId | 'bubble';
+}
+
+export interface ForgeDesign {
+  version: 1;
+  name: string;
+  objects: ForgeObject[];
+}
+
+// ---------- Input ----------
+
+export interface PlayerInput {
+  seq: number;
+  forward: number;
+  strafe: number;
+  yaw: number;
+  pitch: number;
+  jump: boolean;
+  crouch: boolean;
+  fire: boolean;
+  zoom: boolean;
+  reload: boolean;
+  melee: boolean;
+  grenade: GrenadeId | null;
+  swap: boolean;
+  interact: boolean;
+  equipment: boolean;
+  drop: boolean;
+}
+
+export const EMPTY_INPUT: PlayerInput = {
+  seq: 0,
+  forward: 0,
+  strafe: 0,
+  yaw: 0,
+  pitch: 0,
+  jump: false,
+  crouch: false,
+  fire: false,
+  zoom: false,
+  reload: false,
+  melee: false,
+  grenade: null,
+  swap: false,
+  interact: false,
+  equipment: false,
+  drop: false,
+};
+
+// ---------- Weapons ----------
+
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  shortName: string;
+  role: string;
+  description: string;
+  damage: number;
+  /** Extra damage applied to health when the target has no shields. */
+  headshotMultiplier: number;
+  pellets: number;
+  /** Shots (or bursts) per second. */
+  fireRate: number;
+  burst: number;
+  magazine: number;
+  reloadTime: number;
+  range: number;
+  spreadHip: number;
+  spreadZoom: number;
+  zoomFov: number;
+  projectileSpeed: number;
+  explosionRadius: number;
+  meleeRange: number;
+  color: string;
+  tracer: string;
+  auto: boolean;
+  pickupAmmo: number;
+  hudMode: 'auto' | 'burst' | 'shotgun' | 'sniper' | 'rocket' | 'blade' | 'turret';
+}
+
+export interface WeaponState {
+  id: PickupWeaponId;
+  ammo: number;
+}
+
+// ---------- Gameplay state ----------
+
+export interface PlayerSnapshot {
+  id: string;
+  name: string;
+  team: Team;
+  color: string;
+  emblem: string;
+  isBot: boolean;
+  botDifficulty?: BotDifficulty;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  onGround: boolean;
+  alive: boolean;
+  health: number;
+  shield: number;
+  maxShield: number;
+  respawnAt: number | null;
+  weapon: PickupWeaponId;
+  secondary: PickupWeaponId;
+  ammo: number;
+  secondaryAmmo: number;
+  reloading: boolean;
+  reloadEnd: number | null;
+  frags: number;
+  plasmas: number;
+  equipment: EquipmentId | null;
+  bubbleUntil: number;
+  bubbleCooldownUntil: number;
+  zoomed: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  streak: number;
+  hasFlag: Team | null;
+  hasBall: boolean;
+  infected: boolean;
+  vehicleId: string | null;
+  respawnProtectUntil: number;
+  lastShotAt: number;
+  lastDamageFrom: string | null;
+  ping: number;
+  connected: boolean;
+}
+
+export type FlagCarrier = string | null;
+
+export interface FlagState {
+  team: Team;
+  state: 'home' | 'carried' | 'dropped';
+  x: number;
+  y: number;
+  z: number;
+  carrier: FlagCarrier;
+  droppedAt: number | null;
+  returnAt: number | null;
+}
+
+export interface BallState {
+  state: 'home' | 'carried' | 'dropped';
+  x: number;
+  y: number;
+  z: number;
+  carrier: FlagCarrier;
+  droppedAt: number | null;
+  returnAt: number | null;
+}
+
+export interface HillState {
+  index: number;
+  x: number;
+  z: number;
+  radius: number;
+  nextRotateAt: number;
+  controllingTeam: Team | null;
+}
+
+export interface ProjectileSnapshot {
+  id: string;
+  kind: 'rocket' | 'frag' | 'plasma';
+  ownerId: string;
+  team: Team;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  stickyTarget: string | null;
+  createdAt: number;
+}
+
+export interface PickupSnapshot {
+  id: string;
+  kind: 'weapon' | 'powerup';
+  item: PickupWeaponId | PowerupId | 'bubble';
+  x: number;
+  y: number;
+  z: number;
+  available: boolean;
+  respawnAt: number | null;
+}
+
+export interface VehicleSnapshot {
+  id: string;
+  kind: 'raider';
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  vx: number;
+  vz: number;
+  speed: number;
+  steer: number;
+  health: number;
+  maxHealth: number;
+  driverId: string | null;
+  boost: number;
+  wheelSpin: number;
+  destroyedAt: number | null;
+}
+
+export interface BubbleSnapshot {
+  id: string;
+  ownerId: string;
+  team: Team;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  expiresAt: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  from: string;
+  name: string;
+  team: Team | null;
+  text: string;
+  ts: number;
+  channel: 'lobby' | 'all' | 'team' | 'system';
+}
+
+export type GameEvent =
+  | { id: number; type: 'shot'; playerId: string; weapon: WeaponId; origin: Vec3; dir: Vec3; hit: boolean; targetId?: string }
+  | { id: number; type: 'hit'; by: string; target: string; damage: number; shieldBroken: boolean; headshot: boolean; killed: boolean }
+  | {
+      id: number;
+      type: 'kill';
+      killerId: string | null;
+      killerName: string;
+      killerTeam: Team | null;
+      victimId: string;
+      victimName: string;
+      victimTeam: Team;
+      weapon: WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble';
+      headshot: boolean;
+      teamKill: boolean;
+      infected: boolean;
+    }
+  | { id: number; type: 'explosion'; kind: 'rocket' | 'frag' | 'plasma'; x: number; y: number; z: number; radius: number; ownerId: string; team: Team }
+  | { id: number; type: 'pickup'; playerId: string; item: string; x: number; y: number; z: number }
+  | { id: number; type: 'flag'; action: 'taken' | 'dropped' | 'returned' | 'captured'; team: Team; playerId?: string; playerName?: string; x?: number; z?: number }
+  | { id: number; type: 'ball'; action: 'taken' | 'dropped' | 'returned' | 'scored'; playerId?: string; playerName?: string }
+  | { id: number; type: 'announce'; text: string; subtitle?: string; tone?: 'info' | 'good' | 'warn' | 'bad' }
+  | { id: number; type: 'spawn'; playerId: string; x: number; y: number; z: number }
+  | { id: number; type: 'bubble'; ownerId: string; x: number; y: number; z: number; radius: number }
+  | { id: number; type: 'vehicle'; action: 'enter' | 'exit' | 'destroyed'; playerId?: string; vehicleId: string }
+  | { id: number; type: 'melee'; playerId: string; hit: boolean; lunge: boolean }
+  | { id: number; type: 'medal'; playerId: string; medal: string; label: string }
+  | { id: number; type: 'chat'; playerId: string; name: string; team: Team; channel: 'all' | 'team'; text: string };
+
+export interface ScoreState {
+  alpha: number;
+  bravo: number;
+}
+
+export interface GameSnapshot {
+  tick: number;
+  serverTime: number;
+  phase: 'countdown' | 'playing' | 'ended';
+  countdownEndsAt: number | null;
+  startedAt: number | null;
+  endsAt: number | null;
+  timeLeft: number;
+  mode: GameMode;
+  mapId: string;
+  mapName: string;
+  players: PlayerSnapshot[];
+  flags: Record<Team, FlagState> | null;
+  ball: BallState | null;
+  hill: HillState | null;
+  projectiles: ProjectileSnapshot[];
+  pickups: PickupSnapshot[];
+  vehicles: VehicleSnapshot[];
+  bubbles: BubbleSnapshot[];
+  events: GameEvent[];
+  score: ScoreState;
+  winner: Team | null;
+  targetScore: number;
+  settings: RoomSettings;
+  youId: string;
+}
+
+// ---------- Replays ----------
+
+export interface ReplayPlayerFrame {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  alive: boolean;
+  team: Team;
+  shield: number;
+  health: number;
+  hasBall: boolean;
+  hasFlag: Team | null;
+  vehicleId: string | null;
+}
+
+export interface ReplayFrame {
+  t: number;
+  scoreAlpha: number;
+  scoreBravo: number;
+  players: ReplayPlayerFrame[];
+  ball: { x: number; z: number; state: string } | null;
+  flags: Record<Team, { x: number; z: number; state: string }> | null;
+  hillIndex: number;
+}
+
+export interface ReplayEvent {
+  t: number;
+  type: 'kill' | 'flag' | 'ball' | 'medal' | 'announce';
+  text: string;
+  team?: Team | null;
+  x?: number;
+  z?: number;
+}
+
+export interface ReplayData {
+  id: string;
+  mode: GameMode;
+  mapId: string;
+  mapName: string;
+  date: number;
+  duration: number;
+  score: [number, number];
+  winner: Team | null;
+  players: {
+    id: string;
+    name: string;
+    team: Team;
+    color: string;
+    emblem: string;
+    kills: number;
+    deaths: number;
+    assists: number;
+    score: number;
+    isBot: boolean;
+  }[];
+  frames: ReplayFrame[];
+  events: ReplayEvent[];
+  halfSize: number;
+  theme: MapTheme;
+  colliders: MapCollider[];
+}
+
+export interface MatchPlayerResult {
+  id: string;
+  name: string;
+  team: Team;
+  color: string;
+  isBot: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  xp: number;
+  medals: string[];
+}
+
+export interface MatchSummary {
+  roomId: string;
+  mode: GameMode;
+  mapName: string;
+  score: ScoreState;
+  winner: Team | null;
+  duration: number;
+  players: MatchPlayerResult[];
+  xpGained: number;
+  replay: ReplayData;
+}
+
+// ---------- Rooms ----------
+
+export interface RoomSettings {
+  mode: GameMode;
+  mapId: string;
+  killGoal: number;
+  timeLimit: number;
+  botCount: number;
+  botDifficulty: BotDifficulty;
+  isPrivate: boolean;
+  customMap: ForgeDesign | null;
+  maxPlayers: number;
+}
+
+export interface LobbyMember {
+  id: string;
+  name: string;
+  color: string;
+  emblem: string;
+  isBot: boolean;
+  team: Team;
+  ready: boolean;
+  isHost: boolean;
+  level: number;
+  rank: string;
+  connected: boolean;
+}
+
+export type RoomStatus = 'lobby' | 'countdown' | 'playing' | 'ended';
+
+export interface RoomState {
+  id: string;
+  code: string;
+  name: string;
+  hostId: string;
+  status: RoomStatus;
+  settings: RoomSettings;
+  mapName: string;
+  members: LobbyMember[];
+  chat: ChatMessage[];
+  createdAt: number;
+  summary: MatchSummary | null;
+  isMatchmaking: boolean;
+}
+
+export interface RoomSummary {
+  id: string;
+  name: string;
+  hostName: string;
+  status: RoomStatus;
+  mode: GameMode;
+  mapId: string;
+  mapName: string;
+  players: number;
+  maxPlayers: number;
+  isPrivate: boolean;
+  isMatchmaking: boolean;
+}
+
+export interface QueueUpdate {
+  inQueue: boolean;
+  playlist: PlaylistId | null;
+  mode: GameMode | null;
+  humans: number;
+  etaSeconds: number | null;
+}
+
+// ---------- Network messages ----------
+
+export interface ClientHello {
+  name: string;
+  color: string;
+  emblem: string;
+  settings?: Partial<GameSettings>;
+}
+
+export type ClientMessage =
+  | ({ type: 'hello' } & ClientHello)
+  | { type: 'listRooms' }
+  | { type: 'queue'; playlist: PlaylistId }
+  | { type: 'cancelQueue' }
+  | { type: 'createRoom'; name: string; playlist?: PlaylistId; settings?: Partial<RoomSettings> }
+  | { type: 'joinRoom'; roomId?: string; code?: string }
+  | { type: 'leaveRoom' }
+  | { type: 'updateProfile'; profile: Partial<PlayerProfile> }
+  | { type: 'roomReady'; ready: boolean }
+  | { type: 'roomSwitchTeam' }
+  | { type: 'roomUpdate'; patch: Partial<RoomSettings>; name?: string }
+  | { type: 'roomAddBot' }
+  | { type: 'roomRemoveBot'; playerId: string }
+  | { type: 'roomKick'; playerId: string }
+  | { type: 'roomStart' }
+  | { type: 'roomRematch' }
+  | { type: 'roomReturn' }
+  | { type: 'roomChat'; text: string; channel?: 'lobby' | 'team' | 'all' }
+  | { type: 'gameInput'; input: PlayerInput }
+  | { type: 'voiceSignal'; to: string; data: unknown }
+  | { type: 'voicePresence'; muted: boolean; speaking: boolean }
+  | { type: 'ping'; t: number };
+
+export interface VoicePresence {
+  playerId: string;
+  muted: boolean;
+  speaking: boolean;
+}
+
+export type ServerMessage =
+  | { type: 'welcome'; id: string; profile: PlayerProfile; serverTime: number }
+  | { type: 'rooms'; rooms: RoomSummary[] }
+  | { type: 'room'; room: RoomState | null }
+  | { type: 'roomList'; rooms: RoomSummary[] }
+  | { type: 'queueUpdate'; update: QueueUpdate }
+  | { type: 'matchStart'; room: RoomState; snapshot: GameSnapshot }
+  | { type: 'snapshot'; snapshot: GameSnapshot }
+  | { type: 'matchSummary'; summary: MatchSummary }
+  | { type: 'chat'; message: ChatMessage }
+  | { type: 'voiceSignal'; from: string; data: unknown }
+  | { type: 'voicePresence'; presence: VoicePresence; members: string[] }
+  | { type: 'error'; message: string; code?: string }
+  | { type: 'pong'; t: number; serverTime: number }
+  | { type: 'kicked'; reason: string };
+
+// ---------- Misc ----------
+
+export interface SavedFilmSummary {
+  id: string;
+  mode: GameMode;
+  mapName: string;
+  date: number;
+  duration: number;
+  score: [number, number];
+  winner: Team | null;
+  players: { id: string; name: string; team: Team; color: string; kills: number; deaths: number; score: number }[];
+}
+
+export interface PlayerStats {
+  matches: number;
+  wins: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  captures: number;
+  medals: number;
+  xp: number;
+  level: number;
+  rank: string;
+  xpInLevel: number;
+  xpForNext: number;
+  winStreak: number;
+}
+
+export interface LobbyChatRequest {
+  text: string;
+  channel?: 'lobby' | 'team' | 'all';
+}

@@ -1,0 +1,494 @@
+import { useState, type CSSProperties, type FormEvent } from 'react';
+import {
+  Check,
+  CircleDot,
+  Crosshair,
+  Crown,
+  Flag,
+  Gamepad2,
+  Keyboard,
+  Mic,
+  Monitor,
+  RotateCcw,
+  Save,
+  Shuffle,
+  SlidersHorizontal,
+  Trophy,
+  Volume2,
+  Zap,
+} from 'lucide-react';
+import type { GameSettings, PlayerProfile, Quality, QueueUpdate } from '../../shared/types';
+import { DEFAULT_SETTINGS } from '../../shared/types';
+import {
+  ARMOR_COLORS,
+  EMBLEMS,
+  MODES,
+  PLAYLISTS,
+} from '../../shared/weapons';
+import type { CareerData, Progress } from './progression';
+import { getProgress } from './progression';
+import { EmblemBadge, Modal, ModeGlyph, RangeField, Toggle, formatClock } from './ui';
+
+// ---------- Profile editor ----------
+
+export function ProfileEditorModal({
+  profile,
+  career,
+  onSave,
+  onClose,
+}: {
+  profile: PlayerProfile;
+  career: CareerData;
+  onSave: (profile: PlayerProfile) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(profile.name);
+  const [color, setColor] = useState(profile.color);
+  const [emblem, setEmblem] = useState(profile.emblem);
+  const progress = getProgress(career.xp);
+  const cleanName = name.replace(/\s+/g, ' ').trim().slice(0, 16);
+  const valid = cleanName.length >= 1;
+
+  const randomize = () => {
+    setName(`RECRUIT-${Math.floor(1000 + Math.random() * 9000)}`);
+    setColor(ARMOR_COLORS[Math.floor(Math.random() * ARMOR_COLORS.length)]);
+    setEmblem(EMBLEMS[Math.floor(Math.random() * EMBLEMS.length)]);
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!valid) return;
+    onSave({ name: cleanName, color, emblem });
+  };
+
+  return (
+    <Modal title="Operator Profile" eyebrow="IDENTITY // ARMOR" onClose={onClose} size="md">
+      <form className="profile-editor" onSubmit={submit}>
+        <div className="profile-preview" style={{ '--profile-color': color } as CSSProperties}>
+          <div className="profile-preview-glow" />
+          <EmblemBadge emblem={emblem} color={color} size={72} />
+          <div className="profile-preview-copy">
+            <div className="eyebrow">ACTIVE OPERATOR</div>
+            <div className="profile-preview-name">{cleanName || 'UNNAMED'}</div>
+            <div className="profile-preview-rank">
+              {progress.rank} <span>·</span> LEVEL {progress.level}
+            </div>
+          </div>
+          <div className="profile-preview-xp">
+            <span>{progress.xpInLevel} / {progress.xpForNext} XP</span>
+            <div className="xp-track">
+              <div style={{ width: `${progress.percent}%` }} />
+            </div>
+          </div>
+        </div>
+
+        <label className="field">
+          <span className="field-label">
+            Callsign <em>{cleanName.length}/16</em>
+          </span>
+          <div className="input-with-action">
+            <input
+              className="text-input"
+              type="text"
+              value={name}
+              maxLength={16}
+              autoFocus
+              spellCheck={false}
+              placeholder="Enter callsign"
+              onChange={(e) => setName(e.target.value)}
+            />
+            <button type="button" className="btn btn-ghost btn-sm" onClick={randomize} title="Randomize profile">
+              <Shuffle size={15} /> Randomize
+            </button>
+          </div>
+          {!valid ? <span className="field-error">Enter at least one character.</span> : null}
+        </label>
+
+        <div className="field">
+          <span className="field-label">Armor Color</span>
+          <div className="swatch-grid">
+            {ARMOR_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                className={`swatch${color.toLowerCase() === c.toLowerCase() ? ' is-active' : ''}`}
+                style={{ '--swatch': c } as CSSProperties}
+                onClick={() => setColor(c)}
+                aria-label={`Armor color ${c}`}
+                aria-pressed={color.toLowerCase() === c.toLowerCase()}
+              >
+                {color.toLowerCase() === c.toLowerCase() ? <Check size={16} /> : null}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <span className="field-label">Emblem</span>
+          <div className="emblem-grid">
+            {EMBLEMS.map((e) => (
+              <button
+                key={e}
+                type="button"
+                className={`emblem-option${emblem === e ? ' is-active' : ''}`}
+                onClick={() => setEmblem(e)}
+                aria-pressed={emblem === e}
+                style={{ '--emblem-color': color } as CSSProperties}
+              >
+                {e}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="modal-actions">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={!valid}>
+            <Save size={16} /> Save Profile
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ---------- Settings ----------
+
+const CROSSHAIR_PRESETS = ['#7df9ff', '#ffffff', '#52ff8a', '#ffdd57', '#ff5d7e', '#c77dff'];
+const QUALITY_OPTIONS: { id: Quality; label: string }[] = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+];
+
+export function SettingsModal({
+  settings,
+  onChange,
+  onClose,
+}: {
+  settings: GameSettings;
+  onChange: (next: GameSettings) => void;
+  onClose: () => void;
+}) {
+  const set = <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => {
+    onChange({ ...settings, [key]: value });
+  };
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+  return (
+    <Modal
+      title="Settings"
+      eyebrow="SYSTEM CONFIGURATION"
+      onClose={onClose}
+      size="lg"
+      footer={
+        <>
+          <button type="button" className="btn btn-ghost" onClick={() => onChange({ ...DEFAULT_SETTINGS })}>
+            <RotateCcw size={15} /> Reset Defaults
+          </button>
+          <button type="button" className="btn btn-primary" onClick={onClose}>
+            <Check size={16} /> Done
+          </button>
+        </>
+      }
+    >
+      <div className="settings-layout">
+        <section className="settings-section">
+          <h3>
+            <Crosshair size={17} /> Gameplay
+          </h3>
+          <div className="settings-fields">
+            <RangeField
+              label="Look Sensitivity"
+              value={settings.sensitivity}
+              min={0.3}
+              max={2.5}
+              step={0.05}
+              display={settings.sensitivity.toFixed(2)}
+              onChange={(v) => set('sensitivity', v)}
+            />
+            <RangeField
+              label="Field of View"
+              value={settings.fov}
+              min={75}
+              max={110}
+              step={1}
+              display={`${settings.fov}°`}
+              onChange={(v) => set('fov', v)}
+            />
+            <Toggle checked={settings.invertY} onChange={(v) => set('invertY', v)} label="Invert Vertical Look" />
+            <Toggle checked={settings.showFps} onChange={(v) => set('showFps', v)} label="Show FPS Counter" />
+            <div className="field">
+              <span className="field-label">Crosshair Color</span>
+              <div className="crosshair-row">
+                {CROSSHAIR_PRESETS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`crosshair-swatch${settings.crosshairColor.toLowerCase() === c ? ' is-active' : ''}`}
+                    style={{ '--swatch': c } as CSSProperties}
+                    onClick={() => set('crosshairColor', c)}
+                    aria-label={`Crosshair color ${c}`}
+                  />
+                ))}
+                <label className="crosshair-custom" title="Custom color">
+                  <input
+                    type="color"
+                    value={settings.crosshairColor}
+                    onChange={(e) => set('crosshairColor', e.target.value)}
+                    aria-label="Custom crosshair color"
+                  />
+                  <span>Custom</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <h3>
+            <Volume2 size={17} /> Audio
+          </h3>
+          <div className="settings-fields">
+            <RangeField
+              label="Master Volume"
+              value={settings.masterVolume}
+              min={0}
+              max={1}
+              step={0.01}
+              display={pct(settings.masterVolume)}
+              onChange={(v) => set('masterVolume', v)}
+            />
+            <RangeField
+              label="Effects Volume"
+              value={settings.sfxVolume}
+              min={0}
+              max={1}
+              step={0.01}
+              display={pct(settings.sfxVolume)}
+              onChange={(v) => set('sfxVolume', v)}
+            />
+            <RangeField
+              label="Music Volume"
+              value={settings.musicVolume}
+              min={0}
+              max={1}
+              step={0.01}
+              display={pct(settings.musicVolume)}
+              onChange={(v) => set('musicVolume', v)}
+            />
+            <RangeField
+              label="Voice Chat Volume"
+              value={settings.voiceVolume}
+              min={0}
+              max={1}
+              step={0.01}
+              display={pct(settings.voiceVolume)}
+              onChange={(v) => set('voiceVolume', v)}
+            />
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <h3>
+            <Mic size={17} /> Voice
+          </h3>
+          <div className="settings-fields">
+            <Toggle
+              checked={settings.voiceEnabled}
+              onChange={(v) => set('voiceEnabled', v)}
+              label="Voice Chat Enabled"
+              hint="Allows the voice panel to use your microphone in lobbies and matches."
+            />
+            <Toggle
+              checked={settings.pushToTalk}
+              onChange={(v) => set('pushToTalk', v)}
+              label="Push-to-Talk"
+              hint="Hold V to transmit. When off, voice chat uses open mic."
+            />
+            <RangeField
+              label="Microphone Gain"
+              value={settings.micGain}
+              min={0}
+              max={2}
+              step={0.05}
+              display={pct(settings.micGain)}
+              onChange={(v) => set('micGain', v)}
+            />
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <h3>
+            <Monitor size={17} /> Video &amp; Accessibility
+          </h3>
+          <div className="settings-fields">
+            <div className="field">
+              <span className="field-label">Graphics Quality</span>
+              <div className="segmented">
+                {QUALITY_OPTIONS.map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    className={`segmented-btn${settings.quality === q.id ? ' is-active' : ''}`}
+                    onClick={() => set('quality', q.id)}
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Toggle
+              checked={settings.subtitles}
+              onChange={(v) => set('subtitles', v)}
+              label="Subtitles & Callouts"
+              hint="Show text descriptions for voice callouts and battle audio."
+            />
+          </div>
+        </section>
+      </div>
+      <p className="settings-note">Changes save automatically. Gameplay and video settings apply the next time you deploy.</p>
+    </Modal>
+  );
+}
+
+// ---------- How to play ----------
+
+const CONTROLS: [string, string][] = [
+  ['W A S D', 'Move'],
+  ['MOUSE', 'Aim'],
+  ['LEFT CLICK', 'Fire weapon'],
+  ['RIGHT CLICK', 'Zoom / scope'],
+  ['R', 'Reload'],
+  ['SPACE', 'Jump (boost in Raider)'],
+  ['C', 'Crouch'],
+  ['Q', 'Throw frag grenade'],
+  ['G', 'Throw plasma grenade'],
+  ['F', 'Melee strike'],
+  ['E', 'Enter / exit Raider vehicle'],
+  ['X', 'Deploy bubble shield'],
+  ['1 / 2 / WHEEL', 'Swap weapons'],
+  ['Z', 'Drop flag or skull'],
+  ['TAB', 'Scoreboard'],
+  ['V', 'Push-to-talk (hold)'],
+  ['ENTER / M', 'Voice / mute microphone'],
+  ['ESC', 'Pause / release cursor'],
+];
+
+const TIPS = [
+  'Your shield recharges after a few seconds without damage. Health does not recharge until you respawn.',
+  'Headshots deal bonus damage to health. Strip the shield first, then aim high.',
+  'Power weapons respawn on glowing pads. The Raider carries a twin cannon and can ram enemies.',
+  'Oddball carriers cannot fire. Protect your carrier and drop the skull with Z when in trouble.',
+  'In CTF, your own flag must be home before you can score a capture.',
+  'King of the Hill moves every 40 seconds. Control the marked zone to earn one point per second.',
+  'In Infection, any survivor who dies joins the infected. One survivor alive at time-out wins.',
+  'The bubble shield blocks gunfire and explosions for ten seconds. Step inside to reset the fight.',
+];
+
+export function HowToPlayModal({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="How to Play" eyebrow="FIELD MANUAL // BLACK UMBRA" onClose={onClose} size="lg">
+      <div className="howto-layout">
+        <section className="howto-section">
+          <h3>
+            <Keyboard size={17} /> Controls
+          </h3>
+          <div className="controls-grid">
+            {CONTROLS.map(([key, action]) => (
+              <div className="control-row" key={key}>
+                <kbd>{key}</kbd>
+                <span>{action}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <div className="howto-side">
+          <section className="howto-section">
+            <h3>
+              <Trophy size={17} /> Modes
+            </h3>
+            <div className="howto-modes">
+              {(Object.keys(MODES) as (keyof typeof MODES)[]).map((id) => (
+                <div className="howto-mode" key={id} style={{ '--mode-accent': MODES[id].accent } as CSSProperties}>
+                  <span className="howto-mode-icon">
+                    <ModeGlyph mode={id} size={18} />
+                  </span>
+                  <div>
+                    <b>{MODES[id].name}</b>
+                    <p>{MODES[id].description}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="howto-section">
+            <h3>
+              <Gamepad2 size={17} /> Field Tips
+            </h3>
+            <ul className="tips-list">
+              {TIPS.map((tip) => (
+                <li key={tip}>{tip}</li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------- Queue overlay ----------
+
+export function QueueOverlay({ queue, onCancel }: { queue: QueueUpdate; onCancel: () => void }) {
+  if (!queue.inQueue) return null;
+  const playlist = queue.playlist ? PLAYLISTS[queue.playlist] : null;
+  const mode = queue.mode ?? playlist?.modes[0] ?? null;
+  const accent = playlist?.accent ?? '#62e8ff';
+  return (
+    <div className="queue-overlay" role="dialog" aria-modal="true" aria-label="Matchmaking">
+      <div className="queue-card" style={{ '--queue-accent': accent } as CSSProperties}>
+        <div className="queue-scan" />
+        <div className="queue-radar" aria-hidden="true">
+          <div className="queue-radar-ring queue-radar-ring--a" />
+          <div className="queue-radar-ring queue-radar-ring--b" />
+          <div className="queue-radar-ring queue-radar-ring--c" />
+          <div className="queue-radar-sweep" />
+          <div className="queue-radar-core">
+            <span className="queue-radar-dot" />
+            <span className="queue-radar-dot queue-radar-dot--b" />
+            <span className="queue-radar-dot queue-radar-dot--c" />
+          </div>
+        </div>
+        <div className="eyebrow" style={{ color: accent }}>
+          MATCHMAKING // {playlist?.name.toUpperCase() ?? 'SEARCHING'}
+        </div>
+        <h2>SEARCHING FOR PLAYERS</h2>
+        <p className="queue-sub">
+          {mode ? `Operation: ${MODES[mode].name}` : 'Selecting operation'}
+          {queue.humans > 0 ? ` · ${queue.humans} operator${queue.humans === 1 ? '' : 's'} in queue` : ''}
+          {queue.etaSeconds !== null ? ` · Est. wait ${formatClock(queue.etaSeconds)}` : ''}
+        </p>
+        <div className="queue-points">
+          <span />
+          <span />
+          <span />
+        </div>
+        <p className="queue-note">Bots fill empty slots when the drop window opens. Stay on station.</p>
+        <button type="button" className="btn btn-ghost queue-cancel" onClick={onCancel}>
+          Cancel Search
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function useProgressLabel(career: CareerData): Progress {
+  return getProgress(career.xp);
+}
+
+export { CircleDot, Crown, Flag, Zap, SlidersHorizontal };
