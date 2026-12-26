@@ -15,6 +15,12 @@ BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more 
 
 The look and feel are an original take on modern tactical shooters. The game does not use Call of Duty names, logos, slogans, assets, maps or UI.
 
+## Play the new build
+
+Play the current build here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-a979-536a500ff778.freebuff.site/
+
+This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. To run the new build on your own computer, use the local steps below.
+
 ## Controls
 
 - `W A S D` — move. Hold forward on the ground while not aiming, firing, or reloading to build into a tactical sprint.
@@ -45,7 +51,7 @@ God mode is for the developer and is locked by a server-side key. Set a private 
 DEVELOPER_GOD_KEY="your-private-key" npm start
 ```
 
-1. Open http://127.0.0.1:3001 (or your server URL).
+1. Open `http://127.0.0.1:3001` (or your server URL).
 2. Open **Settings → Developer**.
 3. Enter the same private key and turn on **God Mode (testing only)**.
 
@@ -67,7 +73,7 @@ npm install
 npm run dev
 ```
 
-This starts the game server on port 3001 and the Vite client at http://127.0.0.1:5173. Open that URL in two browsers or tabs to play with a friend, or start a match with bots.
+This starts the game server on port 3001 and the Vite client at `http://127.0.0.1:5173`. Open that URL in two browsers or tabs to play with a friend, or start a match with bots.
 
 ## Run (production build)
 
@@ -76,7 +82,7 @@ npm run build
 npm start
 ```
 
-`npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on http://127.0.0.1:3001.
+`npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on `http://127.0.0.1:3001`.
 
 ## Test
 
