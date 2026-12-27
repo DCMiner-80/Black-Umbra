@@ -12,6 +12,13 @@
     "prestart": "node scripts/ensure-build.mjs",
     "start": "cross-env NODE_ENV=production tsx server/index.ts",
     "preview": "vite preview --host 127.0.0.1",
+    "tunnel:setup": "node scripts/tunnel-setup.mjs",
+    "tunnel:start": "node scripts/tunnel-run.mjs",
+    "tunnel:stay": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tunnel-stay.ps1",
+    "tunnel:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tunnel-stop.ps1",
+    "tunnel:watch": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tunnel-watch.ps1",
+    "tunnel:autostart": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tunnel-autostart.ps1",
+    "tunnel:autostart:off": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tunnel-autostart.ps1 -Uninstall",
     "test": "vitest run",
     "test:browser": "node scripts/browser-smoke.mjs",
     "typecheck": "tsc --noEmit"
