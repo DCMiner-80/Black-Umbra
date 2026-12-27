@@ -279,6 +279,8 @@ export class GameEngine {
     nearVehicleKind: null,
     vehicleKind: 'raider',
     vehicleSpeed: 0,
+    vehicleAltitude: 0,
+    vehicleVerticalSpeed: 0,
     vehicleBoost: 0,
     vehicleHealth: 0,
     vehicleMaxHealth: 280,
@@ -2688,6 +2690,8 @@ export class GameEngine {
     info.nearVehicleKind = nearVehicleKind;
     info.vehicleKind = veh ? veh.kind : 'raider';
     info.vehicleSpeed = veh?.speed ?? 0;
+    info.vehicleAltitude = veh?.y ?? 0;
+    info.vehicleVerticalSpeed = veh?.vy ?? 0;
     info.vehicleBoost = veh?.boost ?? 0;
     info.vehicleHealth = veh?.health ?? 0;
     info.vehicleMaxHealth = veh?.maxHealth ?? 280;

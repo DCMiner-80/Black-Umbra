@@ -58,7 +58,7 @@ describe('modern tactical HUD theme', () => {
       'medals', 'popups', 'crosshair', 'damageLayer', 'lockMsg', 'emblem', 'playerName', 'ping',
       'shieldFill', 'shieldNum', 'healthFill', 'healthNum', 'fragCount', 'plasmaCount', 'bubbleCount',
       'radar', 'lockedNote', 'weaponRole', 'weaponName', 'ammoCur', 'ammoMax', 'reloadFill', 'reloadLabel',
-      'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
+      'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehAlt', 'vehFlight', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
       'respawn', 'respawnKicker', 'respawnCount', 'respawnSub', 'scoreboard', 'controlsHint', 'fps', 'mutedTag',
       'fatalMsg', 'briefCode', 'briefMode', 'briefTitle', 'briefDesc', 'briefObjective', 'briefRoster',
     ];
@@ -69,7 +69,7 @@ describe('modern tactical HUD theme', () => {
     expect(hud).toMatch(/<kbd>G<\/kbd> PLASMA <b data-ref="plasmaCount">1<\/b>/);
     expect(hud).toMatch(/<kbd>RMB<\/kbd> FRAG<\/span><span><kbd>SHIFT<\/kbd>\/<kbd>MMB<\/kbd> ZOOM/);
     expect(hud).toMatch(/<kbd>RMB<\/kbd><span>Throw frag grenade<\/span>/);
-    expect(hud).toMatch(/<kbd>SHIFT \/ MMB<\/kbd><span>Zoom \/ aim down sights<\/span>/);
+    expect(hud).toMatch(/<kbd>SHIFT \/ MMB<\/kbd><span>Zoom \/ aim · Shift boosts Skybike only<\/span>/);
     expect(hud).toMatch(/const canZoomView = Boolean\([^\n]*info\.zoomed/);
     expect(hud).toMatch(/root\.classList\.toggle\('ads', Boolean\(canZoomView/);
     expect(hud).toContain('data-ref="weaponName">MK-4 CARBINE');

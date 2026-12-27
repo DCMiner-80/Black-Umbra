@@ -71,6 +71,10 @@ export interface HudLiveInfo {
   /** Type of the vehicle the local player is driving. */
   vehicleKind?: VehicleKind;
   vehicleSpeed: number;
+  /** Vehicle chassis height above the arena base in meters. */
+  vehicleAltitude: number;
+  /** Vehicle vertical speed in m/s; positive is rising. */
+  vehicleVerticalSpeed: number;
   vehicleBoost: number;
   vehicleHealth: number;
   vehicleMaxHealth: number;
@@ -182,6 +186,12 @@ const HUD_HTML = /* html */ `
     <div class="bu-vehicle-panel">
       <div class="bu-veh-title"><span class="bu-veh-name" data-ref="vehName">RAIDER</span> <span data-ref="vehClass">ALL-TERRAIN ASSAULT VEHICLE</span></div>
       <div class="bu-veh-speed"><b data-ref="vehSpeed">0</b><span>KM/H</span></div>
+      <div class="bu-veh-flight">
+        <span class="bu-veh-flight-label">ALT</span>
+        <b data-ref="vehAlt">0.0</b>
+        <span class="bu-veh-flight-unit">M</span>
+        <span class="bu-veh-flight-state" data-ref="vehFlight">HOVER</span>
+      </div>
       <div class="bu-veh-row"><span>HULL</span><div class="bu-veh-bar hull"><i data-ref="vehHullFill"></i></div><b data-ref="vehHullNum">280</b></div>
       <div class="bu-veh-row"><span>BOOST</span><div class="bu-veh-bar boost"><i data-ref="vehBoostFill"></i></div><b data-ref="vehBoostKey">SPACE</b></div>
       <div class="bu-veh-hint"><span data-ref="vehHintText"><kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT</span></div>
@@ -232,16 +242,16 @@ const HUD_HTML = /* html */ `
       <div class="bu-brief-controls">
         <div class="bu-brief-controls-title">FIELD CONTROLS</div>
         <div class="bu-ctl"><kbd>W A S D</kbd><span>Move · hold forward to tactical sprint</span></div>
-        <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim · steer the Raider while driving</span></div>
-        <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon</span></div>
+        <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim · steer vehicle while driving</span></div>
+        <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon · vehicle guns</span></div>
         <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade</span></div>
-        <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim down sights</span></div>
-        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / vehicle boost</span></div>
-        <div class="bu-ctl"><kbd>C</kbd><span>Crouch</span></div>
+        <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim · Shift boosts Skybike only</span></div>
+        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike / boost Raider</span></div>
+        <div class="bu-ctl"><kbd>C</kbd><span>Crouch / slide · descend Skybike</span></div>
         <div class="bu-ctl"><kbd>R</kbd><span>Reload</span></div>
         <div class="bu-ctl"><kbd>G / Q</kbd><span>Plasma / frag grenade</span></div>
         <div class="bu-ctl"><kbd>F</kbd><span>Melee strike</span></div>
-        <div class="bu-ctl"><kbd>E</kbd><span>Enter / exit Raider</span></div>
+        <div class="bu-ctl"><kbd>E</kbd><span>Enter / exit Raider or Skybike</span></div>
         <div class="bu-ctl"><kbd>X</kbd><span>Deploy bubble shield</span></div>
         <div class="bu-ctl"><kbd>1 / 2</kbd><span>Swap weapon</span></div>
         <div class="bu-ctl"><kbd>Z</kbd><span>Drop flag / skull</span></div>
@@ -367,6 +377,8 @@ export class Hud {
     reloadPct: -1,
     reloadTenths: -1,
     vehSpeed: -1,
+    vehAlt: -1,
+    vehFlight: '',
     vehHullPct: -1,
     vehHullNum: -1,
     vehHullLow: false,
@@ -466,7 +478,7 @@ export class Hud {
       'medals', 'popups', 'crosshair', 'damageLayer', 'lockMsg', 'emblem', 'playerName', 'ping',
       'shieldFill', 'shieldNum', 'healthFill', 'healthNum', 'fragCount', 'plasmaCount', 'bubbleCount',
       'radar', 'lockedNote', 'weaponRole', 'weaponName', 'ammoCur', 'ammoMax', 'reloadFill', 'reloadLabel',
-      'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
+      'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehAlt', 'vehFlight', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
       'respawn', 'respawnKicker', 'respawnCount', 'respawnSub', 'scoreboard', 'controlsHint', 'fps', 'mutedTag',
       'fatalMsg', 'briefCode', 'briefMode', 'briefTitle', 'briefDesc', 'briefObjective', 'briefRoster',
       'compassTrack', 'compassBearing', 'devBadge', 'vehiclePrompt',
@@ -1423,6 +1435,17 @@ export class Hud {
         if (speed !== c.vehSpeed) {
           c.vehSpeed = speed;
           this.refs.vehSpeed.textContent = String(speed);
+        }
+        const alt = Math.round(Math.max(0, info.vehicleAltitude) * 10) / 10;
+        if (alt !== c.vehAlt) {
+          c.vehAlt = alt;
+          this.refs.vehAlt.textContent = alt.toFixed(1);
+        }
+        const flight = info.vehicleVerticalSpeed > 0.6 ? 'CLIMB' : info.vehicleVerticalSpeed < -0.6 ? 'DESCEND' : 'HOVER';
+        if (flight !== c.vehFlight) {
+          c.vehFlight = flight;
+          this.refs.vehFlight.textContent = flight;
+          this.refs.vehFlight.dataset.state = flight.toLowerCase();
         }
         const hp = Math.max(0, Math.min(1, info.vehicleHealth / Math.max(1, info.vehicleMaxHealth)));
         const hpTenths = Math.round(hp * 1000) / 10;

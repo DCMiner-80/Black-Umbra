@@ -1,15 +1,15 @@
 # BLACK UMBRA
 
-BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more players. You play as a modern Special Forces operator on small 3D maps and fight with rifles, snipers, grenades, a Raider vehicle and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
+BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more players. You play as a modern Special Forces operator on 3D maps and fight with rifles, snipers, grenades, Raider and Skybike vehicles, and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
 
 ## Features
 
 - Original modern tactical style: tactical sprint with a weapon-lowered carry pose, compass HUD, restrained military color grade, and modern weapon models.
 - Modern weapon names: MK-4 Carbine, P9 Sidearm, M12 Breacher, SR-7 Longshot, LAW Launcher, Tactical Knife and Raider Twin Cannon.
-- Drivable Raider vehicle with mouse and keyboard steering, boost, cannon fire and hull damage.
+- Drivable Raider ground vehicle with mouse and keyboard steering, boost, cannon fire and hull damage, plus the flying Skybike with twin machine guns, hover flight and boost.
 - 5 game modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
-- 3 arenas (Umbra Basin, Citadel Nine, Frostline) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor.
+- 4 arenas (Umbra Basin, Citadel Nine, Frostline and Umbra Depths) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles.
 - 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available.
 - Theater mode that saves your matches and plays them back.
 - Server-verified Developer Mode for testing, locked by a private server key.
@@ -83,17 +83,17 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 ## Controls
 
 - `W A S D` — move. Hold forward on the ground while not aiming, firing, or reloading to build into a tactical sprint.
-- Mouse — aim. While driving the Raider, mouse X steers the vehicle and mouse Y keeps the camera pitch.
-- `Left click` — fire weapon. In the Raider, fires the twin cannon.
+- Mouse — aim. While driving the Raider or Skybike, mouse X steers the vehicle and mouse Y keeps the camera pitch.
+- `Left click` — fire weapon. In the Raider, fires the twin cannon. In the Skybike, fires the twin machine guns.
 - `Right click` — throw a frag grenade. You start with 5 frags, and each throw has a 650 ms cooldown.
-- `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights.
+- `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights on foot. `Shift` boosts the Skybike. `Shift` does not boost the Raider; the Raider boosts with `Space`.
 - `Q` — alternate frag grenade key.
 - `G` — throw a plasma grenade.
 - `R` — reload.
-- `Space` — jump on foot, or boost in the Raider.
-- `C` — crouch. Press it while moving to slide.
+- `Space` — jump on foot, ascend in the Skybike, or boost in the Raider.
+- `C` — crouch. Press it while moving to slide. Hold it in the Skybike to descend.
 - `F` — melee strike.
-- `E` — enter or exit the Raider vehicle.
+- `E` — enter or exit the Raider or Skybike vehicle.
 - `X` — deploy bubble shield.
 - `1` / `2` / mouse wheel — swap weapons.
 - `Z` — drop the flag or skull.
@@ -101,8 +101,11 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 - `M` — mute or unmute audio.
 - `Tab` — scoreboard.
 - `Esc` — pause or release the mouse.
+- Skybike HUD — shows an altitude readout in meters and a flight state: `HOVER`, `CLIMB`, or `DESCEND`.
 
 Raider driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the cannon, and `E` exits.
+
+Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires the twin machine guns, and `E` exits. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`.
 
 ## Developer Mode
 

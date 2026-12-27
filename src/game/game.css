@@ -1220,6 +1220,45 @@
 }
 .bu-veh-hint kbd { font-size: 9px; margin: 0 1px; }
 
+.bu-veh-flight {
+  display: none;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 4px;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(201, 194, 180, 0.82);
+}
+.bu-hud.skybike .bu-veh-flight { display: flex; }
+.bu-veh-flight-label { width: 42px; text-align: left; flex: 0 0 auto; }
+.bu-veh-flight b {
+  flex: 1 1 auto;
+  text-align: right;
+  font-size: 17px;
+  line-height: 1;
+  color: #ece6d8;
+  font-variant-numeric: tabular-nums;
+}
+.bu-veh-flight-unit { flex: 0 0 auto; color: rgba(201, 194, 180, 0.72); }
+.bu-veh-flight-state {
+  flex: 0 0 62px;
+  padding: 2px 5px;
+  text-align: center;
+  color: #ece6d8;
+  background: rgba(214, 179, 122, 0.12);
+  border: 1px solid rgba(214, 179, 122, 0.38);
+}
+.bu-veh-flight-state[data-state="climb"] {
+  color: #e6f1ee;
+  border-color: rgba(141, 180, 196, 0.62);
+}
+.bu-veh-flight-state[data-state="descend"] {
+  color: #f0dcb4;
+  border-color: rgba(214, 179, 122, 0.62);
+}
+
 /* ---------- Countdown / respawn ---------- */
 .bu-countdown {
   position: absolute;
