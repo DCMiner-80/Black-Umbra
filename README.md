@@ -20,7 +20,35 @@ The look and feel are an original take on modern tactical shooters. The game doe
 
 ## Play the new build
 
-Play the current build here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-a979-536a500ff778.freebuff.site/
+Public fixed link: https://black-umbra.dcminer80.dpdns.org/
+
+This link uses the Cloudflare named tunnel `black-umbra` on the domain `dcminer80.dpdns.org`. It works from any normal browser while the game server and tunnel are running on your Windows PC. It uses HTTPS and WSS, so voice chat and multiplayer work through the tunnel.
+
+Permanent background mode on Windows:
+
+The permanent public server runs from a stable folder on this PC: `C:\Users\Dcimi\Black-Umbra-Public`. That folder holds its own copy of the game server, game build, tunnel scripts, and tunnel client. It does not depend on a temporary Freebuff worktree. The Windows task **Black Umbra Tunnel** runs `scripts\tunnel-watch.vbs` from that folder at Windows logon and every minute. If the game server or tunnel stops, the task starts both again from the stable folder.
+
+Run these commands inside `C:\Users\Dcimi\Black-Umbra-Public` to control the permanent server:
+
+```bash
+npm run tunnel:stay          # start the hidden game server and tunnel from this folder
+npm run tunnel:stop          # stop both and pause autostart until the next tunnel:stay
+npm run tunnel:watch         # check once and restart both when they are down
+npm run tunnel:autostart     # point the Black Umbra Tunnel task at this folder
+npm run tunnel:autostart:off # remove the Windows task
+```
+
+Run `npm run tunnel:autostart` in the folder that should stay permanent. That folder gets the scheduled task, and its `.tools/watch.log` and `.tools/tunnel.log` hold the restart and tunnel logs. Tunnel scripts in a worktree or other folder control only that folder's copy, so do not start a second game server on port 3010 while the permanent server runs. To set up the link on a fresh copy, run `npm run tunnel:setup` once to sign in to Cloudflare, install packages, build the game, then run `npm run tunnel:stay`. This works while your Windows user is signed in, the computer is on, and the internet works.
+
+To publish newer game changes to the stable folder, run this in your game project folder:
+
+```bash
+npm run tunnel:publish
+```
+
+This command builds the game when needed, copies `dist/`, `server/`, and `shared/` into `C:\Users\Dcimi\Black-Umbra-Public`, stops the stable server and tunnel, starts them again from the stable folder, and checks the public link and built game file. Run it from the project folder, not from the stable folder.
+
+Play the current Freebuff preview here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-a979-536a500ff778.freebuff.site/
 
 This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. To run the new build on your own computer, use the local steps below.
 
@@ -211,3 +239,6 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 - **Black boxes appear when rockets or missiles hit:** update to the latest build and reload with `Ctrl+F5`. High-quality ambient occlusion now skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show bright explosions.
 - **Developer Mode stays locked:** check that the running server has `DEVELOPER_MODE_KEY` set or that `.env.local` contains `DEVELOPER_MODE_KEY=your-private-key`, then restart the server. Enter the same key in **Settings → Developer** with no extra spaces. The Freebuff preview stays locked until the project owner sets a key on its server.
 - **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.
+- **Public tunnel link does not load:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `.tools/watch.log` and `.tools/tunnel.log` there. The link only works while this PC is on, the user is signed in, and the internet works. If the domain sign-in expired, run `npm run tunnel:setup` again.
+- **New game changes do not show on the public link:** run `npm run tunnel:publish` in the project folder, then reload the page with `Ctrl+F5`. Check `.tools/watch.log` and `.tools/tunnel.log` in `C:\Users\Dcimi\Black-Umbra-Public`.
+- **Autostart task is missing:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:autostart` again. If Windows blocks it, run PowerShell as administrator.
