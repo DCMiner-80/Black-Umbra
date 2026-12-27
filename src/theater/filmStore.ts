@@ -17,7 +17,7 @@ const MAX_FRAMES = 6000;
 const MAX_EVENTS = 3000;
 
 const MODES: GameMode[] = ['slayer', 'oddball', 'ctf', 'koth', 'infection'];
-const THEMES: MapTheme[] = ['canyon', 'citadel', 'frost', 'forge'];
+const THEMES: MapTheme[] = ['canyon', 'citadel', 'frost', 'forge', 'desert', 'harbor'];
 const EVENT_TYPES: ReplayEvent['type'][] = ['kill', 'flag', 'ball', 'medal', 'announce'];
 const COLLIDER_STYLES: NonNullable<MapCollider['style']>[] = [
   'wall',

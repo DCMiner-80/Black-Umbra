@@ -228,7 +228,14 @@ export default function App() {
     if (status === 'connected') {
       const p = profileRef.current;
       const socket = socketRef.current;
-      socket?.send({ type: 'hello', name: p.name, color: p.color, emblem: p.emblem });
+      socket?.send({
+        type: 'hello',
+        name: p.name,
+        color: p.color,
+        emblem: p.emblem,
+        operator: p.operator,
+        primaryWeapon: p.primaryWeapon,
+      });
       const dev = settingsRef.current;
       if (dev.developerMode || dev.developerKey.trim().length > 0) {
         socket?.send({ type: 'setDevMode', enabled: dev.developerMode, key: dev.developerKey });

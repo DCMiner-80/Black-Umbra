@@ -17,14 +17,18 @@ import {
   Volume2,
   Zap,
 } from 'lucide-react';
-import type { GameSettings, PlayerProfile, Quality, QueueUpdate } from '../../shared/types';
+import type { GameSettings, OperatorClass, PickupWeaponId, PlayerProfile, Quality, QueueUpdate } from '../../shared/types';
 import { DEFAULT_SETTINGS } from '../../shared/types';
 import { TUNING_CONFIG } from '../../shared/tuning';
 import {
   ARMOR_COLORS,
   EMBLEMS,
+  LOADOUT_WEAPONS,
   MODES,
+  OPERATORS,
+  OPERATOR_CLASSES,
   PLAYLISTS,
+  WEAPONS,
 } from '../../shared/weapons';
 import type { CareerData, Progress } from './progression';
 import { getProgress } from './progression';
@@ -46,33 +50,38 @@ export function ProfileEditorModal({
   const [name, setName] = useState(profile.name);
   const [color, setColor] = useState(profile.color);
   const [emblem, setEmblem] = useState(profile.emblem);
+  const [operator, setOperator] = useState<OperatorClass>(profile.operator ?? 'assault');
+  const [primaryWeapon, setPrimaryWeapon] = useState<PickupWeaponId>(profile.primaryWeapon ?? 'pulse');
   const progress = getProgress(career.xp);
   const cleanName = name.replace(/\s+/g, ' ').trim().slice(0, 16);
   const valid = cleanName.length >= 1;
+  const activeOp = OPERATORS[operator];
 
   const randomize = () => {
     setName(`RECRUIT-${Math.floor(1000 + Math.random() * 9000)}`);
     setColor(ARMOR_COLORS[Math.floor(Math.random() * ARMOR_COLORS.length)]);
     setEmblem(EMBLEMS[Math.floor(Math.random() * EMBLEMS.length)]);
+    setOperator(OPERATOR_CLASSES[Math.floor(Math.random() * OPERATOR_CLASSES.length)]);
+    setPrimaryWeapon(LOADOUT_WEAPONS[Math.floor(Math.random() * LOADOUT_WEAPONS.length)]);
   };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!valid) return;
-    onSave({ name: cleanName, color, emblem });
+    onSave({ name: cleanName, color, emblem, operator, primaryWeapon });
   };
 
   return (
-    <Modal title="Operator Profile" eyebrow="IDENTITY // ARMOR" onClose={onClose} size="md">
+    <Modal title="Operator Profile" eyebrow="IDENTITY // KIT & LOADOUT" onClose={onClose} size="lg">
       <form className="profile-editor" onSubmit={submit}>
         <div className="profile-preview" style={{ '--profile-color': color } as CSSProperties}>
           <div className="profile-preview-glow" />
           <EmblemBadge emblem={emblem} color={color} size={72} />
           <div className="profile-preview-copy">
-            <div className="eyebrow">ACTIVE OPERATOR</div>
+            <div className="eyebrow">ACTIVE OPERATOR · {activeOp.name.toUpperCase()}</div>
             <div className="profile-preview-name">{cleanName || 'UNNAMED'}</div>
             <div className="profile-preview-rank">
-              {progress.rank} <span>·</span> LEVEL {progress.level}
+              {progress.rank} <span>·</span> LEVEL {progress.level} <span>·</span> {WEAPONS[primaryWeapon].name.toUpperCase()}
             </div>
           </div>
           <div className="profile-preview-xp">
@@ -104,6 +113,54 @@ export function ProfileEditorModal({
           </div>
           {!valid ? <span className="field-error">Enter at least one character.</span> : null}
         </label>
+
+        <div className="field">
+          <span className="field-label">Operator Class <em>{activeOp.role}</em></span>
+          <div className="operator-grid">
+            {OPERATOR_CLASSES.map((id) => {
+              const info = OPERATORS[id];
+              const active = operator === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`operator-card${active ? ' is-active' : ''}`}
+                  onClick={() => setOperator(id)}
+                  aria-pressed={active}
+                >
+                  <span className="operator-card-head">
+                    <strong>{info.name}</strong>
+                    <em>{info.callsign}</em>
+                  </span>
+                  <span className="operator-card-kit">{info.role}</span>
+                  <span className="operator-card-desc">{info.gearSummary}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="field">
+          <span className="field-label">Primary Loadout <em>{WEAPONS[primaryWeapon].role}</em></span>
+          <div className="loadout-grid">
+            {LOADOUT_WEAPONS.map((wid) => {
+              const w = WEAPONS[wid];
+              const active = primaryWeapon === wid;
+              return (
+                <button
+                  key={wid}
+                  type="button"
+                  className={`loadout-card${active ? ' is-active' : ''}`}
+                  onClick={() => setPrimaryWeapon(wid)}
+                  aria-pressed={active}
+                >
+                  <strong>{w.name}</strong>
+                  <span>{w.role} · {w.magazine} RDS</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         <div className="field">
           <span className="field-label">Armor Color</span>
@@ -406,19 +463,19 @@ export function SettingsModal({
 // ---------- How to play ----------
 
 const CONTROLS: [string, string][] = [
-  ['W A S D', 'Move (hold forward to tactical sprint)'],
-  ['MOUSE', 'Aim · steer a vehicle while driving'],
-  ['LEFT CLICK', 'Fire weapon · vehicle guns or seeking missiles'],
+  ['W A S D', 'Move (hold forward to tactical sprint) · drive tank hull'],
+  ['MOUSE', 'Aim · aim tank 120mm turret · steer Raider/Skybike/Gunship'],
+  ['LEFT CLICK', 'Fire weapon · 120mm cannon · 30mm chain gun & seeking missiles'],
   ['RIGHT CLICK', 'Throw frag grenade'],
   ['SHIFT / MIDDLE CLICK', 'Zoom / scope'],
   ['SHIFT (SKYBIKE)', 'Boost · Raider boosts with SPACE'],
   ['R', 'Reload'],
-  ['SPACE', 'Jump / ascend in Skybike (release to hold) / boost in Raider'],
-  ['C', 'Crouch / slide / descend in Skybike'],
+  ['SPACE', 'Jump / ascend in Skybike & Gunship / boost in Raider & Tank'],
+  ['C', 'Crouch / slide / descend in Skybike & Gunship'],
   ['G', 'Throw plasma grenade'],
   ['Q', 'Throw frag grenade (alternate)'],
   ['F', 'Melee strike'],
-  ['E', 'Enter / exit Raider or Skybike vehicle'],
+  ['E', 'Enter / exit Raider, Tank, Gunship, or Skybike'],
   ['X', 'Deploy bubble shield'],
   ['1 / 2 / WHEEL', 'Swap weapons'],
   ['Z', 'Drop flag or skull'],
@@ -431,8 +488,11 @@ const CONTROLS: [string, string][] = [
 const TIPS = [
   'Your shield recharges after a few seconds without damage. Health does not recharge until you respawn.',
   'Headshots deal bonus damage to health. Strip the shield first, then aim high.',
-  'Power weapons respawn on glowing pads. The Raider carries a twin cannon and can ram enemies.',
-  'The Skybike fires seeking dual missiles with unlimited ammo and automatic target lock; they launch one after another from alternating pods (left click). It holds altitude after takeoff: SPACE rises, C sinks, SHIFT boosts.',
+  'Customize your Operator Class (Vanguard, Spectre, Juggernaut, Ghost) and starting primary weapon in your Operator Profile.',
+  'The M1A-V Vanguard Tank features an independent 360° turret (aim with Mouse, drive hull with WASD) firing high-explosive 120mm shells.',
+  'The AH-9 Kestrel Attack Helicopter combines VTOL flight (SPACE rise, C descend, SHIFT boost) with a 30mm chin cannon and seeking missiles.',
+  'The Skybike fires seeking dual missiles with unlimited ammo and automatic target lock; SPACE rises, C sinks, SHIFT boosts.',
+  'Power weapons — including the M249-S Sawtooth LMG, M32-X 40mm Grenade Launcher, SR-7 Longshot, and LAW — spawn on tactical pads.',
   'Oddball carriers cannot fire. Protect your carrier and drop the skull with Z when in trouble.',
   'In CTF, your own flag must be home before you can score a capture.',
   'King of the Hill moves every 40 seconds. Control the marked zone to earn one point per second.',

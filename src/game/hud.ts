@@ -17,6 +17,8 @@ const HUD_INFECTION_COLORS: Record<Team, string> = { alpha: '#c9b486', bravo: '#
 const HUD_WEAPON_ACCENT = '#d6b37a';
 const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
 const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>E</kbd> EXIT';
+const TANK_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> DRIVE <kbd>A</kbd><kbd>D</kbd> TURN HULL <kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> 120MM CANNON <kbd>SPACE</kbd> OVERDRIVE <kbd>E</kbd> EXIT';
+const GUNSHIP_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THRUST <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> YAW <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> 30MM + ROCKETS <kbd>E</kbd> EXIT';
 const COMPASS_CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 const COMPASS_PX_PER_DEG = 4;
 const COMPASS_CENTER_PX = 190;
@@ -306,7 +308,9 @@ function weaponKillLabel(weapon: string): string {
     case 'fall': return 'MISADVENTURE';
     case 'infection': return 'INFECTION';
     case 'vehicle': return 'RAIDER';
-    case 'missile': return 'SKYBIKE MISSILE';
+    case 'missile': return 'SEEKER MISSILE';
+    case 'shell': return '120MM CANNON';
+    case 'grenade40': return '40MM GRENADE';
     case 'bubble': return 'BUBBLE';
     default: return weapon.toUpperCase();
   }
@@ -1485,21 +1489,33 @@ export class Hud {
           c.vehBoostPct = boostTenths;
           this.refs.vehBoostFill.style.width = `${boostTenths}%`;
         }
-        const vKind: VehicleKind = info.vehicleKind === 'skybike' ? 'skybike' : 'raider';
+        const vKind: VehicleKind =
+          info.vehicleKind === 'skybike' || info.vehicleKind === 'tank' || info.vehicleKind === 'gunship'
+            ? info.vehicleKind
+            : 'raider';
         const isBike = vKind === 'skybike';
+        const isTank = vKind === 'tank';
+        const isGunship = vKind === 'gunship';
+        const isAir = isBike || isGunship;
         if (vKind !== c.vehicleKind) {
           c.vehicleKind = vKind;
-          this.refs.vehName.textContent = isBike ? 'SKYBIKE' : 'RAIDER';
-          this.refs.vehClass.textContent = isBike ? 'GRAVITY MISSILE INTERCEPTOR' : 'ALL-TERRAIN ASSAULT VEHICLE';
-          this.refs.vehHintText.innerHTML = isBike ? SKYBIKE_HINT_HTML : RAIDER_HINT_HTML;
-          root.classList.toggle('skybike', isBike);
+          this.refs.vehName.textContent = isTank ? 'VANGUARD MBT' : isGunship ? 'KESTREL AH-9' : isBike ? 'SKYBIKE' : 'RAIDER';
+          this.refs.vehClass.textContent = isTank
+            ? 'MAIN BATTLE TANK · 120MM CANNON'
+            : isGunship
+              ? 'ATTACK HELICOPTER · 30MM + ROCKETS'
+              : isBike
+                ? 'GRAVITY MISSILE INTERCEPTOR'
+                : 'ALL-TERRAIN ASSAULT VEHICLE';
+          this.refs.vehHintText.innerHTML = isTank ? TANK_HINT_HTML : isGunship ? GUNSHIP_HINT_HTML : isBike ? SKYBIKE_HINT_HTML : RAIDER_HINT_HTML;
+          root.classList.toggle('skybike', isAir);
         }
-        const turbo = isBike && info.vehicleBoost > 0.15;
+        const turbo = isAir && info.vehicleBoost > 0.15;
         if (turbo !== c.turbo) {
           c.turbo = turbo;
           root.classList.toggle('turbo', turbo);
         }
-        const boostKey = isBike ? (turbo ? 'TURBO' : 'SHIFT') : 'SPACE';
+        const boostKey = isAir ? (turbo ? 'TURBO' : 'SHIFT') : 'SPACE';
         if (boostKey !== c.vehBoostKeyText) {
           c.vehBoostKeyText = boostKey;
           this.refs.vehBoostKey.textContent = boostKey;
@@ -1555,8 +1571,18 @@ export class Hud {
         c.crosshairOpacity = chOpacity;
         this.refs.crosshair.style.setProperty('--ch-opacity', chOpacity);
       }
-      const nearKind: VehicleKind = info.nearVehicleKind === 'skybike' ? 'skybike' : 'raider';
-      const enterText = nearKind === 'skybike' ? 'ENTER SKYBIKE' : 'ENTER RAIDER';
+      const nearKind: VehicleKind =
+        info.nearVehicleKind === 'skybike' || info.nearVehicleKind === 'tank' || info.nearVehicleKind === 'gunship'
+          ? info.nearVehicleKind
+          : 'raider';
+      const enterText =
+        nearKind === 'tank'
+          ? 'ENTER TANK'
+          : nearKind === 'gunship'
+            ? 'ENTER GUNSHIP'
+            : nearKind === 'skybike'
+              ? 'ENTER SKYBIKE'
+              : 'ENTER RAIDER';
       if (enterText !== c.enterVehicleText) {
         c.enterVehicleText = enterText;
         this.refs.enterVehicleText.textContent = enterText;

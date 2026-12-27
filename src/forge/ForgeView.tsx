@@ -107,6 +107,10 @@ const FORGE_SPAWNS: [number, number][] = [
 const PAD_ITEMS: PadMeta[] = [
   { item: 'pulse', label: WEAPONS.pulse.name, short: WEAPONS.pulse.shortName.toUpperCase(), glyph: 'MK', color: WEAPONS.pulse.color, kind: 'weapon' },
   { item: 'sidearm', label: WEAPONS.sidearm.name, short: WEAPONS.sidearm.shortName.toUpperCase(), glyph: 'P9', color: WEAPONS.sidearm.color, kind: 'weapon' },
+  { item: 'smg', label: WEAPONS.smg.name, short: WEAPONS.smg.shortName.toUpperCase(), glyph: 'MP7', color: WEAPONS.smg.color, kind: 'weapon' },
+  { item: 'dmr', label: WEAPONS.dmr.name, short: WEAPONS.dmr.shortName.toUpperCase(), glyph: 'EBR', color: WEAPONS.dmr.color, kind: 'weapon' },
+  { item: 'lmg', label: WEAPONS.lmg.name, short: WEAPONS.lmg.shortName.toUpperCase(), glyph: 'SAW', color: WEAPONS.lmg.color, kind: 'weapon' },
+  { item: 'gl', label: WEAPONS.gl.name, short: WEAPONS.gl.shortName.toUpperCase(), glyph: 'M32', color: WEAPONS.gl.color, kind: 'weapon' },
   { item: 'shotgun', label: WEAPONS.shotgun.name, short: WEAPONS.shotgun.shortName.toUpperCase(), glyph: 'M12', color: WEAPONS.shotgun.color, kind: 'weapon' },
   { item: 'sniper', label: WEAPONS.sniper.name, short: WEAPONS.sniper.shortName.toUpperCase(), glyph: 'SR7', color: WEAPONS.sniper.color, kind: 'weapon' },
   { item: 'rocket', label: WEAPONS.rocket.name, short: WEAPONS.rocket.shortName.toUpperCase(), glyph: 'LAW', color: WEAPONS.rocket.color, kind: 'weapon' },

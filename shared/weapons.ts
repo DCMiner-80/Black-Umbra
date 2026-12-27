@@ -3,6 +3,7 @@ import type {
   EquipmentId,
   GameMode,
   GrenadeId,
+  OperatorClass,
   PickupWeaponId,
   PlaylistId,
   RoomSettings,
@@ -115,6 +116,51 @@ export const SKYBIKE_MISSILE_CLOSE_LOCK_RANGE = 25;
 export const SKYBIKE_MISSILE_LIFETIME_MS = 5000;
 export const SKYBIKE_MISSILE_MUZZLE_SPACING = 0.5;
 export const SKYBIKE_MISSILE_ORIGIN_HEIGHT = 0.82;
+
+/** M1A-V Vanguard Main Battle Tank: heavy armored ground vehicle with 120mm cannon. */
+export const TANK_MAX_HEALTH = 520;
+export const TANK_SPEED = 11.5;
+export const TANK_BOOST_SPEED = 15.5;
+export const TANK_RADIUS = 1.65;
+export const TANK_COLLISION_HEIGHT = 2.55;
+export const TANK_ACCEL = 9.5;
+export const TANK_REVERSE_ACCEL = 8.5;
+export const TANK_BOOST_ACCEL = 13;
+export const TANK_BRAKE = 24;
+export const TANK_COAST_DRAG = 7.5;
+export const TANK_MAX_YAW_RATE = 1.25;
+export const TANK_SEAT_HEIGHT = 1.05;
+export const TANK_SHELL_FIRE_INTERVAL = 1.45;
+export const TANK_SHELL_SPEED = 58;
+export const TANK_SHELL_DAMAGE = 135;
+export const TANK_SHELL_SPLASH_RADIUS = 4.8;
+export const TANK_SHELL_LIFETIME_MS = 4000;
+
+/** AH-9 Kestrel Attack Gunship: VTOL helicopter with 30mm chain gun and rocket pods. */
+export const GUNSHIP_MAX_HEALTH = 310;
+export const GUNSHIP_SPEED = 17;
+export const GUNSHIP_BOOST_SPEED = 24;
+export const GUNSHIP_RADIUS = 1.4;
+export const GUNSHIP_COLLISION_HEIGHT = 2.35;
+export const GUNSHIP_HOVER_HEIGHT = 1.35;
+export const GUNSHIP_MAX_ALTITUDE = 38;
+export const GUNSHIP_ASCEND_SPEED = 9.0;
+export const GUNSHIP_DESCEND_SPEED = 9.5;
+export const GUNSHIP_VERTICAL_ACCEL = 20;
+export const GUNSHIP_ACCEL = 14;
+export const GUNSHIP_REVERSE_ACCEL = 11;
+export const GUNSHIP_BOOST_ACCEL = 20;
+export const GUNSHIP_BRAKE = 22;
+export const GUNSHIP_COAST_DRAG = 5.0;
+export const GUNSHIP_MAX_YAW_RATE = 1.9;
+export const GUNSHIP_SEAT_HEIGHT = 0.7;
+export const GUNSHIP_ENTER_VERTICAL_TOLERANCE = 2.4;
+export const GUNSHIP_CANNON_FIRE_INTERVAL = 0.145;
+export const GUNSHIP_CANNON_DAMAGE = 16;
+export const GUNSHIP_ROCKET_INTERVAL = 1.15;
+export const GUNSHIP_ROCKET_DAMAGE = 68;
+export const GUNSHIP_ROCKET_SPEED = 48;
+export const GUNSHIP_ROCKET_SPLASH_RADIUS = 3.8;
 
 export const TEAM_NAMES = {
   alpha: 'ALPHA',
@@ -314,10 +360,180 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     pickupAmmo: 0,
     hudMode: 'turret',
   },
+  smg: {
+    id: 'smg',
+    name: 'MP-7V Viper',
+    shortName: 'MP-7V',
+    role: 'Submachine Gun',
+    description: 'High-cadence personal defense weapon with integrated suppressor and fast handling in close quarters.',
+    damage: 9,
+    headshotMultiplier: 1.85,
+    pellets: 1,
+    fireRate: 11.5,
+    burst: 1,
+    magazine: 32,
+    reloadTime: 1.5,
+    range: 55,
+    spreadHip: 0.022,
+    spreadZoom: 0.008,
+    zoomFov: TUNING_CONFIG.weapons.smg.zoomFov,
+    projectileSpeed: 0,
+    explosionRadius: 0,
+    meleeRange: 2.7,
+    color: '#d6b684',
+    tracer: '#f2dcb4',
+    auto: true,
+    pickupAmmo: 32,
+    hudMode: 'auto',
+  },
+  dmr: {
+    id: 'dmr',
+    name: 'M14-EBR Marksman',
+    shortName: 'M14-EBR',
+    role: 'Designated Marksman',
+    description: '7.62mm semi-automatic battle rifle with 2.4x variable optic for crisp mid-to-long range precision.',
+    damage: 38,
+    headshotMultiplier: 2.3,
+    pellets: 1,
+    fireRate: 3.1,
+    burst: 1,
+    magazine: 16,
+    reloadTime: 2.1,
+    range: 130,
+    spreadHip: 0.024,
+    spreadZoom: 0.002,
+    zoomFov: TUNING_CONFIG.weapons.dmr.zoomFov,
+    projectileSpeed: 0,
+    explosionRadius: 0,
+    meleeRange: 2.7,
+    color: '#c4ced4',
+    tracer: '#e6eff5',
+    auto: false,
+    pickupAmmo: 16,
+    hudMode: 'auto',
+  },
+  lmg: {
+    id: 'lmg',
+    name: 'M249-S Sawtooth',
+    shortName: 'M249-S',
+    role: 'Light Machine Gun',
+    description: 'Belt-fed squad automatic weapon with a 75-round drum for sustained suppressive fire.',
+    damage: 15,
+    headshotMultiplier: 1.7,
+    pellets: 1,
+    fireRate: 8.8,
+    burst: 1,
+    magazine: 75,
+    reloadTime: 3.2,
+    range: 82,
+    spreadHip: 0.028,
+    spreadZoom: 0.009,
+    zoomFov: TUNING_CONFIG.weapons.lmg.zoomFov,
+    projectileSpeed: 0,
+    explosionRadius: 0,
+    meleeRange: 2.7,
+    color: '#d9b06c',
+    tracer: '#f8d89c',
+    auto: true,
+    pickupAmmo: 75,
+    hudMode: 'auto',
+  },
+  gl: {
+    id: 'gl',
+    name: 'M32-X Thumper',
+    shortName: 'M32-X',
+    role: 'Grenade Launcher',
+    description: 'Six-chamber rotary 40mm launcher firing arcing high-explosive shells over cover.',
+    damage: 82,
+    headshotMultiplier: 1,
+    pellets: 1,
+    fireRate: 1.35,
+    burst: 1,
+    magazine: 6,
+    reloadTime: 2.8,
+    range: 90,
+    spreadHip: 0.008,
+    spreadZoom: 0.002,
+    zoomFov: TUNING_CONFIG.weapons.gl.zoomFov,
+    projectileSpeed: 31,
+    explosionRadius: 4.2,
+    meleeRange: 2.7,
+    color: '#c79d66',
+    tracer: '#f0c48b',
+    auto: false,
+    pickupAmmo: 6,
+    hudMode: 'rocket',
+  },
 };
 
-export const PICKUP_WEAPONS: PickupWeaponId[] = ['pulse', 'sidearm', 'shotgun', 'sniper', 'rocket', 'voidblade'];
-export const LOADOUT_WEAPONS: PickupWeaponId[] = ['pulse', 'sidearm', 'shotgun', 'sniper', 'voidblade'];
+export const PICKUP_WEAPONS: PickupWeaponId[] = [
+  'pulse',
+  'sidearm',
+  'smg',
+  'dmr',
+  'lmg',
+  'gl',
+  'shotgun',
+  'sniper',
+  'rocket',
+  'voidblade',
+];
+export const LOADOUT_WEAPONS: PickupWeaponId[] = [
+  'pulse',
+  'smg',
+  'dmr',
+  'lmg',
+  'shotgun',
+  'sniper',
+  'sidearm',
+  'voidblade',
+];
+
+export interface OperatorDef {
+  id: OperatorClass;
+  name: string;
+  callsign: string;
+  role: string;
+  gearSummary: string;
+  accent: string;
+}
+
+export const OPERATOR_CLASSES: OperatorClass[] = ['assault', 'recon', 'heavy', 'breacher'];
+
+export const OPERATORS: Record<OperatorClass, OperatorDef> = {
+  assault: {
+    id: 'assault',
+    name: 'Vanguard',
+    callsign: 'ASSAULT',
+    role: 'Direct Action Rifleman',
+    gearSummary: 'FAST helmet, quad-tube panoramic NVGs, SAPI plate carrier & comms.',
+    accent: '#c9a46a',
+  },
+  recon: {
+    id: 'recon',
+    name: 'Spectre',
+    callsign: 'RECON',
+    role: 'Sniper / Forward Observer',
+    gearSummary: 'Scrim-hooded ghillie shroud, rangefinder rig & low-profile patrol pack.',
+    accent: '#7ea67a',
+  },
+  heavy: {
+    id: 'heavy',
+    name: 'Juggernaut',
+    callsign: 'HEAVY',
+    role: 'Armored Assault Gunner',
+    gearSummary: 'Altyn ballistic visor helmet, heavy pauldrons, collar armor & ammo rig.',
+    accent: '#9aa7b8',
+  },
+  breacher: {
+    id: 'breacher',
+    name: 'Ghost',
+    callsign: 'BREACHER',
+    role: 'CQB / CBRN Specialist',
+    gearSummary: 'Night-ops urban kit, twin-filter tactical respirator & breaching bandolier.',
+    accent: '#d28e64',
+  },
+};
 
 export const GRENADES: Record<GrenadeId, { name: string; fuseMs: number; radius: number; damage: number; color: string; speed: number }> = {
   frag: { name: 'Frag Grenade', fuseMs: 2000, radius: 4.8, damage: 105, color: '#ffb703', speed: 17 },

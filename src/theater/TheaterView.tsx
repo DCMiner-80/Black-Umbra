@@ -260,6 +260,8 @@ const FLOOR_PALETTE: Record<MapTheme, { a: string; b: string; grid: string; glow
   citadel: { a: '#121831', b: '#070914', grid: 'rgba(139, 125, 255, 0.12)', glow: 'rgba(139, 125, 255, 0.22)', border: 'rgba(150, 138, 255, 0.6)' },
   frost: { a: '#102936', b: '#061119', grid: 'rgba(130, 215, 245, 0.10)', glow: 'rgba(130, 215, 245, 0.17)', border: 'rgba(130, 215, 245, 0.55)' },
   forge: { a: '#1d1536', b: '#0b0718', grid: 'rgba(255, 200, 87, 0.10)', glow: 'rgba(255, 200, 87, 0.16)', border: 'rgba(255, 200, 87, 0.5)' },
+  desert: { a: '#272018', b: '#13100c', grid: 'rgba(214, 177, 116, 0.10)', glow: 'rgba(214, 177, 116, 0.18)', border: 'rgba(214, 177, 116, 0.55)' },
+  harbor: { a: '#141e26', b: '#091016', grid: 'rgba(127, 163, 184, 0.11)', glow: 'rgba(127, 163, 184, 0.18)', border: 'rgba(127, 163, 184, 0.55)' },
 };
 
 function colliderPalette(style: MapCollider['style'], theme: MapTheme): { fill: string; stroke: string; detail: string } {

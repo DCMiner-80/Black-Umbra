@@ -498,7 +498,7 @@ export class BallisticSystem {
     local: boolean,
   ): void {
     if (this.disposed) return;
-    if (weapon === 'voidblade' || weapon === 'rocket' || weapon === 'sniper') return;
+    if (weapon === 'voidblade' || weapon === 'rocket' || weapon === 'sniper' || weapon === 'gl') return;
     const wt = TUNING_CONFIG.weapons[weapon];
     const profile = getImpactProfile(weapon, targetIsPlayer);
     const speed = Math.max(40, wt?.tracerSpeed ?? 240);

@@ -830,6 +830,37 @@ export class SoundSystem {
         this.routeTone(dest, 'sine', 88, 44, 0.1, 0.18 * v);
         break;
       }
+      case 'smg': {
+        // MP-7V Viper: crisp suppressed PDW snap + tight subsonic bolt pop.
+        this.routeNoise(dest, 0.048, 0.28 * v, 'bandpass', 2400, 1150, 1.6);
+        this.routeTone(dest, 'triangle', 260, 115, 0.045, 0.14 * v);
+        if (!remote) this.routeTone(dest, 'square', 1600, 820, 0.018, 0.04 * v);
+        break;
+      }
+      case 'dmr': {
+        // M14-EBR Marksman: sharp 7.62mm supersonic crack + resonant punch.
+        this.routeNoise(dest, 0.16, 0.48 * v, 'highpass', 1100, 620, 0.9);
+        this.routeNoise(dest, 0.12, 0.36 * v, 'bandpass', 2400, 850, 1.1);
+        this.routeTone(dest, 'sawtooth', 390, 78, 0.11, 0.24 * v);
+        this.routeTone(dest, 'sine', 110, 44, 0.18, 0.32 * v);
+        break;
+      }
+      case 'lmg': {
+        // M249-S Sawtooth: heavy booming belt-fed thump + metallic action clack.
+        this.routeNoise(dest, 0.11, 0.44 * v, 'bandpass', 1400, 520, 0.95);
+        this.routeTone(dest, 'sawtooth', 180, 64, 0.095, 0.22 * v);
+        this.routeTone(dest, 'sine', 96, 42, 0.15, 0.28 * v);
+        if (!remote) this.routeNoise(dest, 0.032, 0.14 * v, 'highpass', 2600, 1900, 1.4, 0.012);
+        break;
+      }
+      case 'gl': {
+        // M32-X Thumper: unmistakable hollow pneumatic 40mm thoomp.
+        this.routeTone(dest, 'sine', 210, 62, 0.19, 0.42 * v);
+        this.routeTone(dest, 'triangle', 140, 48, 0.14, 0.24 * v);
+        this.routeNoise(dest, 0.13, 0.28 * v, 'bandpass', 580, 240, 2.2);
+        if (!remote) this.routeTone(dest, 'square', 340, 180, 0.035, 0.07 * v, 0.02);
+        break;
+      }
     }
   }
 
@@ -923,7 +954,7 @@ export class SoundSystem {
    * cues bypass wall occlusion but run through a low-pass set by whiz.lowpassHz.
    */
   bulletWhiz(origin: Vec3, dir: Vec3, weapon: WeaponId, local: boolean, nowMs: number): void {
-    if (local || weapon === 'rocket' || weapon === 'voidblade') return;
+    if (local || weapon === 'rocket' || weapon === 'voidblade' || weapon === 'gl') return;
     const ctx = this.ctx;
     if (!ctx || ctx.state === 'closed' || this.muted) return;
     if (!this.listenerReady) return;
@@ -1069,6 +1100,14 @@ export class SoundSystem {
     } else if (theme === 'frost') {
       this.noise(0.085, 0.085, 'highpass', 1500 * p, 900, 1.2);
       this.noise(0.06, 0.045, 'lowpass', 380, 200, 1);
+    } else if (theme === 'harbor') {
+      // Wet rain-slicked dock asphalt: crisp boot tap with faint water hiss.
+      this.noise(0.05, 0.072, 'bandpass', 1200 * p, 700, 1.8);
+      this.noise(0.04, 0.042, 'highpass', 2600 * p, 1800, 1.0);
+    } else if (theme === 'desert') {
+      // Gritty runway concrete and windblown sand crunch.
+      this.noise(0.068, 0.078, 'bandpass', 1350 * p, 620, 1.4);
+      this.noise(0.055, 0.055, 'lowpass', 460 * p, 190, 1.1);
     } else {
       this.noise(0.06, 0.075, 'lowpass', 420 * p, 170, 1.1);
       this.noise(0.03, 0.03, 'bandpass', 1600 * p, 1100, 2);

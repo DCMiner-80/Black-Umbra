@@ -1,6 +1,6 @@
-import type { ForgeDesign, GameSettings, PlayerProfile, Quality } from '../../shared/types';
+import type { ForgeDesign, GameSettings, OperatorClass, PickupWeaponId, PlayerProfile, Quality } from '../../shared/types';
 import { DEFAULT_SETTINGS } from '../../shared/types';
-import { ARMOR_COLORS, EMBLEMS } from '../../shared/weapons';
+import { ARMOR_COLORS, EMBLEMS, LOADOUT_WEAPONS, OPERATOR_CLASSES } from '../../shared/weapons';
 import { TUNING_CONFIG } from '../../shared/tuning';
 import type { CareerData } from './progression';
 import { EMPTY_CAREER } from './progression';
@@ -40,12 +40,26 @@ function clampNumber(value: unknown, min: number, max: number, fallback: number)
 
 // ---------- Profile ----------
 
+function sanitizeOperator(value: unknown, fallback: OperatorClass = 'assault'): OperatorClass {
+  return typeof value === 'string' && (OPERATOR_CLASSES as readonly string[]).includes(value)
+    ? (value as OperatorClass)
+    : fallback;
+}
+
+function sanitizePrimaryWeapon(value: unknown, fallback: PickupWeaponId = 'pulse'): PickupWeaponId {
+  return typeof value === 'string' && (LOADOUT_WEAPONS as readonly string[]).includes(value)
+    ? (value as PickupWeaponId)
+    : fallback;
+}
+
 export function generateDefaultProfile(): PlayerProfile {
   const digits = Math.floor(1000 + Math.random() * 9000);
   return {
     name: `RECRUIT-${digits}`,
     color: ARMOR_COLORS[0],
     emblem: EMBLEMS[0],
+    operator: 'assault',
+    primaryWeapon: 'pulse',
   };
 }
 
@@ -55,7 +69,9 @@ export function sanitizeProfile(input: unknown, fallback: PlayerProfile): Player
   const name = (rawName || fallback.name).slice(0, 16);
   const color = typeof raw.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.color) ? raw.color : fallback.color;
   const emblem = typeof raw.emblem === 'string' && raw.emblem.length > 0 && raw.emblem.length <= 4 ? raw.emblem : fallback.emblem;
-  return { name, color, emblem };
+  const operator = sanitizeOperator(raw.operator, fallback.operator ?? 'assault');
+  const primaryWeapon = sanitizePrimaryWeapon(raw.primaryWeapon, fallback.primaryWeapon ?? 'pulse');
+  return { name, color, emblem, operator, primaryWeapon };
 }
 
 export function loadProfile(): PlayerProfile {
@@ -68,6 +84,8 @@ export function loadProfile(): PlayerProfile {
     name: (rawName || fallback.name).slice(0, 16),
     color: typeof stored.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(stored.color) ? stored.color : fallback.color,
     emblem: typeof stored.emblem === 'string' && stored.emblem.length > 0 && stored.emblem.length <= 4 ? stored.emblem : fallback.emblem,
+    operator: sanitizeOperator(stored.operator, fallback.operator ?? 'assault'),
+    primaryWeapon: sanitizePrimaryWeapon(stored.primaryWeapon, fallback.primaryWeapon ?? 'pulse'),
   };
 }
 

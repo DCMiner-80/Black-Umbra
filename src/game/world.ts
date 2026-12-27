@@ -143,6 +143,46 @@ const THEME_CONFIG: Record<MapTheme, ThemeConfig> = {
     farRockTint: '#c1bcb4',
     accent: '#c79c5e',
   },
+  desert: {
+    fogColor: '#c7ae8b',
+    fogDensity: 0.0026,
+    skyTop: '#254c77',
+    skyHorizon: '#dcc095',
+    sunColor: '#ffe7be',
+    cloudColor: '#b5a48e',
+    cloudLit: '#f7e5c6',
+    cloudAmount: 0.44,
+    storminess: 0.08,
+    starAmount: 0,
+    auroraAmount: 0,
+    sunDir: [-0.36, 0.42, -0.83],
+    sunLight: { color: '#ffe1b0', intensity: 3.35, pos: [-38, 52, -72] },
+    hemi: { sky: '#9ec0db', ground: '#806a4e', intensity: 0.92 },
+    fill: { color: '#b59976', intensity: 0.48, pos: [44, 24, 48] },
+    metal: { dark: '#6d6558', mid: '#a89f8d', light: '#ddd5c5', warm: '#dfb272' },
+    farRockTint: '#ccb494',
+    accent: '#c9a05d',
+  },
+  harbor: {
+    fogColor: '#566470',
+    fogDensity: 0.0033,
+    skyTop: '#22303d',
+    skyHorizon: '#7c8e9c',
+    sunColor: '#e2ecf5',
+    cloudColor: '#485662',
+    cloudLit: '#b6c5d1',
+    cloudAmount: 0.82,
+    storminess: 0.34,
+    starAmount: 0,
+    auroraAmount: 0,
+    sunDir: [0.38, 0.36, -0.85],
+    sunLight: { color: '#dce8f2', intensity: 2.4, pos: [36, 44, -58] },
+    hemi: { sky: '#94a9b8', ground: '#2a333c', intensity: 0.9 },
+    fill: { color: '#c49866', intensity: 0.46, pos: [-38, 22, 34] },
+    metal: { dark: '#485460', mid: '#808f9c', light: '#c3ced6', warm: '#d8a666' },
+    farRockTint: '#7a8a96',
+    accent: '#c4985a',
+  },
 };
 
 interface TexMatOpts {
@@ -210,6 +250,10 @@ export class World {
   private hemi!: THREE.HemisphereLight;
   private sun!: THREE.DirectionalLight;
   private cascadeLight: THREE.DirectionalLight | null = null;
+  private cascadeOffsetX = 0;
+  private cascadeOffsetY = 40;
+  private cascadeOffsetZ = 0;
+  private cascadeSnap = 0.5;
   private bounceLight!: THREE.DirectionalLight;
   private fill!: THREE.DirectionalLight;
   private scene: THREE.Scene;
@@ -429,11 +473,11 @@ export class World {
   private get groundMat(): THREE.MeshStandardMaterial {
     return this.texMat('ground', this.theme === 'frost' ? 'snow' : 'ground', {
       color: '#ffffff',
-      roughness: 0.93,
-      metalness: this.theme === 'citadel' || this.theme === 'forge' ? 0.3 : 0.04,
+      roughness: this.theme === 'harbor' ? 0.78 : 0.93,
+      metalness: this.theme === 'citadel' || this.theme === 'forge' ? 0.3 : this.theme === 'harbor' ? 0.14 : 0.04,
       bumpScale: 1.5,
       vertexColors: true,
-      envMapIntensity: 0.4,
+      envMapIntensity: this.theme === 'harbor' ? 0.85 : 0.45,
     });
   }
   private get rockMat(): THREE.MeshStandardMaterial {
@@ -649,9 +693,9 @@ export class World {
   }
   /** Heavy structural deck material for elevated platforms (theme aware). */
   private get structureDeckMat(): THREE.MeshStandardMaterial {
-    if (this.theme === 'canyon') {
+    if (this.theme === 'canyon' || this.theme === 'desert') {
       return this.texMat('struct:deck', 'stone', {
-        color: '#d4cbbd',
+        color: this.theme === 'desert' ? '#d8ccb6' : '#d4cbbd',
         roughness: 0.84,
         metalness: 0.1,
         bumpScale: 1.05,
@@ -678,7 +722,16 @@ export class World {
 
   /** Thick concrete/steel mass for tunnel walls and ceilings (theme aware). */
   private get tunnelMassMat(): THREE.MeshStandardMaterial {
-    if (this.theme === 'canyon') return this.stoneDark;
+    if (this.theme === 'canyon' || this.theme === 'desert') return this.stoneDark;
+    if (this.theme === 'harbor') {
+      return this.texMat('struct:tunnel', 'stone', {
+        color: '#737d87',
+        roughness: 0.82,
+        metalness: 0.18,
+        bumpScale: 1.0,
+        envMapIntensity: 0.55,
+      });
+    }
     if (this.theme === 'frost') {
       return this.texMat('struct:tunnel', 'metal', {
         color: '#66798a',
@@ -1513,13 +1566,17 @@ export class World {
 
     if (profile.cascadeShadows) {
       const near = new THREE.DirectionalLight(new THREE.Color(c.sunLight.color), this.baseCascadeIntensity);
-      near.position.set(c.sunLight.pos[0] * 0.8, c.sunLight.pos[1] * 0.9, c.sunLight.pos[2] * 0.8);
+      this.cascadeOffsetX = c.sunLight.pos[0] * 0.72;
+      this.cascadeOffsetY = c.sunLight.pos[1] * 0.85;
+      this.cascadeOffsetZ = c.sunLight.pos[2] * 0.72;
+      near.position.set(this.cascadeOffsetX, this.cascadeOffsetY, this.cascadeOffsetZ);
       near.target.position.set(0, 0, 0);
       near.castShadow = true;
-      const nearSize = Math.max(512, Math.round(qualityShadowSize('high') * 0.5));
+      const nearSize = Math.max(1024, qualityShadowSize('high'));
       near.shadow.mapSize.set(nearSize, nearSize);
       const ncam = near.shadow.camera;
-      const nExt = Math.min(34, this.map.halfSize * 0.72);
+      const nExt = Math.min(28, this.map.halfSize * 0.65);
+      this.cascadeSnap = Math.max(0.25, (nExt * 2) / 64);
       ncam.near = 6;
       ncam.far = 200;
       ncam.left = -nExt;
@@ -1548,6 +1605,24 @@ export class World {
     this.root.add(this.fill);
   }
 
+  /**
+   * Keeps the SkyDome centered horizontally on the camera and moves the high-resolution
+   * near shadow cascade to follow the active camera, snapping to world texel increments
+   * so shadow edges never shimmer. Zero allocations.
+   */
+  updateCascadeShadow(cx: number, cz: number): void {
+    this.sky.mesh.position.set(cx, 0, cz);
+    const near = this.cascadeLight;
+    if (!near) return;
+    const snap = this.cascadeSnap;
+    const sx = Math.round(cx / snap) * snap;
+    const sz = Math.round(cz / snap) * snap;
+    if (near.target.position.x === sx && near.target.position.z === sz) return;
+    near.target.position.set(sx, 0, sz);
+    near.position.set(sx + this.cascadeOffsetX, this.cascadeOffsetY, sz + this.cascadeOffsetZ);
+    near.target.updateMatrixWorld();
+  }
+
   // -------------------------------------------------------------------------
   // Ground
   // -------------------------------------------------------------------------
@@ -1561,13 +1636,21 @@ export class World {
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
     const flatR = this.map.halfSize + 6;
+    const hs = this.map.halfSize;
     const seed = strSeed(this.map.id + ':terrain');
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const yLocal = pos.getY(i);
       const r = Math.hypot(x, yLocal);
       let elev = 0;
-      if (r > flatR) {
+      if (this.theme === 'harbor') {
+        // Concrete dockyard pier stays dead-flat inside the seawall, then drops into deep harbor water.
+        const maxAxis = Math.max(Math.abs(x), Math.abs(yLocal));
+        if (maxAxis > hs + 5) {
+          const drop = smoothstep(hs + 5, hs + 11, maxAxis);
+          elev = -4.2 * drop;
+        }
+      } else if (r > flatR) {
         const d = smoothstep(flatR, flatR + 28, r);
         const n = fbm2(x * 0.036 + 3.1, yLocal * 0.036 - 1.7, seed, 3);
         const n2 = fbm2(x * 0.09 - 4.2, yLocal * 0.09 + 2.6, seed + 7, 2);
@@ -1603,21 +1686,21 @@ export class World {
   }
 
   private buildPuddles(): void {
-    if (this.theme === 'forge' || this.isLow) return;
+    if (this.theme === 'forge' || this.theme === 'desert' || this.isLow) return;
     const rng = mulberry(strSeed(this.map.id + ':puddles'));
     const mat = this.cached(
       'puddle',
       () =>
         new THREE.MeshPhysicalMaterial({
-          color: this.theme === 'frost' ? '#16283a' : '#0b1117',
-          roughness: 0.07,
-          metalness: 0.42,
+          color: this.theme === 'frost' ? '#16283a' : this.theme === 'harbor' ? '#0d151d' : '#0b1117',
+          roughness: 0.05,
+          metalness: 0.45,
           clearcoat: 1,
-          clearcoatRoughness: 0.06,
+          clearcoatRoughness: 0.04,
           transparent: true,
-          opacity: 0.56,
+          opacity: this.theme === 'harbor' ? 0.64 : 0.56,
           depthWrite: false,
-          envMapIntensity: 1.6,
+          envMapIntensity: this.theme === 'harbor' ? 1.9 : 1.6,
         }),
     );
     const geo = new THREE.CircleGeometry(1, 22);
@@ -2050,6 +2133,7 @@ export class World {
     const cast = !low;
 
     this.addBox(g, w, h, d, this.crateMat, 0, 0, 0, { tile: 3.0, cast, receive: true });
+    // Heavy ISO top and bottom steel header rails.
     this.addBox(g, w + 0.1, 0.14, d + 0.1, this.metalMid, 0, h / 2 - 0.04, 0, { tile: 2.6, cast });
     this.addBox(g, w + 0.08, 0.18, d + 0.08, this.metalDark, 0, -h / 2 + 0.09, 0, { tile: 2.6, receive: true });
 
@@ -2060,47 +2144,54 @@ export class World {
       return;
     }
 
-    // Corner castings (small trims do not need their own shadow caster work).
+    // ISO corner posts and twist-lock castings.
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        this.addBox(g, 0.17, h * 0.97, 0.17, this.metalLight, sx * (w / 2 - 0.04), 0, sz * (d / 2 - 0.04), {
+        this.addBox(g, 0.19, h * 0.98, 0.19, this.metalLight, sx * (w / 2 - 0.04), 0, sz * (d / 2 - 0.04), {
           tile: 1.6,
+        });
+        this.addBox(g, 0.24, 0.22, 0.24, this.metalDark, sx * (w / 2 - 0.02), h / 2 - 0.06, sz * (d / 2 - 0.02), {
+          unit: true,
         });
       }
     }
-    // Wrap-around ribs.
-    this.addBox(g, w + 0.05, 0.07, d + 0.05, this.metalDark, 0, h * 0.22, 0, { tile: 2.4 });
-    this.addBox(g, w + 0.05, 0.07, d + 0.05, this.metalDark, 0, -h * 0.22, 0, { tile: 2.4 });
+    // Structural wrap-around steel stiffeners.
+    this.addBox(g, w + 0.05, 0.07, d + 0.05, this.metalDark, 0, h * 0.24, 0, { tile: 2.4 });
+    this.addBox(g, w + 0.05, 0.07, d + 0.05, this.metalDark, 0, -h * 0.24, 0, { tile: 2.4 });
 
-    // Hazard plates + status LEDs on the long faces.
+    // Subtle cargo hazard placards + steel header bars (no sci-fi glowing strips).
     if (longX) {
       for (const sz of [-1, 1]) {
-        this.addBox(g, w * 0.44, h * 0.11, 0.05, this.hazardMat, 0, h * 0.04, sz * (d / 2 + 0.028), { unit: true });
-        this.addBox(g, w * 0.28, 0.07, 0.06, this.accentMat, 0, h * 0.3, sz * (d / 2 + 0.028), { unit: true });
+        this.addBox(g, w * 0.38, h * 0.1, 0.045, this.hazardMat, 0, h * 0.04, sz * (d / 2 + 0.024), { unit: true });
+        this.addBox(g, w * 0.26, 0.06, 0.045, this.metalLight, 0, h * 0.32, sz * (d / 2 + 0.024), { unit: true });
+      }
+      // Twin vertical container door locking rods on short end faces.
+      for (const sx of [-1, 1]) {
+        for (const rodZ of [-d * 0.18, d * 0.18]) {
+          this.addBox(g, 0.05, h * 0.84, 0.05, this.metalLight, sx * (w / 2 + 0.03), 0, rodZ, { unit: true });
+        }
       }
     } else {
       for (const sx of [-1, 1]) {
-        this.addBox(g, 0.05, h * 0.11, d * 0.44, this.hazardMat, sx * (w / 2 + 0.028), h * 0.04, 0, { unit: true });
-        this.addBox(g, 0.06, 0.07, d * 0.28, this.accentMat, sx * (w / 2 + 0.028), h * 0.3, 0, { unit: true });
+        this.addBox(g, 0.045, h * 0.1, d * 0.38, this.hazardMat, sx * (w / 2 + 0.024), h * 0.04, 0, { unit: true });
+        this.addBox(g, 0.045, 0.06, d * 0.26, this.metalLight, sx * (w / 2 + 0.024), h * 0.32, 0, { unit: true });
       }
-    }
-
-    // Door latches.
-    if (longX) {
-      for (const sx of [-1, 1]) {
-        this.addBox(g, 0.16, 0.34, 0.06, this.metalLight, sx * w * 0.2, -h * 0.14, d / 2 + 0.035, { unit: true });
-      }
-    } else {
       for (const sz of [-1, 1]) {
-        this.addBox(g, 0.06, 0.34, 0.16, this.metalLight, w / 2 + 0.035, -h * 0.14, sz * d * 0.2, { unit: true });
+        for (const rodX of [-w * 0.18, w * 0.18]) {
+          this.addBox(g, 0.05, h * 0.84, 0.05, this.metalLight, rodX, 0, sz * (d / 2 + 0.03), { unit: true });
+        }
       }
     }
 
-    // Rooftop vents.
-    const vents = this.quality === 'high' ? 3 : 2;
-    for (let i = 0; i < vents; i++) {
-      const vx = (i - (vents - 1) / 2) * Math.min(0.9, w * 0.24);
-      this.addBox(g, 0.32, 0.08, Math.min(0.9, d * 0.3), this.darkMat, vx, h / 2 + 0.12, 0, { unit: true });
+    // Forklift pockets along base + rooftop steel ribs.
+    const ribs = this.quality === 'high' ? 4 : 2;
+    for (let i = 0; i < ribs; i++) {
+      const t = (i - (ribs - 1) / 2) / Math.max(1, ribs - 1);
+      if (longX) {
+        this.addBox(g, 0.18, 0.06, d * 0.84, this.metalDark, t * w * 0.65, h / 2 + 0.09, 0, { unit: true });
+      } else {
+        this.addBox(g, w * 0.84, 0.06, 0.18, this.metalDark, 0, h / 2 + 0.09, t * d * 0.65, { unit: true });
+      }
     }
   }
 
@@ -2111,51 +2202,68 @@ export class World {
     const low = this.isLow;
     const cast = !low;
     const longX = w >= d;
+    const concreteTheme = this.theme === 'desert' || this.theme === 'harbor' || this.theme === 'canyon';
+    const bodyMat = concreteTheme ? (cover ? this.stoneDark : this.stoneMat) : (cover ? this.metalDark : this.metalMid);
+    const baseMat = concreteTheme ? this.stoneDark : this.metalDark;
+    const capMat = concreteTheme ? this.stoneMat : this.metalLight;
 
-    this.addBox(g, w, h, d, cover ? this.metalDark : this.metalMid, 0, 0, 0, { tile: 2.6, cast, receive: true });
-    this.addBox(g, w + 0.1, 0.32, d + 0.1, this.metalDark, 0, -h / 2 + 0.16, 0, { tile: 2.6, receive: true });
-    this.addBox(g, w + 0.16, 0.16, d + 0.16, this.metalLight, 0, h / 2 - 0.03, 0, { tile: 2.4, cast });
+    // Tapered military blast-wall / Jersey barrier silhouette: heavy base footing, reinforced concrete body, beveled cap.
+    this.addBox(g, w, h, d, bodyMat, 0, 0, 0, { tile: 2.6, cast, receive: true });
+    this.addBox(g, w + 0.24, Math.min(0.46, h * 0.2), d + 0.24, baseMat, 0, -h / 2 + Math.min(0.23, h * 0.1), 0, {
+      tile: 2.6,
+      receive: true,
+    });
+    this.addBox(g, w + 0.12, 0.16, d + 0.12, capMat, 0, h / 2 - 0.04, 0, { tile: 2.4, cast });
 
-    const stripMat = cover ? this.hazardMat : this.accentMat;
+    const stripMat = cover ? this.hazardMat : this.metalDark;
     if (low) {
-      if (longX) this.addBox(g, w * 0.62, 0.11, 0.06, stripMat, 0, h * 0.16, d / 2 + 0.03, { unit: true });
-      else this.addBox(g, 0.06, 0.11, d * 0.62, stripMat, w / 2 + 0.03, h * 0.16, 0, { unit: true });
+      if (longX) this.addBox(g, w * 0.56, 0.1, 0.05, stripMat, 0, h * 0.16, d / 2 + 0.03, { unit: true });
+      else this.addBox(g, 0.05, 0.1, d * 0.56, stripMat, w / 2 + 0.03, h * 0.16, 0, { unit: true });
       return;
     }
 
-    this.addBox(g, w + 0.05, 0.07, d + 0.05, this.darkMat, 0, h / 2 - 0.2, 0, { tile: 2.4 });
+    // Shadow-reveal groove beneath coping cap.
+    this.addBox(g, w + 0.04, 0.06, d + 0.04, this.darkMat, 0, h / 2 - 0.18, 0, { tile: 2.4 });
 
-    // End pillars wrapping the short faces.
+    // Concrete buttress pilasters at ends and center seam.
     if (longX) {
       for (const sx of [-1, 1]) {
-        this.addBox(g, 0.22, h * 0.9, d + 0.08, this.metalLight, sx * (w / 2 - 0.05), 0, 0, { tile: 2.2, cast: true });
+        this.addBox(g, 0.28, h * 0.92, d + 0.12, this.metalMid, sx * (w / 2 - 0.08), 0, 0, { tile: 2.2, cast: true });
+      }
+      if (w >= 5) {
+        this.addBox(g, 0.14, h * 0.88, d + 0.08, this.metalDark, 0, 0, 0, { unit: true });
       }
     } else {
       for (const sz of [-1, 1]) {
-        this.addBox(g, w + 0.08, h * 0.9, 0.22, this.metalLight, 0, 0, sz * (d / 2 - 0.05), { tile: 2.2, cast: true });
+        this.addBox(g, w + 0.12, h * 0.92, 0.28, this.metalMid, 0, 0, sz * (d / 2 - 0.08), { tile: 2.2, cast: true });
+      }
+      if (d >= 5) {
+        this.addBox(g, w + 0.08, h * 0.88, 0.14, this.metalDark, 0, 0, 0, { unit: true });
       }
     }
 
-    const stripY = cover ? h * 0.08 : h * 0.14;
-    const subMat = cover ? this.darkMat : this.accentSoftMat;
+    // Reflective tactical hazard markers and steel tie-plate brackets.
+    const stripY = cover ? h * 0.1 : h * 0.18;
     if (longX) {
       for (const sz of [-1, 1]) {
-        this.addBox(g, w * 0.62, 0.11, 0.055, stripMat, 0, stripY, sz * (d / 2 + 0.028), { unit: true });
-        this.addBox(g, w * 0.3, 0.06, 0.05, subMat, 0, h * 0.28, sz * (d / 2 + 0.028), { unit: true });
+        this.addBox(g, w * 0.52, 0.1, 0.05, stripMat, 0, stripY, sz * (d / 2 + 0.025), { unit: true });
+        this.addBox(g, 0.24, 0.2, 0.05, this.metalLight, -w * 0.28, -h * 0.12, sz * (d / 2 + 0.025), { unit: true });
+        this.addBox(g, 0.24, 0.2, 0.05, this.metalLight, w * 0.28, -h * 0.12, sz * (d / 2 + 0.025), { unit: true });
       }
     } else {
       for (const sx of [-1, 1]) {
-        this.addBox(g, 0.055, 0.11, d * 0.62, stripMat, sx * (w / 2 + 0.028), stripY, 0, { unit: true });
-        this.addBox(g, 0.05, 0.06, d * 0.3, subMat, sx * (w / 2 + 0.028), h * 0.28, 0, { unit: true });
+        this.addBox(g, 0.05, 0.1, d * 0.52, stripMat, sx * (w / 2 + 0.025), stripY, 0, { unit: true });
+        this.addBox(g, 0.05, 0.2, 0.24, this.metalLight, sx * (w / 2 + 0.025), -h * 0.12, -d * 0.28, { unit: true });
+        this.addBox(g, 0.05, 0.2, 0.24, this.metalLight, sx * (w / 2 + 0.025), -h * 0.12, d * 0.28, { unit: true });
       }
     }
 
-    // Hazard chevrons on cover tops.
+    // Painted warning chevrons on low cover tops.
     if (cover) {
       const n = 3;
       for (let i = 0; i < n; i++) {
         const off = (i - (n - 1) / 2) * 0.52;
-        this.addBox(g, 0.62, 0.045, 0.16, this.hazardMat, longX ? off : 0, h / 2 + 0.085, longX ? 0 : off, {
+        this.addBox(g, 0.56, 0.04, 0.15, this.hazardMat, longX ? off : 0, h / 2 + 0.075, longX ? 0 : off, {
           unit: true,
           ry: Math.PI / 4,
         });
@@ -2169,57 +2277,65 @@ export class World {
     const d = c.size[2];
     const low = this.isLow;
     const cast = !low;
+    const bodyMat = this.theme === 'desert' || this.theme === 'harbor' || this.theme === 'canyon' ? this.stoneMat : this.metalMid;
 
-    this.addBox(g, w + 0.26, 0.8, d + 0.26, this.metalDark, 0, -h / 2 + 0.4, 0, { tile: 2.6, cast, receive: true });
-    this.addBox(g, w * 0.86, h * 0.9, d * 0.86, this.metalMid, 0, 0.05, 0, { tile: 2.8, cast, receive: true });
-    this.addBox(g, w + 0.16, 0.24, d + 0.16, this.metalLight, 0, h / 2 - 0.04, 0, { tile: 2.4, cast });
-    this.addBox(g, w * 0.64, 0.44, d * 0.64, this.metalDark, 0, h / 2 + 0.24, 0, { tile: 2.4, cast });
+    // Reinforced military watchtower / ATC observation post.
+    this.addBox(g, w + 0.34, 0.9, d + 0.34, this.stoneDark, 0, -h / 2 + 0.45, 0, { tile: 2.6, cast, receive: true });
+    this.addBox(g, w * 0.86, h * 0.9, d * 0.86, bodyMat, 0, 0.05, 0, { tile: 2.8, cast, receive: true });
+    // Overhanging observation gallery deck & steel roof cap.
+    this.addBox(g, w + 0.32, 0.24, d + 0.32, this.metalDark, 0, h / 2 - 0.18, 0, { tile: 2.4, cast });
+    this.addBox(g, w * 0.78, 0.86, d * 0.78, this.metalMid, 0, h / 2 + 0.34, 0, { tile: 2.2, cast });
+    this.addBox(g, w * 0.92, 0.16, d * 0.92, this.metalLight, 0, h / 2 + 0.82, 0, { tile: 2.2, cast });
 
-    // Glowing bands.
-    for (const by of [-h * 0.16, h * 0.18]) {
-      this.addBox(g, w * 0.9, 0.1, d * 0.9, this.accentSoftMat, 0, by, 0, { unit: true });
-    }
+    // Armored observation slit windows around the upper cabin.
+    this.addBox(g, w * 0.82, 0.32, d * 0.62, this.windowFrameMat, 0, h / 2 + 0.42, 0, { unit: true });
+    this.addBox(g, w * 0.62, 0.32, d * 0.82, this.windowFrameMat, 0, h / 2 + 0.42, 0, { unit: true });
 
     if (!low) {
+      // Four steel structural corner I-columns.
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
-          this.addBox(g, 0.22, h * 0.82, 0.22, this.metalLight, sx * w * 0.43, 0, sz * d * 0.43, { tile: 2.2, cast: true });
+          this.addBox(g, 0.24, h * 0.88, 0.24, this.metalDark, sx * w * 0.44, 0, sz * d * 0.44, { tile: 2.2, cast: true });
         }
       }
-      for (const sx of [-1, 1]) {
-        this.addBox(g, 0.06, h * 0.46, 0.2, this.accentMat, sx * (w * 0.43 + 0.03), h * 0.02, 0, { unit: true });
-      }
+      // Steel horizontal girder bracing + safety railing around gallery deck.
+      this.addBox(g, w * 0.92, 0.12, d * 0.92, this.metalDark, 0, -h * 0.08, 0, { unit: true });
       for (const sz of [-1, 1]) {
-        this.addBox(g, 0.2, h * 0.46, 0.06, this.accentMat, 0, h * 0.02, sz * (d * 0.43 + 0.03), { unit: true });
+        this.addBox(g, w + 0.28, 0.06, 0.06, this.metalLight, 0, h / 2 + 0.26, sz * (d / 2 + 0.12), { unit: true });
       }
+      for (const sx of [-1, 1]) {
+        this.addBox(g, 0.06, 0.06, d + 0.28, this.metalLight, sx * (w / 2 + 0.12), h / 2 + 0.26, 0, { unit: true });
+      }
+      // Subtle amber warning lamps on gallery corners.
+      for (const sx of [-1, 1]) {
+        this.addBox(g, 0.16, 0.12, 0.16, this.warmSoftMat, sx * w * 0.42, h / 2 + 0.88, 0, { unit: true });
+      }
+      // Rotating radar scanner bar mounted atop the watchtower roof!
       if (h >= 4) {
-        const halo = new THREE.Mesh(
-          new THREE.TorusGeometry(Math.min(w, d) * 0.42, 0.07, 6, this.quality === 'high' ? 40 : 28),
-          this.glow(this.cfg.accent, 0.72),
-        );
-        halo.rotation.x = Math.PI / 2;
-        halo.position.y = h * 0.26;
-        halo.renderOrder = 3;
-        g.add(halo);
-        this.spins.push({ obj: halo, axis: 'z', speed: 0.35 });
+        const radarPivot = new THREE.Group();
+        radarPivot.position.set(0, h / 2 + 1.05, 0);
+        const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 0.34, 8), this.metalDark);
+        pedestal.position.y = 0.05;
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(Math.min(w, d) * 0.56, 0.16, 0.18), this.metalLight);
+        bar.position.y = 0.24;
+        const reflector = new THREE.Mesh(new THREE.BoxGeometry(Math.min(w, d) * 0.52, 0.08, 0.05), this.hazardMat);
+        reflector.position.set(0, 0.24, 0.1);
+        radarPivot.add(pedestal, bar, reflector);
+        g.add(radarPivot);
+        this.spins.push({ obj: radarPivot, axis: 'y', speed: 0.95 });
       }
     }
 
-    // Antenna + beacon.
-    const mx = w * 0.14;
-    const mz = -d * 0.1;
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.07, 1.7, 6), this.darkMat);
-    mast.position.set(mx, h / 2 + 1.28, mz);
+    // Tactical comms whip mast + aviation obstruction beacon.
+    const mx = w * 0.26;
+    const mz = -d * 0.24;
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.058, 2.1, 6), this.darkMat);
+    mast.position.set(mx, h / 2 + 1.85, mz);
     g.add(mast);
     const beacon = new THREE.Mesh(this.getSphereGeo(), this.accentHotMat);
-    beacon.scale.setScalar(0.11);
-    beacon.position.set(mx, h / 2 + 2.16, mz);
+    beacon.scale.setScalar(0.09);
+    beacon.position.set(mx, h / 2 + 2.92, mz);
     g.add(beacon);
-    if (!low) {
-      for (const sx of [-1, 1]) {
-        this.addBox(g, 0.2, 0.12, 0.2, this.warmSoftMat, sx * w * 0.2, h / 2 + 0.48, 0, { unit: true });
-      }
-    }
   }
 
   private buildBuilding(g: THREE.Group, c: MapCollider): void {
@@ -2228,34 +2344,55 @@ export class World {
     const d = c.size[2];
     const low = this.isLow;
     const cast = !low;
+    const wallMat = this.theme === 'desert' ? this.stoneMat : this.theme === 'harbor' ? this.metalMid : this.metalDark;
 
-    this.addBox(g, w, h, d, this.metalDark, 0, 0, 0, { tile: 3.0, cast, receive: true });
-    this.addBox(g, w + 0.26, 0.62, d + 0.26, this.darkMat, 0, -h / 2 + 0.31, 0, { tile: 2.8, receive: true });
-    this.addBox(g, w + 0.08, 0.16, d + 0.08, this.metalMid, 0, -h / 2 + 0.92, 0, { tile: 2.8 });
-    this.addBox(g, w + 0.26, 0.3, d + 0.26, this.metalMid, 0, h / 2 - 0.03, 0, { tile: 2.8, cast });
-    this.addBox(g, w - 0.7, 0.3, d - 0.7, this.metalDark, 0, h / 2 + 0.2, 0, { tile: 2.8, cast });
+    // Reinforced concrete base plinth, main architectural façade, intermediate belt course, parapet roofline.
+    this.addBox(g, w, h, d, wallMat, 0, 0, 0, { tile: 3.0, cast, receive: true });
+    this.addBox(g, w + 0.32, 0.72, d + 0.32, this.stoneDark, 0, -h / 2 + 0.36, 0, { tile: 2.8, receive: true });
+    this.addBox(g, w + 0.14, 0.18, d + 0.14, this.metalMid, 0, -h / 2 + 1.02, 0, { tile: 2.8 });
+    this.addBox(g, w + 0.3, 0.34, d + 0.3, this.metalDark, 0, h / 2 - 0.04, 0, { tile: 2.8, cast });
+    // Rooftop parapet wall + recessed mechanical penthouse.
+    this.addBox(g, w - 0.65, 0.36, d - 0.65, this.metalDark, 0, h / 2 + 0.24, 0, { tile: 2.8, cast });
 
     if (!low) {
-      const ax = w * 0.16;
-      this.addBox(g, Math.min(2.0, w * 0.28), 0.55, Math.min(1.5, d * 0.28), this.metalMid, ax, h / 2 + 0.5, -d * 0.12, {
+      // Corner & mid architectural vertical pilasters for rich silhouette depth & shadow-casting ribs.
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          this.addBox(g, 0.38, h * 0.96, 0.38, this.metalDark, sx * (w / 2 - 0.04), 0, sz * (d / 2 - 0.04), { tile: 2.2 });
+        }
+      }
+      if (w >= 9) {
+        for (const sz of [-1, 1]) {
+          this.addBox(g, 0.28, h * 0.94, 0.18, this.metalDark, 0, 0, sz * (d / 2 + 0.04), { unit: true });
+        }
+      }
+      // Rooftop HVAC chiller units with exhaust shrouds.
+      const ax = w * 0.18;
+      this.addBox(g, Math.min(2.2, w * 0.28), 0.68, Math.min(1.6, d * 0.28), this.metalMid, ax, h / 2 + 0.68, -d * 0.12, {
         tile: 2.0,
         cast: true,
       });
-      this.addBox(g, Math.min(1.6, w * 0.2), 0.08, Math.min(1.1, d * 0.2), this.darkMat, ax, h / 2 + 0.82, -d * 0.12, {
+      this.addBox(g, Math.min(1.7, w * 0.22), 0.1, Math.min(1.2, d * 0.22), this.darkMat, ax, h / 2 + 1.06, -d * 0.12, {
         unit: true,
       });
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.055, 2.2, 6), this.darkMat);
-      mast.position.set(-w * 0.24, h / 2 + 1.35, d * 0.16);
+      // Secondary HVAC / generator unit + roof access hatch.
+      this.addBox(g, Math.min(1.4, w * 0.2), 0.48, Math.min(1.2, d * 0.2), this.metalLight, -w * 0.2, h / 2 + 0.56, -d * 0.18, {
+        unit: true,
+      });
+      // Exterior steel conduit pipe running up the façade.
+      this.addBox(g, 0.12, h * 0.9, 0.12, this.metalLight, w / 2 + 0.07, 0, d * 0.28, { unit: true });
+      // Rooftop comms antenna & obstruction beacon.
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.055, 2.4, 6), this.darkMat);
+      mast.position.set(-w * 0.24, h / 2 + 1.45, d * 0.16);
       g.add(mast);
       const beacon = new THREE.Mesh(this.getSphereGeo(), this.accentHotMat);
-      beacon.scale.setScalar(0.1);
-      beacon.position.set(-w * 0.24, h / 2 + 2.5, d * 0.16);
+      beacon.scale.setScalar(0.09);
+      beacon.position.set(-w * 0.24, h / 2 + 2.68, d * 0.16);
       g.add(beacon);
+      // Warm industrial doorway floodlight hoods over entrances.
       for (const sz of [-1, 1]) {
-        this.addBox(g, w * 0.42, 0.36, 0.08, this.warmSoftMat, 0, h / 2 - 0.78, sz * (d / 2 + 0.065), { unit: true });
-      }
-      for (const sz of [-1, 1]) {
-        this.addBox(g, w * 0.86, 0.06, 0.08, this.accentSoftMat, 0, h / 2 + 0.02, sz * (d / 2 + 0.14), { unit: true });
+        this.addBox(g, w * 0.34, 0.28, 0.14, this.metalDark, 0, -h / 2 + 2.65, sz * (d / 2 + 0.08), { unit: true });
+        this.addBox(g, w * 0.26, 0.09, 0.08, this.warmSoftMat, 0, -h / 2 + 2.48, sz * (d / 2 + 0.07), { unit: true });
       }
     }
 
@@ -2645,10 +2782,19 @@ export class World {
   // -------------------------------------------------------------------------
 
   private buildExterior(): void {
-    if (this.theme === 'canyon') this.buildCanyon();
-    else if (this.theme === 'citadel') this.buildCitadel();
+    if (this.theme === 'canyon') {
+      this.buildCanyon();
+      this.buildSceneryTrees('canyon');
+    } else if (this.theme === 'citadel') this.buildCitadel();
     else if (this.theme === 'frost') this.buildFrost();
-    else this.buildForge();
+    else if (this.theme === 'desert') {
+      this.buildDesert();
+      this.buildSceneryTrees('desert');
+      this.buildPatrolHelis();
+    } else if (this.theme === 'harbor') {
+      this.buildHarbor();
+      this.buildPatrolHelis();
+    } else this.buildForge();
   }
 
   // ----- Canyon ------------------------------------------------------------
@@ -3327,6 +3473,370 @@ export class World {
     }
   }
 
+  // ----- Desert Airbase (Kestrel Airbase) ----------------------------------
+
+  private buildDesert(): void {
+    const rng = mulberry(strSeed('desert-airbase'));
+    const hs = this.map.halfSize;
+    const low = this.isLow;
+
+    // Layered sun-baked sandstone mesas and rocky desert ridges around the airfield perimeter.
+    const nearCount = low ? 12 : 20;
+    for (let i = 0; i < nearCount; i++) {
+      const ang = (i / nearCount) * Math.PI * 2 + (rng() - 0.5) * 0.16;
+      const dist = hs + 38 + rng() * 34;
+      const rad = 14 + rng() * 14;
+      const h = 18 + rng() * 30;
+      const geo = makeMesaGeometry(4100 + i, rad, h, low ? 7 : 10, low ? 3 : 5, 0.28);
+      const mesh = new THREE.Mesh(geo, this.rockMat);
+      mesh.position.set(Math.cos(ang) * dist, h / 2 - 4, Math.sin(ang) * dist);
+      mesh.rotation.y = rng() * Math.PI * 2;
+      this.root.add(mesh);
+    }
+    const farCount = low ? 8 : 14;
+    for (let i = 0; i < farCount; i++) {
+      const ang = (i / farCount) * Math.PI * 2 + (rng() - 0.5) * 0.14;
+      const dist = hs + 92 + rng() * 54;
+      const rad = 22 + rng() * 20;
+      const h = 36 + rng() * 48;
+      const geo = makeMesaGeometry(4200 + i, rad, h, low ? 6 : 8, low ? 3 : 4, 0.26);
+      const mesh = new THREE.Mesh(geo, this.farRockMat);
+      mesh.position.set(Math.cos(ang) * dist, h / 2 - 6, Math.sin(ang) * dist);
+      mesh.rotation.y = rng() * Math.PI * 2;
+      this.root.add(mesh);
+    }
+
+    // Two parked military turboprop cargo transports outside the east & west runway aprons.
+    const fuselageMat = this.cached(
+      'desert:airframe',
+      () => new THREE.MeshStandardMaterial({ color: '#7d837d', roughness: 0.58, metalness: 0.35, envMapIntensity: 0.85 }),
+    );
+    const cockpitMat = this.cached(
+      'desert:canopy',
+      () => new THREE.MeshStandardMaterial({ color: '#1b242c', roughness: 0.14, metalness: 0.65, envMapIntensity: 1.3 }),
+    );
+    const buildCargoPlane = (px: number, pz: number, ry: number): void => {
+      const g = new THREE.Group();
+      g.position.set(px, 0, pz);
+      g.rotation.y = ry;
+      this.root.add(g);
+      // Main cylindrical fuselage & nose cone.
+      const fuse = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 24, 12), fuselageMat);
+      fuse.rotation.x = Math.PI / 2;
+      fuse.position.set(0, 3.6, 0);
+      g.add(fuse);
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(2.3, 5.2, 12), fuselageMat);
+      nose.rotation.x = -Math.PI / 2;
+      nose.position.set(0, 3.3, -14.5);
+      g.add(nose);
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(2.3, 8.5, 10), fuselageMat);
+      tail.rotation.x = Math.PI / 2;
+      tail.position.set(0, 4.1, 16.0);
+      g.add(tail);
+      // Cockpit glass + high swept wings + tailplane + vertical stabilizer.
+      this.addBox(g, 2.6, 0.9, 2.2, cockpitMat, 0, 4.4, -12.4, { unit: true });
+      this.addBox(g, 34, 0.55, 4.4, fuselageMat, 0, 5.4, -1.5, { unit: true });
+      this.addBox(g, 11.5, 0.4, 2.4, fuselageMat, 0, 5.2, 17.5, { unit: true });
+      this.addBox(g, 0.55, 7.6, 4.2, fuselageMat, 0, 8.6, 16.8, { unit: true });
+      // Four wing-mounted turboprop engine nacelles with prop discs.
+      for (const ex of [-11, -5.5, 5.5, 11]) {
+        const nac = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.72, 3.4, 8), this.metalDark);
+        nac.rotation.x = Math.PI / 2;
+        nac.position.set(ex, 4.8, -3.4);
+        g.add(nac);
+        this.addBox(g, 3.1, 0.16, 0.12, this.darkMat, ex, 4.8, -5.2, { unit: true });
+        this.addBox(g, 0.16, 3.1, 0.12, this.darkMat, ex, 4.8, -5.2, { unit: true });
+      }
+      // Landing gear struts & tires.
+      for (const gx of [-2.4, 2.4]) {
+        this.addBox(g, 0.45, 2.2, 0.45, this.darkMat, gx, 1.3, 0.5, { unit: true });
+        this.addBox(g, 0.8, 1.2, 1.2, this.darkMat, gx, 0.6, 0.5, { unit: true });
+      }
+      this.addBox(g, 0.35, 2.0, 0.35, this.darkMat, 0, 1.2, -11.0, { unit: true });
+    };
+    buildCargoPlane(-(hs + 26), -26, 0.25);
+    buildCargoPlane(hs + 28, 32, Math.PI + 0.2);
+
+    // Geodesic ATC radar radome on a concrete bunker overlooking the north airfield.
+    const radomeGroup = new THREE.Group();
+    radomeGroup.position.set(-48, 0, -(hs + 30));
+    this.root.add(radomeGroup);
+    this.addBox(radomeGroup, 14, 9, 14, this.stoneMat, 0, 4.5, 0, { tile: 3.5 });
+    const radomeMat = this.cached(
+      'desert:radome',
+      () => new THREE.MeshStandardMaterial({ color: '#ddd7cb', roughness: 0.65, metalness: 0.08, flatShading: true }),
+    );
+    const dome = new THREE.Mesh(new THREE.IcosahedronGeometry(5.6, 2), radomeMat);
+    dome.position.set(0, 13.5, 0);
+    radomeGroup.add(dome);
+
+    // Cylindrical aviation fuel tank farm outside the south-east corner.
+    const tankGeo = new THREE.CylinderGeometry(4.6, 4.6, 8.5, 16);
+    for (let i = 0; i < 3; i++) {
+      const tank = new THREE.Mesh(tankGeo, this.metalLight);
+      tank.position.set(42 + i * 12, 4.25, hs + 24);
+      this.root.add(tank);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(4.68, 4.68, 0.6, 16), this.hazardMat);
+      band.position.set(42 + i * 12, 6.8, hs + 24);
+      this.root.add(band);
+    }
+
+    // Perimeter airfield floodlight masts with warm sodium light banks.
+    if (!low) {
+      const mastCoords: [number, number][] = [
+        [-(hs + 8), -(hs * 0.5)],
+        [hs + 8, -(hs * 0.5)],
+        [-(hs + 8), hs * 0.5],
+        [hs + 8, hs * 0.5],
+      ];
+      for (const [mx, mz] of mastCoords) {
+        const g = new THREE.Group();
+        g.position.set(mx, 0, mz);
+        this.root.add(g);
+        this.addBox(g, 0.45, 18, 0.45, this.metalDark, 0, 9, 0, { unit: true });
+        this.addBox(g, 3.2, 0.6, 0.5, this.metalLight, 0, 18.2, 0, { unit: true });
+        this.addBox(g, 2.8, 0.35, 0.2, this.warmMat, 0, 17.9, mx < 0 ? 0.3 : -0.3, { unit: true });
+      }
+    }
+  }
+
+  // ----- Coastal Harbor (Ironclad Dockyard) --------------------------------
+
+  private buildHarbor(): void {
+    const hs = this.map.halfSize;
+    const low = this.isLow;
+    const rng = mulberry(strSeed('iron-harbor'));
+
+    // Vast dark Atlantic coastal ocean surrounding the concrete dockyard pier.
+    const waterMat = this.cached(
+      'harbor:ocean',
+      () =>
+        new THREE.MeshPhysicalMaterial({
+          color: '#132430',
+          roughness: 0.14,
+          metalness: 0.38,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.12,
+          envMapIntensity: 1.45,
+        }),
+    );
+    const ocean = new THREE.Mesh(new THREE.PlaneGeometry(1100, 1100, 1, 1), waterMat);
+    ocean.rotation.x = -Math.PI / 2;
+    ocean.position.y = -1.65;
+    ocean.receiveShadow = false;
+    this.root.add(ocean);
+
+    // Concrete seawall coping curb & rubber dock fenders around the pier edge.
+    const quayEdge = hs + 5.5;
+    const quayLen = quayEdge * 2;
+    for (const s of [-1, 1]) {
+      this.addBox(this.root, quayLen, 2.4, 1.4, this.stoneDark, 0, -0.9, s * quayEdge, { tile: 4 });
+      this.addBox(this.root, 1.4, 2.4, quayLen, this.stoneDark, s * quayEdge, -0.9, 0, { tile: 4 });
+    }
+
+    // Four iconic Ship-to-Shore gantry container cranes looming over the east & west quays!
+    const craneRed = this.cached(
+      'harbor:crane-red',
+      () => new THREE.MeshStandardMaterial({ color: '#8f3b2b', roughness: 0.56, metalness: 0.42, envMapIntensity: 0.85 }),
+    );
+    const buildGantryCrane = (cx: number, cz: number, faceSign: number): void => {
+      const g = new THREE.Group();
+      g.position.set(cx, 0, cz);
+      this.root.add(g);
+      // Four steel portal legs straddling the dock road.
+      for (const lx of [-4.2, 4.2]) {
+        for (const lz of [-5.2, 5.2]) {
+          this.addBox(g, 1.25, 24, 1.25, craneRed, lx, 12, lz, { unit: true });
+        }
+      }
+      // Cross portal beams & high horizontal boom reaching out over the ships.
+      this.addBox(g, 9.6, 1.4, 11.6, craneRed, 0, 11.5, 0, { unit: true });
+      this.addBox(g, 9.6, 1.6, 11.6, craneRed, 0, 23.5, 0, { unit: true });
+      this.addBox(g, 38, 1.5, 2.8, craneRed, faceSign * 7, 23.8, 0, { unit: true });
+      // A-frame apex mast & tension stay rods.
+      this.addBox(g, 1.2, 12, 10.4, craneRed, -faceSign * 3.6, 30, 0, { unit: true });
+      this.addBox(g, 2.8, 2.6, 3.2, this.metalLight, faceSign * 9, 21.8, 0, { unit: true });
+      this.addBox(g, 0.9, 0.35, 0.9, this.warmMat, faceSign * 25, 24.8, 0, { unit: true });
+    };
+    buildGantryCrane(-(hs + 12), -36, -1);
+    buildGantryCrane(-(hs + 12), 34, -1);
+    buildGantryCrane(hs + 12, -32, 1);
+    buildGantryCrane(hs + 12, 36, 1);
+
+    // Two moored deep-sea container freighters docked outside the east & west seawalls.
+    const hullMat = this.cached(
+      'harbor:hull',
+      () => new THREE.MeshStandardMaterial({ color: '#1f2830', roughness: 0.62, metalness: 0.45, envMapIntensity: 0.7 }),
+    );
+    const hullRedMat = this.cached(
+      'harbor:hull-red',
+      () => new THREE.MeshStandardMaterial({ color: '#6b2722', roughness: 0.68, metalness: 0.2 }),
+    );
+    const bridgeMat = this.cached(
+      'harbor:bridge',
+      () => new THREE.MeshStandardMaterial({ color: '#cfd6dc', roughness: 0.55, metalness: 0.25 }),
+    );
+    const boxColors = [
+      this.cached('harbor:c1', () => new THREE.MeshStandardMaterial({ color: '#2b4f6e', roughness: 0.62, metalness: 0.35 })),
+      this.cached('harbor:c2', () => new THREE.MeshStandardMaterial({ color: '#8a3e2c', roughness: 0.64, metalness: 0.3 })),
+      this.cached('harbor:c3', () => new THREE.MeshStandardMaterial({ color: '#3b5842', roughness: 0.64, metalness: 0.3 })),
+      this.cached('harbor:c4', () => new THREE.MeshStandardMaterial({ color: '#9c7b3f', roughness: 0.62, metalness: 0.3 })),
+    ];
+    const buildFreighter = (fx: number, fz: number): void => {
+      const g = new THREE.Group();
+      g.position.set(fx, -1.5, fz);
+      this.root.add(g);
+      this.addBox(g, 18, 6.5, 92, hullMat, 0, 3.8, 0, { unit: true });
+      this.addBox(g, 18.4, 2.2, 93, hullRedMat, 0, 0.8, 0, { unit: true });
+      // White aft bridge superstructure & funnel.
+      this.addBox(g, 15.5, 13, 12, bridgeMat, 0, 13.5, 32, { unit: true });
+      this.addBox(g, 17.5, 2.2, 4.2, bridgeMat, 0, 18.8, 29, { unit: true });
+      this.addBox(g, 16.5, 1.0, 4.5, this.windowFrameMat, 0, 19.0, 28.8, { unit: true });
+      this.addBox(g, 3.6, 5.2, 4.6, craneRed, 0, 22.2, 35, { unit: true });
+      // Stacked cargo container rows on the main deck.
+      for (let row = 0; row < 5; row++) {
+        for (let col = 0; col < 3; col++) {
+          const tiers = 2 + ((row + col) % 2);
+          const mat = boxColors[(row * 3 + col) % boxColors.length];
+          this.addBox(g, 4.4, tiers * 2.7, 11.5, mat, (col - 1) * 5.0, 7.1 + (tiers * 2.7) / 2, -32 + row * 13.5, { unit: true });
+        }
+      }
+    };
+    buildFreighter(-(hs + 30), -6);
+    buildFreighter(hs + 30, 8);
+
+    // Distant rocky coastal headlands across the harbor channel.
+    const headlands = low ? 7 : 12;
+    for (let i = 0; i < headlands; i++) {
+      const ang = (i / headlands) * Math.PI * 2 + 0.35;
+      const dist = hs + 125 + rng() * 55;
+      const rad = 26 + rng() * 22;
+      const h = 24 + rng() * 38;
+      const geo = makeMesaGeometry(5300 + i, rad, h, low ? 6 : 8, 3, 0.32);
+      const mesh = new THREE.Mesh(geo, this.farRockMat);
+      mesh.position.set(Math.cos(ang) * dist, h / 2 - 6, Math.sin(ang) * dist);
+      mesh.rotation.y = rng() * Math.PI * 2;
+      this.root.add(mesh);
+    }
+
+    // Coastal fuel silos near the north-east jetty.
+    const siloGeo = new THREE.CylinderGeometry(5.5, 5.5, 11, 16);
+    for (let i = 0; i < 3; i++) {
+      const silo = new THREE.Mesh(siloGeo, this.metalLight);
+      silo.position.set(-48 + i * 14, 4.0, -(hs + 24));
+      this.root.add(silo);
+    }
+  }
+
+  // ----- Instanced realistic perimeter trees & arid scrub ------------------
+
+  private buildSceneryTrees(style: 'canyon' | 'desert'): void {
+    if (this.isLow) return;
+    const rng = mulberry(strSeed(`${this.map.id}:trees:${style}`));
+    const hs = this.map.halfSize;
+    const count = this.quality === 'high' ? 64 : 36;
+
+    const trunkMat = this.cached(
+      `tree:trunk:${style}`,
+      () => new THREE.MeshStandardMaterial({ color: style === 'desert' ? '#5c4d3c' : '#3e3024', roughness: 0.94, metalness: 0.02 }),
+    );
+    const leafMat = this.cached(
+      `tree:leaf:${style}`,
+      () =>
+        new THREE.MeshStandardMaterial({
+          color: style === 'desert' ? '#586342' : '#2e442c',
+          roughness: 0.88,
+          metalness: 0.02,
+          flatShading: true,
+        }),
+    );
+
+    const trunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 2.8, 6);
+    const crownGeo = style === 'desert' ? new THREE.DodecahedronGeometry(1.5, 0) : new THREE.ConeGeometry(1.85, 5.2, 7);
+    const crown2Geo = style === 'desert' ? new THREE.DodecahedronGeometry(1.1, 0) : new THREE.ConeGeometry(1.35, 3.8, 7);
+
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
+    const crowns1 = new THREE.InstancedMesh(crownGeo, leafMat, count);
+    const crowns2 = new THREE.InstancedMesh(crown2Geo, leafMat, count);
+    trunks.castShadow = false;
+    crowns1.castShadow = false;
+    crowns2.castShadow = false;
+
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const scale = new THREE.Vector3();
+    const mat4 = new THREE.Matrix4();
+
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + (rng() - 0.5) * 0.25;
+      const dist = hs + 12 + rng() * 34;
+      const x = Math.cos(ang) * dist;
+      const z = Math.sin(ang) * dist;
+      const s = style === 'desert' ? 0.65 + rng() * 0.7 : 0.85 + rng() * 0.95;
+      euler.set(0, rng() * Math.PI * 2, 0);
+      quat.setFromEuler(euler);
+
+      pos.set(x, 1.3 * s, z);
+      scale.set(s, s, s);
+      mat4.compose(pos, quat, scale);
+      trunks.setMatrixAt(i, mat4);
+
+      pos.set(x, (style === 'desert' ? 2.4 : 4.2) * s, z);
+      scale.set(s * (style === 'desert' ? 1.2 : 1), s * (style === 'desert' ? 0.72 : 1), s * (style === 'desert' ? 1.2 : 1));
+      mat4.compose(pos, quat, scale);
+      crowns1.setMatrixAt(i, mat4);
+
+      pos.set(x + (style === 'desert' ? 0.6 * s : 0), (style === 'desert' ? 2.0 : 6.4) * s, z);
+      scale.set(s * 0.9, s * (style === 'desert' ? 0.65 : 0.95), s * 0.9);
+      mat4.compose(pos, quat, scale);
+      crowns2.setMatrixAt(i, mat4);
+    }
+    trunks.instanceMatrix.needsUpdate = true;
+    crowns1.instanceMatrix.needsUpdate = true;
+    crowns2.instanceMatrix.needsUpdate = true;
+    this.root.add(trunks, crowns1, crowns2);
+  }
+
+  // ----- Patrolling military helicopters overhead --------------------------
+
+  private buildPatrolHelis(): void {
+    const count = this.isLow ? 1 : 2;
+    const hs = this.map.halfSize;
+    const bodyMat = this.cached(
+      'patrol:heli-body',
+      () => new THREE.MeshStandardMaterial({ color: '#3b423c', roughness: 0.62, metalness: 0.36 }),
+    );
+    const glassMat = this.cached(
+      'patrol:heli-glass',
+      () => new THREE.MeshStandardMaterial({ color: '#18222c', roughness: 0.16, metalness: 0.65 }),
+    );
+    for (let i = 0; i < count; i++) {
+      const g = new THREE.Group();
+      this.addBox(g, 1.5, 1.3, 4.6, bodyMat, 0, 0, 0, { unit: true });
+      this.addBox(g, 1.35, 0.85, 1.6, glassMat, 0, 0.12, 2.3, { unit: true });
+      this.addBox(g, 0.45, 0.5, 5.2, bodyMat, 0, 0.22, -4.4, { unit: true });
+      this.addBox(g, 0.25, 1.8, 1.1, bodyMat, 0, 1.0, -6.7, { unit: true });
+      this.addBox(g, 3.6, 0.22, 0.9, bodyMat, 0, -0.1, 0.2, { unit: true });
+      // Spinning overhead rotor cross.
+      const rotor = new THREE.Group();
+      rotor.position.set(0, 0.95, 0.1);
+      rotor.add(new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.06, 0.26), this.darkMat));
+      rotor.add(new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.06, 8.2), this.darkMat));
+      g.add(rotor);
+      this.spins.push({ obj: rotor, axis: 'y', speed: 14 });
+      this.root.add(g);
+      this.ships.push({
+        obj: g,
+        radius: hs + 34 + i * 24,
+        y: 34 + i * 10,
+        speed: (i % 2 === 0 ? 1 : -1) * (0.042 + i * 0.014),
+        phase: i * 2.9 + 0.4,
+        bob: i * 1.4,
+      });
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Atmosphere: mist billboards + ambient particles
   // -------------------------------------------------------------------------
@@ -3336,8 +3846,8 @@ export class World {
     const low = this.isLow;
     const rng = mulberry(strSeed(this.map.id + ':mist'));
     const mistCount = low ? 4 : this.quality === 'medium' ? 6 : 8;
-    const mistColor = theme === 'canyon' ? '#d6c4b2' : theme === 'frost' ? '#e8eff4' : theme === 'citadel' ? '#9aa1a8' : '#c2ad98';
-    const baseOpacity = theme === 'canyon' ? 0.13 : theme === 'frost' ? 0.11 : 0.065;
+    const mistColor = theme === 'canyon' ? '#d6c4b2' : theme === 'frost' ? '#e8eff4' : theme === 'desert' ? '#dec9a9' : theme === 'harbor' ? '#90a2b0' : theme === 'citadel' ? '#9aa1a8' : '#c2ad98';
+    const baseOpacity = theme === 'canyon' ? 0.13 : theme === 'frost' ? 0.11 : theme === 'harbor' ? 0.12 : theme === 'desert' ? 0.09 : 0.065;
     const mapHs = this.map.halfSize;
     const mistScale = 0.75 + 0.25 * Math.min(2, Math.max(1, mapHs / 44));
     for (let i = 0; i < mistCount; i++) {

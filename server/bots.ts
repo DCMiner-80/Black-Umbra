@@ -397,14 +397,24 @@ export class BotController {
       if (!target && weapon !== 'voidblade' && self.ammo < def.magazine * 0.5) input.reload = true;
       if (weapon !== 'voidblade' && self.ammo <= 0) input.reload = true;
       if (weapon !== 'voidblade' && self.ammo > 0) {
-        const semiSniper = weapon === 'pulse' && this.targetDist > 24;
+        const semiSniper = (weapon === 'pulse' && this.targetDist > 24) || (weapon === 'dmr' && this.targetDist > 18);
         input.zoom = Boolean(target) && (semiSniper || weapon === 'sniper');
       }
       if (target && this.hasTargetAim && now >= this.reactionUntil && !self.reloading && !lowAmmo && self.ammo > 0) {
         const yawOk = Math.abs(angleDelta(this.aimYaw, this.wantYaw)) < (this.targetDist < 8 ? 0.34 : 0.2);
         const pitchOk = Math.abs(this.aimPitch - this.wantPitch) < 0.24;
-        const maxR = weapon === 'voidblade' ? 4.3 : weapon === 'shotgun' ? 14 : weapon === 'sniper' ? 120 : weapon === 'rocket' ? 46 : weapon === 'sidearm' ? 45 : 65;
-        const minR = weapon === 'rocket' ? 6 : weapon === 'sniper' ? 8 : 0;
+        const maxR =
+          weapon === 'voidblade' ? 4.3
+          : weapon === 'shotgun' ? 14
+          : weapon === 'smg' ? 38
+          : weapon === 'sniper' ? 120
+          : weapon === 'dmr' ? 95
+          : weapon === 'lmg' ? 68
+          : weapon === 'rocket' ? 46
+          : weapon === 'gl' ? 44
+          : weapon === 'sidearm' ? 45
+          : 65;
+        const minR = weapon === 'rocket' ? 6 : weapon === 'gl' ? 6.5 : weapon === 'sniper' ? 8 : 0;
         if (yawOk && pitchOk && this.targetDist >= minR && this.targetDist <= maxR) input.fire = true;
       }
     }
@@ -458,10 +468,18 @@ export class BotController {
     switch (weapon) {
       case 'shotgun':
         return { min: 3.5, max: 9 };
+      case 'smg':
+        return { min: 5, max: 16 };
       case 'sniper':
         return { min: 20, max: 52 };
+      case 'dmr':
+        return { min: 16, max: 42 };
+      case 'lmg':
+        return { min: 12, max: 32 };
       case 'rocket':
         return { min: 14, max: 36 };
+      case 'gl':
+        return { min: 13, max: 32 };
       case 'sidearm':
         return { min: 7, max: 22 };
       case 'voidblade':
@@ -583,7 +601,7 @@ export class BotController {
     let bd = maxDist;
     for (const pk of ctx.pickups) {
       if (!pk.available) continue;
-      const isGun = pk.kind === 'weapon' && ['sniper', 'rocket', 'shotgun', 'voidblade'].includes(pk.item);
+      const isGun = pk.kind === 'weapon' && ['sniper', 'rocket', 'shotgun', 'voidblade', 'smg', 'dmr', 'lmg', 'gl'].includes(pk.item);
       const isShield = pk.item === 'overshield';
       if (!isGun && !isShield) continue;
       if (pk.item === self.weapon || pk.item === self.secondary) continue;

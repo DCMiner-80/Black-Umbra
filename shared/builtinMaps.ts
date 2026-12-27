@@ -648,4 +648,263 @@ const UMBRA_DEPTHS: MapDef = {
   ],
 };
 
-export const BUILTIN_MAPS: MapDef[] = [UMBRA_BASIN, CITADEL_NINE, FROSTLINE, UMBRA_DEPTHS];
+// ===========================================================================
+// KESTREL AIRBASE — desert military airfield, 96 m half-size (192 m across)
+// ===========================================================================
+const KESTREL_COLLIDERS: MapCollider[] = [
+  // Central airfield watchtowers flanking the cross-runway intersection.
+  box('atc-nw', -14, -14, 6, 6.2, 6, 'tower'),
+  box('atc-ne', 14, -14, 6, 6.2, 6, 'tower'),
+  box('atc-sw', -14, 14, 6, 6.2, 6, 'tower'),
+  box('atc-se', 14, 14, 6, 6.2, 6, 'tower'),
+
+  // Twin reinforced aircraft blast tunnels cutting north-south along east/west flanks.
+  elevatedBox('bunker-roof-w', -46, 0, 15, 40, 4.6, 1.2, 'tunnel'),
+  elevatedBox('bunker-roof-e', 46, 0, 15, 40, 4.6, 1.2, 'tunnel'),
+  ...symmetricColliders([
+    ['bunker-wall-out', -52, 0, 3, 4.0, 40, 'tunnel'],
+    ['bunker-wall-in', -40, 0, 3, 4.0, 40, 'tunnel'],
+  ]),
+  ...symmetricElevated([
+    ['bunker-roof-crate', -46, 10, 3.2, 2.2, 6.0, 1.4, 'crate'],
+  ]),
+
+  // Elevated radar and hangar overwatch decks on the alpha-west / bravo-east diagonal.
+  ...symmetricElevated([
+    ['deck-radar', -26, -48, 16, 12, 4.2, 0.6, 'platform'],
+    ['deck-radar-cover', -23, -51.5, 3.6, 1.8, 5.7, 1.5, 'crate'],
+  ]),
+  ...symmetricColliders([
+    ['radar-pillar-a', -33, -53, 1.2, 3.6, 1.2, 'metal'],
+    ['radar-pillar-b', -19, -53, 1.2, 3.6, 1.2, 'metal'],
+    ['radar-pillar-c', -33, -43, 1.2, 3.6, 1.2, 'metal'],
+    ['radar-pillar-d', -19, -43, 1.2, 3.6, 1.2, 'metal'],
+  ]),
+
+  // Airfield hangars, comms buildings, ISO containers, concrete blast walls & desert boulders.
+  ...symmetricColliders([
+    ['hangar-nw', -68, -44, 12, 7.5, 14, 'building'],
+    ['comms-ne', 30, -34, 8, 6.4, 8, 'building'],
+    ['container-a', -64, -12, 4.5, 2.8, 9, 'crate'],
+    ['container-b', -64, 14, 4.5, 2.8, 9, 'crate'],
+    ['container-c', 58, -56, 9, 2.8, 4.2, 'crate'],
+    ['blast-wall-base', -12, -64, 7, 2.8, 2.0, 'wall'],
+    ['blast-wall-base-e', 12, -64, 7, 2.8, 2.0, 'wall'],
+    ['blast-wall-flank', 22, -52, 7, 2.8, 2.0, 'wall'],
+    ['desert-rock-a', -74, 48, 8, 4.6, 8, 'rock'],
+    ['desert-rock-b', -24, 62, 7, 4.2, 6, 'rock'],
+    ['runway-cover-n', 0, -20, 8, 2.4, 1.8, 'cover'],
+    ['runway-cover-w', -20, 0, 1.8, 2.4, 8, 'cover'],
+  ]),
+];
+
+const KESTREL_RAMPS: MapRampDef[] = symmetricRamps([
+  ['ramp-bunker', -59.5, 0, 4.5, 12, 4.6, '+x', 'concrete'],
+  ['ramp-deck', -39.5, -48, 4.5, 11, 4.2, '+x', 'concrete'],
+]);
+
+const KESTREL_AIRFIELD: MapDef = {
+  id: 'kestrel_airfield',
+  name: 'Kestrel Airbase',
+  tagline: 'Desert airbase · Blast tunnels · Armor & gunships',
+  description: 'A forward desert military airstrip featuring reinforced aircraft blast tunnels, radar overwatch decks, container aprons, Vanguard tanks, and Kestrel attack gunships.',
+  theme: 'desert',
+  halfSize: 96,
+  palette: {
+    skyTop: '#244a75',
+    skyHorizon: '#d9bc92',
+    fog: '#c4ab8a',
+    ground: '#8f7d63',
+    groundAlt: '#706556',
+    accent: '#c9a46a',
+    sun: '#ffe3b3',
+  },
+  colliders: KESTREL_COLLIDERS,
+  ramps: KESTREL_RAMPS,
+  spawns: symmetricSpawns(-76, [
+    [-38, -2], [-24, -1], [-12, -2], [0, -1], [12, -2], [24, -1], [38, -2], [0, 3],
+  ]),
+  weaponPads: symmetricPads([
+    ['dmr', -52, -32],
+    ['lmg', -28, -16],
+    ['smg', -26, 14],
+    ['gl', -46, -24],
+    ['sniper', -76, -64],
+    ['rocket', 16, -28],
+    ['shotgun', -10, 28],
+    ['overshield', -58, 32],
+    ['bubble', 26, -12],
+  ]),
+  vehicles: [
+    { id: 'v-tank-a', x: 0, z: -56, yaw: Math.PI, kind: 'tank' },
+    { id: 'v-tank-b', x: 0, z: 56, yaw: 0, kind: 'tank' },
+    { id: 'v-gun-a', x: 46, z: -64, yaw: Math.PI, kind: 'gunship' },
+    { id: 'v-gun-b', x: -46, z: 64, yaw: 0, kind: 'gunship' },
+    { id: 'v-raider-a', x: -76, z: -22, yaw: Math.PI, kind: 'raider' },
+    { id: 'v-raider-b', x: 76, z: 22, yaw: 0, kind: 'raider' },
+    { id: 'v-sky-a', x: -76, z: 26, yaw: 0, kind: 'skybike' },
+    { id: 'v-sky-b', x: 76, z: -26, yaw: Math.PI, kind: 'skybike' },
+  ],
+  hillPoints: [
+    [0, 0, 0],
+    [-28, 0, 0],
+    [28, 0, 0],
+    [0, 0, -38],
+    [0, 0, 38],
+  ],
+  bases: { alpha: { x: 0, z: -82 }, bravo: { x: 0, z: 82 } },
+  ballSpawn: [0, 0, 0],
+  nav: [
+    // North / south airfield base aprons
+    [0, -76], [-10, -72], [10, -72], [-24, -76], [24, -76], [0, -64], [0, -52], [0, -40], [0, -28],
+    [0, 28], [0, 40], [0, 52], [0, 64], [-24, 76], [24, 76], [-10, 72], [10, 72], [0, 76],
+    // Central cross-runway & compound lanes
+    [-30, 0], [-24, 0], [-10, -4], [10, 4], [24, 0], [30, 0],
+    [0, -10], [0, 0], [0, 10],
+    [-24, -24], [24, 24], [-24, 24], [24, -24],
+    // East / west aircraft blast tunnels (under overhead roof slabs) and mouths
+    [-46, -28], [-46, -16], [-46, 0], [-46, 16], [-46, 28],
+    [46, 28], [46, 16], [46, 0], [46, -16], [46, -28],
+    // Outer runway flanks, hangar lanes & deck bypasses
+    [-58, -28], [-58, 28], [58, 28], [58, -28],
+    [-76, -62], [-76, -24], [-76, 0], [-76, 24], [-76, 62],
+    [76, 62], [76, 24], [76, 0], [76, -24], [76, -62],
+    [-46, -62], [46, -62], [-46, 62], [46, 62],
+    [-26, -64], [26, 64], [22, -44], [-22, 44],
+    [-58, -56], [58, 56], [-30, 44], [30, -44],
+  ],
+};
+
+// ===========================================================================
+// IRONCLAD DOCKYARD — coastal container port, 90 m half-size (180 m across)
+// ===========================================================================
+const HARBOR_COLLIDERS: MapCollider[] = [
+  // Central customs warehouse blocks framing the cross-pier avenues.
+  box('cust-nw', -14, -14, 8, 7.5, 8, 'building'),
+  box('cust-ne', 14, -14, 8, 7.5, 8, 'building'),
+  box('cust-sw', -14, 14, 8, 7.5, 8, 'building'),
+  box('cust-se', 14, 14, 8, 7.5, 8, 'building'),
+
+  // Twin east-west freight underpasses crossing the north and south cargo yards.
+  elevatedBox('freight-roof-n', 0, -38, 44, 15, 4.8, 1.2, 'tunnel'),
+  elevatedBox('freight-roof-s', 0, 38, 44, 15, 4.8, 1.2, 'tunnel'),
+  ...symmetricColliders([
+    ['freight-wall-out', 0, -44, 44, 4.0, 3, 'tunnel'],
+    ['freight-wall-in', 0, -32, 44, 4.0, 3, 'tunnel'],
+  ]),
+  ...symmetricElevated([
+    ['freight-roof-crate', -8, -38, 3.5, 2.2, 6.2, 1.4, 'crate'],
+  ]),
+
+  // Elevated gantry crane loading platforms on the west and east quays.
+  ...symmetricElevated([
+    ['deck-gantry', -44, 0, 12, 18, 4.2, 0.6, 'platform'],
+    ['deck-gantry-cover', -46.5, -5.8, 2.0, 3.2, 5.7, 1.5, 'crate'],
+  ]),
+  ...symmetricColliders([
+    ['gantry-pillar-a', -49, -8, 1.2, 3.6, 1.2, 'metal'],
+    ['gantry-pillar-b', -39, -8, 1.2, 3.6, 1.2, 'metal'],
+    ['gantry-pillar-c', -49, 8, 1.2, 3.6, 1.2, 'metal'],
+    ['gantry-pillar-d', -39, 8, 1.2, 3.6, 1.2, 'metal'],
+  ]),
+
+  // Port watchtowers, sea-wall warehouses, ISO shipping container rows & quay barriers.
+  ...symmetricColliders([
+    ['port-tower-nw', -38, -24, 6, 7.2, 6, 'tower'],
+    ['warehouse-w', -66, -34, 12, 7.5, 16, 'building'],
+    ['container-row-a', -54, -54, 10, 3.0, 4.2, 'crate'],
+    ['container-row-b', -32, -56, 4.2, 3.0, 10, 'crate'],
+    ['container-row-c', 56, -18, 4.2, 3.0, 10, 'crate'],
+    ['container-row-d', 36, -54, 10, 3.0, 4.2, 'crate'],
+    ['dock-wall-a', -14, -56, 8, 3.2, 2.0, 'wall'],
+    ['dock-wall-b', 14, -56, 8, 3.2, 2.0, 'wall'],
+    ['dock-crate-mid', -26, 18, 4.2, 3.0, 8.5, 'crate'],
+    ['quay-cover-n', 0, -19, 6, 2.4, 1.8, 'cover'],
+    ['quay-cover-w', -19, 0, 1.8, 2.4, 6, 'cover'],
+  ]),
+];
+
+const HARBOR_RAMPS: MapRampDef[] = symmetricRamps([
+  ['ramp-freight', 0, -51.5, 4.5, 12, 4.8, '+z', 'concrete'],
+  ['ramp-gantry', -55.5, 0, 4.5, 11, 4.2, '+x', 'concrete'],
+]);
+
+const IRON_HARBOR: MapDef = {
+  id: 'iron_harbor',
+  name: 'Ironclad Dockyard',
+  tagline: 'Coastal container port · Freight tunnels · Combined arms',
+  description: 'A rain-slicked deep-water container terminal with twin east-west freight underpasses, elevated gantry decks, shipping container alleys, tanks, and gunships.',
+  theme: 'harbor',
+  halfSize: 90,
+  palette: {
+    skyTop: '#24303c',
+    skyHorizon: '#68798a',
+    fog: '#556574',
+    ground: '#333940',
+    groundAlt: '#464d56',
+    accent: '#c49b63',
+    sun: '#d8e3ed',
+  },
+  colliders: HARBOR_COLLIDERS,
+  ramps: HARBOR_RAMPS,
+  spawns: symmetricSpawns(-72, [
+    [0, -3], [-6, -2.5], [6, -2.5], [-4, 0], [4, 0], [0, 2.5], [-10, 0], [10, 0],
+  ]),
+  weaponPads: symmetricPads([
+    ['smg', -26, -12],
+    ['dmr', -52, -38],
+    ['lmg', 28, -26],
+    ['gl', -16, -26],
+    ['sniper', -68, -62],
+    ['rocket', 32, 10],
+    ['shotgun', -10, 26],
+    ['voidblade', -26, 38],
+    ['overshield', -70, 26],
+    ['bubble', 24, -46],
+  ]),
+  vehicles: [
+    { id: 'v-tank-a', x: -74, z: -8, yaw: Math.PI, kind: 'tank' },
+    { id: 'v-tank-b', x: 74, z: 8, yaw: 0, kind: 'tank' },
+    { id: 'v-raider-a', x: 48, z: -66, yaw: Math.PI / 2, kind: 'raider' },
+    { id: 'v-raider-b', x: -48, z: 66, yaw: -Math.PI / 2, kind: 'raider' },
+    { id: 'v-gun-a', x: -66, z: 46, yaw: 0, kind: 'gunship' },
+    { id: 'v-sky-a', x: 66, z: -46, yaw: Math.PI, kind: 'skybike' },
+  ],
+  hillPoints: [
+    [0, 0, 0],
+    [-26, 0, 0],
+    [26, 0, 0],
+    [0, 0, -25],
+    [0, 0, 25],
+  ],
+  bases: { alpha: { x: 0, z: -78 }, bravo: { x: 0, z: 78 } },
+  ballSpawn: [0, 0, 0],
+  nav: [
+    // North / south pier aprons
+    [0, -72], [-12, -66], [12, -66], [-24, -66], [24, -66], [0, -64],
+    [0, 64], [-24, 66], [24, 66], [-12, 66], [12, 66], [0, 72],
+    // Central cross-pier avenues
+    [-28, 0], [-24, 0], [-10, -4], [10, 4], [24, 0], [28, 0],
+    [0, -24], [0, -10], [0, 0], [0, 10], [0, 24],
+    [-24, -24], [24, 24], [-24, 24], [24, -24],
+    // Twin east-west freight underpasses (under overhead tunnel roofs) and mouths
+    [-28, -38], [-16, -38], [0, -38], [16, -38], [28, -38],
+    [-28, 38], [-16, 38], [0, 38], [16, 38], [28, 38],
+    // Quay roads, gantry connectors & outer seawall lanes
+    [-46, -66], [46, -66], [-46, 66], [46, 66],
+    [-68, -62], [68, -62], [-68, 62], [68, 62],
+    [-74, -18], [-74, 0], [-74, 18], [74, -18], [74, 0], [74, 18],
+    [-46, -38], [46, -38], [-46, 38], [46, 38],
+    [-34, -12], [34, 12], [-34, 12], [34, -12],
+    [-66, 38], [66, -38],
+  ],
+};
+
+export const BUILTIN_MAPS: MapDef[] = [
+  UMBRA_BASIN,
+  CITADEL_NINE,
+  FROSTLINE,
+  UMBRA_DEPTHS,
+  KESTREL_AIRFIELD,
+  IRON_HARBOR,
+];

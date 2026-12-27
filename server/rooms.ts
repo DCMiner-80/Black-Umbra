@@ -8,6 +8,8 @@ import type {
   GameMode,
   LobbyMember,
   MatchSummary,
+  OperatorClass,
+  PickupWeaponId,
   PlaylistId,
   PlayerProfile,
   QueueUpdate,
@@ -19,7 +21,7 @@ import type {
   Team,
   VoicePresence,
 } from '../shared/types';
-import { ARMOR_COLORS, EMBLEMS, MODES, PLAYLISTS, RANKS, TICK_RATE } from '../shared/weapons';
+import { ARMOR_COLORS, EMBLEMS, LOADOUT_WEAPONS, MODES, OPERATOR_CLASSES, PLAYLISTS, RANKS, TICK_RATE } from '../shared/weapons';
 import {
   BUILTIN_MAPS,
   FORGE_MAP_ID,
@@ -76,6 +78,8 @@ interface MemberInternal {
   name: string;
   color: string;
   emblem: string;
+  operator: OperatorClass;
+  primaryWeapon?: PickupWeaponId;
   isBot: boolean;
   botDifficulty?: BotDifficulty;
   team: Team;
@@ -218,10 +222,14 @@ export class RoomManager {
   }
 
   private onHello(ws: WebSocket, msg: IncomingMessage): ClientSession {
+    const rawPrimary = (msg as { primaryWeapon?: unknown }).primaryWeapon;
+    const primaryWeapon = sanitizePrimaryWeapon(rawPrimary);
     const profile: PlayerProfile = {
       name: sanitizeName((msg as { name?: unknown }).name, 16, 'Recruit'),
       color: sanitizeColor((msg as { color?: unknown }).color),
       emblem: sanitizeEmblem((msg as { emblem?: unknown }).emblem),
+      operator: sanitizeOperator((msg as { operator?: unknown }).operator),
+      ...(primaryWeapon ? { primaryWeapon } : {}),
     };
     const id = randomId('p-');
     const session: ClientSession = {
@@ -402,6 +410,7 @@ export class RoomManager {
       name: m.name,
       color: m.color,
       emblem: m.emblem,
+      operator: m.operator,
       isBot: m.isBot,
       team: m.team,
       ready: m.isBot || m.id === room.hostId ? true : m.ready,
@@ -601,6 +610,8 @@ export class RoomManager {
           name: s.profile.name,
           color: s.profile.color,
           emblem: s.profile.emblem,
+          operator: s.profile.operator ?? 'assault',
+          ...(s.profile.primaryWeapon ? { primaryWeapon: s.profile.primaryWeapon } : {}),
           isBot: false,
           team: this.chooseBalancedTeam(room),
           ready: true,
@@ -666,6 +677,13 @@ export class RoomManager {
     }
     if (p.color !== undefined) patch.color = sanitizeColor(p.color);
     if (typeof p.emblem === 'string' && EMBLEMS.includes(p.emblem)) patch.emblem = p.emblem;
+    if (typeof p.operator === 'string' && (OPERATOR_CLASSES as readonly string[]).includes(p.operator)) {
+      patch.operator = p.operator as OperatorClass;
+    }
+    if (p.primaryWeapon !== undefined) {
+      const primary = sanitizePrimaryWeapon(p.primaryWeapon);
+      if (primary) patch.primaryWeapon = primary;
+    }
     return patch;
   }
 
@@ -679,6 +697,8 @@ export class RoomManager {
         if (patch.name) m.name = patch.name;
         if (patch.color) m.color = patch.color;
         if (patch.emblem) m.emblem = patch.emblem;
+        if (patch.operator) m.operator = patch.operator;
+        if (patch.primaryWeapon) m.primaryWeapon = patch.primaryWeapon;
       }
       room.match?.updateProfile(session.id, patch);
       this.broadcastRoom(room);
@@ -740,6 +760,8 @@ export class RoomManager {
           name: session.profile.name,
           color: session.profile.color,
           emblem: session.profile.emblem,
+          operator: session.profile.operator ?? 'assault',
+          ...(session.profile.primaryWeapon ? { primaryWeapon: session.profile.primaryWeapon } : {}),
           isBot: false,
           team: 'alpha',
           ready: true,
@@ -806,6 +828,8 @@ export class RoomManager {
       name: session.profile.name,
       color: session.profile.color,
       emblem: session.profile.emblem,
+      operator: session.profile.operator ?? 'assault',
+      ...(session.profile.primaryWeapon ? { primaryWeapon: session.profile.primaryWeapon } : {}),
       isBot: false,
       team: this.chooseBalancedTeam(room),
       ready: false,
@@ -1133,11 +1157,14 @@ export class RoomManager {
       name = `Vex ${i}`;
     }
     const level = 4 + Math.floor(Math.random() * 26);
+    const botIndex = room.members.filter((m) => m.isBot).length;
+    const operator = OPERATOR_CLASSES[botIndex % OPERATOR_CLASSES.length];
     const member: MemberInternal = {
       id: `bot-${randomId('')}`,
       name,
       color: ARMOR_COLORS[Math.floor(Math.random() * ARMOR_COLORS.length)],
       emblem: EMBLEMS[Math.floor(Math.random() * EMBLEMS.length)],
+      operator,
       isBot: true,
       botDifficulty: room.settings.botDifficulty,
       team: this.chooseBalancedTeam(room),
@@ -1228,6 +1255,8 @@ export class RoomManager {
       team: m.team,
       color: m.color,
       emblem: m.emblem,
+      operator: m.operator,
+      ...(m.primaryWeapon && !m.isBot ? { primaryWeapon: m.primaryWeapon } : {}),
       isBot: m.isBot,
       ...(m.isBot ? { botDifficulty: m.botDifficulty ?? room.settings.botDifficulty } : {}),
       connected: true,
@@ -1480,6 +1509,20 @@ function sanitizeEmblem(raw: unknown): string {
   return EMBLEMS[0];
 }
 
+function sanitizeOperator(raw: unknown): OperatorClass {
+  if (typeof raw === 'string' && (OPERATOR_CLASSES as readonly string[]).includes(raw)) {
+    return raw as OperatorClass;
+  }
+  return 'assault';
+}
+
+function sanitizePrimaryWeapon(raw: unknown): PickupWeaponId | undefined {
+  if (typeof raw === 'string' && (LOADOUT_WEAPONS as readonly string[]).includes(raw)) {
+    return raw as PickupWeaponId;
+  }
+  return undefined;
+}
+
 function sanitizeChatText(raw: unknown): string {
   return String(raw ?? '')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
@@ -1497,8 +1540,8 @@ function pickMatchConfig(playlist: PlaylistId): { mode: GameMode; mapId: string 
   const modes = PLAYLISTS[playlist].modes;
   const mode = modes[Math.floor(Math.random() * modes.length)];
   let pool: string[];
-  if (mode === 'ctf') pool = ['frostline', 'umbra_basin', 'umbra_depths'];
-  else if (mode === 'oddball' || mode === 'koth') pool = ['citadel_nine', 'umbra_basin', 'umbra_depths'];
+  if (mode === 'ctf') pool = ['kestrel_airfield', 'iron_harbor', 'frostline', 'umbra_basin', 'umbra_depths'];
+  else if (mode === 'oddball' || mode === 'koth') pool = ['kestrel_airfield', 'iron_harbor', 'citadel_nine', 'umbra_basin', 'umbra_depths'];
   else if (mode === 'infection') pool = ['citadel_nine', 'frostline', 'umbra_depths'];
   else pool = BUILTIN_MAPS.map((m) => m.id);
   return { mode, mapId: pool[Math.floor(Math.random() * pool.length)] };

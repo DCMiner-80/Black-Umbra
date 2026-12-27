@@ -386,40 +386,65 @@ const SKY_FRAGMENT = /* glsl */ `
   void main() {
     vec3 d = normalize(vDir);
     float h = d.y;
-    vec3 col = mix(horizonColor, topColor, smoothstep(-0.03, 0.68, h));
-    col = mix(col, horizonColor * 0.4, 1.0 - smoothstep(-0.4, 0.0, h));
+    // Physically-inspired Rayleigh zenith gradient + atmospheric horizon scattering.
+    float zenithT = pow(clamp(h, 0.0, 1.0), 0.58);
+    vec3 col = mix(horizonColor, topColor, zenithT);
+    // Warm/cool atmospheric thickness right at the horizon rim.
+    float horizonMist = exp(-max(h, 0.0) * 6.5);
+    col = mix(col, horizonColor * 1.08, horizonMist * 0.42);
+    col = mix(col, horizonColor * 0.36, 1.0 - smoothstep(-0.38, 0.0, h));
 
+    // Mie forward scattering aureole + crisp solar disk.
     float sd = max(dot(d, sunDir), 0.0);
-    float band = exp(-abs(h - 0.035) * 10.0);
-    // Broad sunset glow + horizon haze band.
-    col += sunColor * (pow(sd, 5.0) * 0.3 + pow(sd, 38.0) * 0.6);
-    col += mix(sunColor, accent, 0.5) * band * (0.1 + 0.5 * pow(sd, 2.0));
-    // Sun disc (HDR so bloom catches it).
-    col += sunColor * smoothstep(0.9992, 0.99968, sd) * 3.4;
+    float band = exp(-abs(h - 0.032) * 9.5);
+    float mieBroad = pow(sd, 4.5) * 0.28 + pow(sd, 24.0) * 0.48;
+    float mieTight = pow(sd, 160.0) * 0.85;
+    col += sunColor * (mieBroad + mieTight);
+    col += mix(sunColor, accent, 0.48) * band * (0.1 + 0.48 * pow(sd, 2.0));
+    // Sun disc (HDR so bloom catches it cleanly).
+    col += sunColor * smoothstep(0.9991, 0.99968, sd) * 3.8;
 
     float cloudMask = 0.0;
     if (h > -0.035 && cloudAmount > 0.001) {
-      vec2 p = d.xz / (max(h, 0.0) + 0.15);
-      float t = time * 0.006;
-      vec2 uv = p * 1.1 + vec2(t, t * 0.35);
+      vec2 p = d.xz / (max(h, 0.0) + 0.145);
+      float t = time * 0.0055;
+      // High wispy cirrus layer.
+      vec2 cirrusUv = p * 0.72 + vec2(t * 0.6, -t * 0.28) + 3.1;
+      float cirrusN = fbm(cirrusUv * vec2(1.9, 0.75) + fbm(cirrusUv * 0.9) * 0.35);
+      float cirrusMask = smoothstep(0.56, 0.84, cirrusN) * smoothstep(0.02, 0.22, h) * (1.0 - smoothstep(0.65, 0.98, h) * 0.55);
+      vec3 cirrusCol = mix(cloudLit, sunColor, 0.35 + 0.45 * pow(sd, 2.0));
+      col = mix(col, cirrusCol, clamp(cirrusMask * cloudAmount * 0.38, 0.0, 0.45));
+
+      // Lower cumulus deck with sunlit silver-lining rims and shadowed undersides.
+      vec2 uv = p * 1.12 + vec2(t, t * 0.34);
       #ifdef LOW_Q
         float n = fbm(uv);
       #else
-        float n = fbm(uv + fbm(uv * 0.62 + 4.0) * 0.55);
+        float n = fbm(uv + fbm(uv * 0.64 + 4.0) * 0.52);
       #endif
-      vec2 uv2 = p * 2.8 - vec2(t * 1.5, t * 0.2) + 9.0;
+      vec2 uv2 = p * 2.85 - vec2(t * 1.45, t * 0.2) + 9.0;
       float n2 = fbm(uv2);
-      float cover = mix(0.6, 0.43, storminess);
-      float c1 = smoothstep(cover, cover + 0.21, n * 0.86 + n2 * 0.2);
-      float fade = smoothstep(-0.03, 0.055, h) * (1.0 - smoothstep(0.68, 1.0, h) * 0.72);
+      // Sample slightly toward the sun to approximate directional cloud self-shadowing.
+      vec2 sunStep = normalize(sunDir.xz + vec2(0.0001)) * 0.11;
+      float nSun = fbm(uv + sunStep);
+      float selfLit = clamp((n - nSun) * 2.4 + 0.52, 0.0, 1.0);
+
+      float cover = mix(0.58, 0.41, storminess);
+      float density = n * 0.84 + n2 * 0.22;
+      float c1 = smoothstep(cover, cover + 0.22, density);
+      float fade = smoothstep(-0.028, 0.06, h) * (1.0 - smoothstep(0.7, 1.0, h) * 0.68);
       cloudMask = clamp(c1 * cloudAmount * fade, 0.0, 1.0);
-      float lit = clamp(pow(sd, 1.7) * 1.2 + (1.0 - n) * 0.3 + band * 0.35, 0.0, 1.0);
-      vec3 ccol = mix(cloudColor, cloudLit, lit);
-      ccol += sunColor * pow(sd, 6.0) * 0.55;
-      ccol += cloudLit * smoothstep(0.5, 0.78, n2) * band * 0.5;
+      float rim = smoothstep(cover, cover + 0.14, density) * (1.0 - smoothstep(cover + 0.14, cover + 0.32, density));
+      float lit = clamp(selfLit * 0.58 + pow(sd, 1.6) * 0.85 + (1.0 - n) * 0.24 + band * 0.3, 0.0, 1.0);
+      vec3 darkBase = cloudColor * mix(0.68, 0.54, storminess);
+      vec3 ccol = mix(darkBase, cloudLit, lit);
+      // Silver-lining forward scatter around cloud edges facing the sun.
+      ccol += sunColor * (pow(sd, 5.0) * 0.48 + rim * pow(sd, 2.2) * 0.65);
+      ccol += cloudLit * smoothstep(0.5, 0.78, n2) * band * 0.42;
       ccol += vec3(0.62, 0.76, 1.0) * flash * (0.3 + 0.9 * smoothstep(0.35, 0.75, n));
+      // Aerial perspective fades distant horizon clouds softly into horizon color.
+      ccol = mix(horizonColor * 1.04, ccol, smoothstep(0.0, 0.18, h));
       col = mix(col, ccol, cloudMask * 0.94);
-      col += cloudLit * smoothstep(cover + 0.12, cover + 0.36, n2) * pow(sd, 4.0) * band * 0.5;
     }
     col += vec3(0.6, 0.75, 1.0) * flash * 0.07 * (1.0 - cloudMask * 0.5);
 

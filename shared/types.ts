@@ -4,20 +4,34 @@ export type Vec3 = [number, number, number];
 export type Team = 'alpha' | 'bravo';
 export type GameMode = 'slayer' | 'oddball' | 'ctf' | 'koth' | 'infection';
 export type PlaylistId = 'quick' | 'slayer' | 'objective' | 'infection';
-export type WeaponId = 'pulse' | 'sidearm' | 'shotgun' | 'sniper' | 'rocket' | 'voidblade' | 'turret';
+export type WeaponId =
+  | 'pulse'
+  | 'sidearm'
+  | 'shotgun'
+  | 'sniper'
+  | 'rocket'
+  | 'voidblade'
+  | 'smg'
+  | 'dmr'
+  | 'lmg'
+  | 'gl'
+  | 'turret';
 export type PickupWeaponId = Exclude<WeaponId, 'turret'>;
 export type EquipmentId = 'bubble';
 export type PowerupId = 'overshield' | 'grenades';
 export type GrenadeId = 'frag' | 'plasma';
 export type BotDifficulty = 'recruit' | 'normal' | 'heroic' | 'legendary';
-export type MapTheme = 'canyon' | 'citadel' | 'frost' | 'forge';
-export type VehicleKind = 'raider' | 'skybike';
+export type MapTheme = 'canyon' | 'citadel' | 'frost' | 'forge' | 'desert' | 'harbor';
+export type VehicleKind = 'raider' | 'skybike' | 'tank' | 'gunship';
+export type OperatorClass = 'assault' | 'recon' | 'heavy' | 'breacher';
 export type Quality = 'low' | 'medium' | 'high';
 
 export interface PlayerProfile {
   name: string;
   color: string;
   emblem: string;
+  operator?: OperatorClass;
+  primaryWeapon?: PickupWeaponId;
 }
 
 export interface GameSettings {
@@ -246,6 +260,8 @@ export interface PlayerSnapshot {
   team: Team;
   color: string;
   emblem: string;
+  /** Visual tactical operator archetype (defaults to 'assault'). */
+  operator?: OperatorClass;
   isBot: boolean;
   botDifficulty?: BotDifficulty;
   x: number;
@@ -261,6 +277,7 @@ export interface PlayerSnapshot {
   sliding?: boolean;
   mantling?: boolean;
   sprinting?: boolean;
+  crouching?: boolean;
   /** True only while this player has server-verified Developer Mode. */
   developerMode?: boolean;
   alive: boolean;
@@ -330,9 +347,9 @@ export interface HillState {
 
 export interface ProjectileSnapshot {
   id: string;
-  /** 'bolt' is a high-velocity physical sniper round; 'missile' is a Skybike seeking missile. */
-  kind: 'rocket' | 'frag' | 'plasma' | 'bolt' | 'missile';
-  /** Weapon that fired a 'bolt' projectile. */
+  /** 'bolt' is a high-velocity sniper round; 'missile' is seeking; 'shell' is a 120mm tank shell; 'grenade40' is an arcing 40mm GL round. */
+  kind: 'rocket' | 'frag' | 'plasma' | 'bolt' | 'missile' | 'shell' | 'grenade40';
+  /** Weapon that fired a 'bolt' or 'grenade40' projectile. */
   weapon?: WeaponId;
   /** Locked enemy player id for a seeking missile; null when flying straight. */
   targetId?: string | null;
@@ -371,6 +388,8 @@ export interface VehicleSnapshot {
   /** Nose pitch in radians (positive is nose up) from ramps or flight. */
   pitch: number;
   yaw: number;
+  /** Independent turret world yaw for armoured vehicles (tank). */
+  turretYaw?: number;
   /** Yaw rate in rad/s for smooth client extrapolation between snapshots. */
   yawVel: number;
   vx: number;
@@ -383,7 +402,7 @@ export interface VehicleSnapshot {
   boost: number;
   wheelSpin: number;
   destroyedAt: number | null;
-  /** Enemy player id currently auto-locked by a Skybike's seeking missiles. */
+  /** Enemy player id currently auto-locked by a Skybike's or Gunship's seeking missiles. */
   lockTargetId?: string | null;
 }
 
@@ -421,12 +440,12 @@ export type GameEvent =
       victimId: string;
       victimName: string;
       victimTeam: Team;
-      weapon: WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble' | 'missile';
+      weapon: WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble' | 'missile' | 'shell' | 'grenade40';
       headshot: boolean;
       teamKill: boolean;
       infected: boolean;
     }
-  | { id: number; type: 'explosion'; kind: 'rocket' | 'frag' | 'plasma' | 'missile'; x: number; y: number; z: number; radius: number; ownerId: string; team: Team }
+  | { id: number; type: 'explosion'; kind: 'rocket' | 'frag' | 'plasma' | 'missile' | 'shell' | 'grenade40'; x: number; y: number; z: number; radius: number; ownerId: string; team: Team }
   | { id: number; type: 'pickup'; playerId: string; item: string; x: number; y: number; z: number }
   | { id: number; type: 'flag'; action: 'taken' | 'dropped' | 'returned' | 'captured'; team: Team; playerId?: string; playerName?: string; x?: number; z?: number }
   | { id: number; type: 'ball'; action: 'taken' | 'dropped' | 'returned' | 'scored'; playerId?: string; playerName?: string }
@@ -579,6 +598,7 @@ export interface LobbyMember {
   name: string;
   color: string;
   emblem: string;
+  operator?: OperatorClass;
   isBot: boolean;
   team: Team;
   ready: boolean;
@@ -633,6 +653,8 @@ export interface ClientHello {
   name: string;
   color: string;
   emblem: string;
+  operator?: OperatorClass;
+  primaryWeapon?: PickupWeaponId;
   settings?: Partial<GameSettings>;
 }
 

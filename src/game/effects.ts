@@ -663,7 +663,7 @@ interface BubbleView {
 
 interface ProjectileView {
   group: THREE.Group;
-  kind: 'rocket' | 'missile' | 'frag' | 'plasma' | 'bolt';
+  kind: ProjectileSnapshot['kind'];
   /** True for high-velocity sniper rounds: elongated slug, no gravity. */
   isBolt: boolean;
   serverX: number;
@@ -1592,6 +1592,17 @@ export class FxSystem {
       f.part(group, 'box', dark, [0, 0, 0.22], [0.28, 0.03, 0.16], [0, 0, 0], false);
       f.part(group, 'box', dark, [0, 0, 0.22], [0.03, 0.28, 0.16], [0, 0, 0], false);
       addGlow('#ffc489', 1.7, 0.66, [0, 0, 0.46]);
+    } else if (p.kind === 'shell') {
+      // 120mm AP-HE tank shell: heavy tungsten penetrator with glowing tracer base.
+      const steel = f.mat('steel');
+      f.part(group, 'cylinder', steel, [0, 0, 0.05], [0.068, 0.56, 0.068], [Math.PI / 2, 0, 0], false);
+      f.part(group, 'cone', f.accent('#ffdca0', 1.6), [0, 0, -0.34], [0.072, 0.24, 0.072], [-Math.PI / 2, 0, 0], false);
+      addGlow('#ffc878', 2.4, 0.82, [0, 0, 0.36]);
+    } else if (p.kind === 'grenade40') {
+      // 40mm rotary launcher shell: olive body with brass rotating band & nose cap.
+      f.part(group, 'cylinder', f.mat('olive'), [0, 0, 0.02], [0.055, 0.19, 0.055], [Math.PI / 2, 0, 0], false);
+      f.part(group, 'sphere', f.accent('#d4a763', 0.9), [0, 0, -0.09], [0.055, 0.055, 0.07], undefined, false);
+      addGlow('#e8be7d', 1.1, 0.34, [0, 0, 0.14]);
     } else if (p.kind === 'plasma') {
       f.part(group, 'sphere', f.accent('#54e6ff', 2.6), [0, 0, 0], [0.12, 0.12, 0.12], undefined, false);
       addGlow('#47e4ff', 2.7, 0.95, [0, 0, 0]);
@@ -1793,8 +1804,10 @@ export class FxSystem {
     for (const v of this.projectiles.values()) {
       const t = Math.min(0.28, (nowPerf - v.recvPerf) / 1000);
       let ty = v.serverY + v.vy * t;
-      // Rockets, seeking missiles and sniper bolts fly flat; grenades arc under gravity.
-      if (v.kind !== 'rocket' && v.kind !== 'missile' && !v.isBolt) ty -= 0.5 * 23 * t * t;
+      // Rockets, seeking missiles and sniper bolts fly flat; shells and grenades arc under gravity.
+      if (v.kind === 'shell') ty -= 0.5 * 4.5 * t * t;
+      else if (v.kind === 'grenade40') ty -= 0.5 * 14 * t * t;
+      else if (v.kind !== 'rocket' && v.kind !== 'missile' && !v.isBolt) ty -= 0.5 * 23 * t * t;
       _v1.set(v.serverX + v.vx * t, ty, v.serverZ + v.vz * t);
       v.smooth.lerp(_v1, 1 - Math.exp(-28 * step));
       v.group.position.copy(v.smooth);
@@ -1877,16 +1890,16 @@ export class FxSystem {
           v.lightTimer = 0.055;
           this.lightPool.flash(v.smooth.x, v.smooth.y, v.smooth.z, '#ffb35c', 13, 9, 0.09);
         }
-      } else if (v.kind === 'rocket') {
+      } else if (v.kind === 'rocket' || v.kind === 'shell') {
         _v2.set(v.vx, v.vy, v.vz);
         if (_v2.lengthSq() > 0.01) {
           _v2.normalize();
           _q.setFromUnitVectors(_fwd, _v2);
-          v.group.quaternion.slerp(_q, 0.35);
+          v.group.quaternion.slerp(_q, 0.45);
         }
         v.fireTimer -= step;
         if (v.fireTimer <= 0) {
-          v.fireTimer = 0.028;
+          v.fireTimer = v.kind === 'shell' ? 0.022 : 0.028;
           const jx = (Math.random() - 0.5) * 0.12;
           const jy = (Math.random() - 0.5) * 0.12;
           const jz = (Math.random() - 0.5) * 0.12;
@@ -1898,7 +1911,7 @@ export class FxSystem {
             vy: 0.3 + Math.random() * 0.6,
             vz: -v.vz * 0.08 + (Math.random() - 0.5) * 0.8,
             life: 0.22 + Math.random() * 0.12,
-            size: 0.16,
+            size: v.kind === 'shell' ? 0.19 : 0.16,
             sizeEnd: 0.34,
             color: Math.random() > 0.5 ? '#ffd38a' : '#ff8a3d',
             brightness: 2.2 + Math.random() * 0.7,
@@ -1935,6 +1948,36 @@ export class FxSystem {
         if (v.lightTimer <= 0) {
           v.lightTimer = 0.06;
           this.lightPool.flash(v.smooth.x, v.smooth.y, v.smooth.z, '#ff9f55', 16, 9, 0.1);
+        }
+      } else if (v.kind === 'grenade40') {
+        _v2.set(v.vx, v.vy, v.vz);
+        if (_v2.lengthSq() > 0.01) {
+          _v2.normalize();
+          _q.setFromUnitVectors(_fwd, _v2);
+          v.group.quaternion.slerp(_q, 0.45);
+        }
+        v.smokeTimer -= step;
+        if (v.smokeTimer <= 0 && this.projectiles.size < 24) {
+          v.smokeTimer = 0.055;
+          this.smokePool.spawn({
+            x: v.smooth.x,
+            y: v.smooth.y,
+            z: v.smooth.z,
+            vx: (Math.random() - 0.5) * 0.35,
+            vy: 0.25 + Math.random() * 0.25,
+            vz: (Math.random() - 0.5) * 0.35,
+            life: 0.48 + Math.random() * 0.22,
+            size: 0.11,
+            sizeEnd: 0.36,
+            color: '#9b948a',
+            brightness: 0.9,
+            alpha: 0.28,
+            gravity: -0.3,
+            drag: 1.8,
+            rotVel: (Math.random() - 0.5) * 1.1,
+            fadeIn: 0.1,
+            fadePow: 1.6,
+          });
         }
       } else if (v.kind === 'plasma') {
         v.spin += step * 5;

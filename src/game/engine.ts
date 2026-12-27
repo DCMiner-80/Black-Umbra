@@ -14,7 +14,16 @@ import type {
   VehicleSnapshot,
   WeaponId,
 } from '../../shared/types';
-import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS, EQUIPMENT, VEHICLE_ENTER_RANGE, VEHICLE_ENTER_VERTICAL_TOLERANCE, SKYBIKE_ENTER_VERTICAL_TOLERANCE } from '../../shared/weapons';
+import {
+  INFECTION_TEAM_COLORS,
+  TEAM_COLORS,
+  WEAPONS,
+  EQUIPMENT,
+  VEHICLE_ENTER_RANGE,
+  VEHICLE_ENTER_VERTICAL_TOLERANCE,
+  SKYBIKE_ENTER_VERTICAL_TOLERANCE,
+  GUNSHIP_ENTER_VERTICAL_TOLERANCE,
+} from '../../shared/weapons';
 import { TUNING_CONFIG } from '../../shared/tuning';
 import {
   createMoveState,
@@ -50,8 +59,10 @@ import { BallisticSystem } from './ballistics';
 import {
   ModelFactory,
   PlayerModel,
+  createGunshipModel,
   createRaiderModel,
   createSkybikeModel,
+  createTankModel,
   createWeaponModel,
   disposeModelGeometry,
   type PoseInput,
@@ -101,6 +112,7 @@ interface VehicleSample {
   vy: number;
   pitch: number;
   yaw: number;
+  turretYaw: number;
   yawVel: number;
   vx: number;
   vz: number;
@@ -122,6 +134,7 @@ interface VehicleRunner {
   vy: number;
   pitch: number;
   yaw: number;
+  turretYaw: number;
   yawVel: number;
   vx: number;
   vz: number;
@@ -340,6 +353,7 @@ export class GameEngine {
   private viewModels = new Map<WeaponId, WeaponModelInfo>();
   private muzzleFlash = new THREE.Group();
   private muzzleFlashMats: THREE.MeshBasicMaterial[] = [];
+  private muzzleLight = new THREE.PointLight('#ffbe6b', 0, 14, 2);
   private activeViewModel: WeaponId | null = null;
   private readonly rig = new WeaponRig();
   private readonly rigPose: RigPose = createRigPose();
@@ -427,7 +441,7 @@ export class GameEngine {
     this.settings = { ...settings, fov: baseFov };
     this.profile = { ...profile };
     this.callbacks = callbacks;
-    this.camera = new THREE.PerspectiveCamera(baseFov, 16 / 9, 0.07, 520);
+    this.camera = new THREE.PerspectiveCamera(baseFov, 16 / 9, 0.07, 720);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
     this.camera.add(this.viewGroup);
@@ -477,6 +491,8 @@ export class GameEngine {
     this.muzzleFlash.add(flashCore);
     this.muzzleFlash.visible = false;
     this.viewGroup.add(this.muzzleFlash);
+    this.muzzleLight.intensity = 0;
+    this.scene.add(this.muzzleLight);
 
     // Renderer.
     try {
@@ -863,11 +879,17 @@ export class GameEngine {
     for (const p of snapshot.players) {
       if (p.id === snapshot.youId) continue;
       seen.add(p.id);
+      const op = p.operator ?? 'assault';
       let r = this.runners.get(p.id);
+      if (r && r.model.operator !== op) {
+        r.model.dispose();
+        this.runners.delete(p.id);
+        r = undefined;
+      }
       if (!r) {
         const model = new PlayerModel(
           this.factory,
-          { id: p.id, name: p.name, team: p.team, color: p.color, emblem: p.emblem, infected: p.infected },
+          { id: p.id, name: p.name, team: p.team, color: p.color, emblem: p.emblem, infected: p.infected, operator: op },
           this.hud.labelsLayer,
         );
         model.root.position.set(p.x, p.y, p.z);
@@ -876,7 +898,7 @@ export class GameEngine {
           model,
           samples: [],
           pos: new THREE.Vector3(p.x, p.y, p.z),
-          pose: { alive: true, movingSpeed: 0, firing: 0, reloading: false, vehicleId: null, time: 0 },
+          pose: { alive: true, movingSpeed: 0, firing: 0, reloading: false, vehicleId: null, time: 0, pitch: 0, crouching: false, sprinting: false },
           speed: 0,
           firingUntil: 0,
           lookKey: this.lookKey(p),
@@ -895,7 +917,7 @@ export class GameEngine {
       const key = this.lookKey(p);
       if (key !== r.lookKey) {
         r.lookKey = key;
-        r.model.setLook({ id: p.id, name: p.name, team: p.team, color: p.color, emblem: p.emblem, infected: p.infected });
+        r.model.setLook({ id: p.id, name: p.name, team: p.team, color: p.color, emblem: p.emblem, infected: p.infected, operator: op });
       }
     }
     for (const [id, r] of this.runners) {
@@ -908,7 +930,7 @@ export class GameEngine {
   }
 
   private lookKey(p: PlayerSnapshot): string {
-    return `${p.team}|${p.color}|${p.emblem}|${p.name}|${p.infected}`;
+    return `${p.team}|${p.color}|${p.emblem}|${p.name}|${p.infected}|${p.operator ?? 'assault'}`;
   }
 
   private syncVehicles(snapshot: GameSnapshot): void {
@@ -916,13 +938,21 @@ export class GameEngine {
     seen.clear();
     for (const v of snapshot.vehicles) {
       seen.add(v.id);
-      const kind: VehicleKind = v.kind === 'skybike' ? 'skybike' : 'raider';
+      const kind: VehicleKind = v.kind === 'skybike' || v.kind === 'tank' || v.kind === 'gunship' ? v.kind : 'raider';
       const y = typeof v.y === 'number' && Number.isFinite(v.y) ? v.y : 0;
       const vy = typeof v.vy === 'number' && Number.isFinite(v.vy) ? v.vy : 0;
       const pitch = typeof v.pitch === 'number' && Number.isFinite(v.pitch) ? v.pitch : 0;
+      const turretYaw = typeof v.turretYaw === 'number' && Number.isFinite(v.turretYaw) ? v.turretYaw : v.yaw;
       let r = this.vehicles.get(v.id);
       if (!r) {
-        const model = kind === 'skybike' ? createSkybikeModel(this.factory) : createRaiderModel(this.factory);
+        const model =
+          kind === 'skybike'
+            ? createSkybikeModel(this.factory)
+            : kind === 'tank'
+              ? createTankModel(this.factory)
+              : kind === 'gunship'
+                ? createGunshipModel(this.factory)
+                : createRaiderModel(this.factory);
         this.scene.add(model.group);
         r = {
           model,
@@ -934,6 +964,7 @@ export class GameEngine {
           vy,
           pitch,
           yaw: v.yaw,
+          turretYaw,
           yawVel: v.yawVel,
           vx: v.vx,
           vz: v.vz,
@@ -961,6 +992,7 @@ export class GameEngine {
           vy,
           pitch,
           yaw: v.yaw,
+          turretYaw,
           yawVel: v.yawVel,
           vx: v.vx,
           vz: v.vz,
@@ -1188,8 +1220,15 @@ export class GameEngine {
           from = this.localShotOrigin(ev.weapon, origin, dir);
           if (ev.weapon === 'rocket') from.addScaledVector(dir, 0.8);
         }
-        if (ev.weapon !== 'rocket' && ev.weapon !== 'voidblade' && ev.weapon !== 'sniper') {
+        if (ev.weapon !== 'rocket' && ev.weapon !== 'voidblade' && ev.weapon !== 'sniper' && ev.weapon !== 'gl') {
           this.ballistics?.onShot(ev.weapon, def.tracer, from, end, dir, Boolean(ev.hit && ev.targetId), local);
+        }
+        if (ev.weapon !== 'voidblade') {
+          const lightDist = this.camera.position.distanceTo(from);
+          if (local || lightDist < 26) {
+            this.muzzleLight.position.copy(from);
+            this.muzzleLight.intensity = local ? 3.2 : Math.max(0.8, 2.2 * (1 - lightDist / 26));
+          }
         }
         // Spatial audio: occlusion, distance attenuation and supersonic whiz live in SoundSystem.
         this.audio.shotAt(ev.weapon, local, ev.origin, nowPerf);
@@ -1210,6 +1249,11 @@ export class GameEngine {
         } else {
           const r = this.runners.get(ev.playerId);
           if (r) r.firingUntil = nowPerf + 160;
+        }
+        const mDist = this.camera.position.distanceTo(_a.set(ev.origin[0], ev.origin[1], ev.origin[2]));
+        if (local || mDist < 34) {
+          this.muzzleLight.position.set(ev.origin[0], ev.origin[1], ev.origin[2]);
+          this.muzzleLight.intensity = local ? 4.2 : 2.6;
         }
         this.audio.shotAt('rocket', local, ev.origin, nowPerf);
         if (ev.playerId !== youId) {
@@ -1288,7 +1332,8 @@ export class GameEngine {
       }
       case 'explosion': {
         const pos = { x: ev.x, y: Math.max(0.8, ev.y), z: ev.z };
-        fx?.explosion(pos.x, pos.y, pos.z, ev.radius, ev.kind === 'plasma' ? '#67e8ff' : '#ff9a4b');
+        const blastColor = ev.kind === 'plasma' ? '#67e8ff' : ev.kind === 'shell' ? '#ff8e38' : ev.kind === 'grenade40' ? '#ffaa50' : '#ff9a4b';
+        fx?.explosion(pos.x, pos.y, pos.z, ev.radius, blastColor);
         const dist = Math.hypot(this.camera.position.x - ev.x, this.camera.position.y - pos.y, this.camera.position.z - ev.z);
         const nowPerf = performance.now();
         this.audio.explosionAt(ev.x, pos.y, ev.z, nowPerf);
@@ -1306,10 +1351,19 @@ export class GameEngine {
         if (ev.playerId === youId || near) this.audio.pickup();
         if (ev.playerId === youId) {
           const names: Record<string, string> = {
-            pulse: WEAPONS.pulse.name.toUpperCase(), sidearm: WEAPONS.sidearm.name.toUpperCase(),
-            shotgun: WEAPONS.shotgun.name.toUpperCase(), sniper: WEAPONS.sniper.name.toUpperCase(),
-            rocket: WEAPONS.rocket.name.toUpperCase(), voidblade: WEAPONS.voidblade.name.toUpperCase(),
-            overshield: 'OVERSHIELD', grenades: 'GRENADE PACK', bubble: 'BUBBLE SHIELD',
+            pulse: WEAPONS.pulse.name.toUpperCase(),
+            sidearm: WEAPONS.sidearm.name.toUpperCase(),
+            shotgun: WEAPONS.shotgun.name.toUpperCase(),
+            sniper: WEAPONS.sniper.name.toUpperCase(),
+            rocket: WEAPONS.rocket.name.toUpperCase(),
+            voidblade: WEAPONS.voidblade.name.toUpperCase(),
+            smg: WEAPONS.smg.name.toUpperCase(),
+            dmr: WEAPONS.dmr.name.toUpperCase(),
+            lmg: WEAPONS.lmg.name.toUpperCase(),
+            gl: WEAPONS.gl.name.toUpperCase(),
+            overshield: 'OVERSHIELD',
+            grenades: 'GRENADE PACK',
+            bubble: 'BUBBLE SHIELD',
           };
           this.hud.popup(names[ev.item] ?? ev.item.toUpperCase(), 'objective');
         }
@@ -1449,7 +1503,10 @@ export class GameEngine {
     if (this.snapshot && id === this.snapshot.youId && this.local) {
       if (this.local.vehicleId) {
         const v = this.vehicles.get(this.local.vehicleId);
-        if (v) return { x: v.x, y: v.y + (v.kind === 'skybike' ? 0.85 : 0.8), z: v.z };
+        if (v) {
+          const yOff = v.kind === 'tank' ? 1.25 : v.kind === 'gunship' ? 1.15 : v.kind === 'skybike' ? 0.85 : 0.8;
+          return { x: v.x, y: v.y + yOff, z: v.z };
+        }
       }
       return { x: this.pred.x, y: this.pred.y, z: this.pred.z };
     }
@@ -1742,12 +1799,22 @@ export class GameEngine {
     const invert = this.settings.invertY ? -1 : 1;
     const driving = Boolean(this.local?.vehicleId);
     if (driving) {
-      // Accumulate a virtual wheel from mouse X; it re-centers in the frame loop.
-      this.vehicleMouseSteer = clamp(this.vehicleMouseSteer + dx * sens * VEHICLE_MOUSE_STEER_GAIN, -1, 1);
       const drivingKind = this.vehicles.get(this.local?.vehicleId ?? '')?.kind;
-      const minPitch = drivingKind === 'skybike' ? -0.85 : -0.28;
-      const maxPitch = drivingKind === 'skybike' ? 0.65 : 0.42;
-      this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, minPitch, maxPitch);
+      if (drivingKind === 'tank') {
+        // Tank mouse X rotates the 120mm turret independently while A/D steers the hull.
+        this.localYaw -= dx * sens;
+        if (this.localYaw > Math.PI * 3) this.localYaw -= Math.PI * 2;
+        if (this.localYaw < -Math.PI * 3) this.localYaw += Math.PI * 2;
+        this.vehicleMouseSteer = 0;
+        this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, -0.18, 0.36);
+      } else {
+        // Accumulate a virtual wheel from mouse X; it re-centers in the frame loop.
+        this.vehicleMouseSteer = clamp(this.vehicleMouseSteer + dx * sens * VEHICLE_MOUSE_STEER_GAIN, -1, 1);
+        const air = drivingKind === 'skybike' || drivingKind === 'gunship';
+        const minPitch = air ? -0.85 : -0.28;
+        const maxPitch = air ? 0.65 : 0.42;
+        this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, minPitch, maxPitch);
+      }
     } else {
       this.localYaw -= dx * sens;
       const pitchLim = TUNING_CONFIG.player.pitchLimit;
@@ -2186,6 +2253,9 @@ export class GameEngine {
         pose.reloading = s.reloading;
         pose.vehicleId = s.vehicleId;
         pose.time = this.time;
+        pose.pitch = interp.pitch;
+        pose.crouching = Boolean(s.crouching);
+        pose.sprinting = Boolean(s.sprinting);
         r.model.update(dt, pose, s.health, s.maxShield, s.shield);
       } else if (!alive) {
         // Allow the death fall animation to run, then keep the body on the ground.
@@ -2201,6 +2271,9 @@ export class GameEngine {
         pose.reloading = false;
         pose.vehicleId = null;
         pose.time = this.time;
+        pose.pitch = 0;
+        pose.crouching = false;
+        pose.sprinting = false;
         r.model.update(dt, pose, s.health, s.maxShield, s.shield);
       } else {
         r.model.root.visible = false;
@@ -2227,6 +2300,7 @@ export class GameEngine {
       let vy = r.vy;
       let pitch = r.pitch;
       let yaw = r.yaw;
+      let turretYaw = r.turretYaw;
       let yawVel = r.yawVel;
       let vx = r.vx;
       let vz = r.vz;
@@ -2246,13 +2320,14 @@ export class GameEngine {
           z = latest.z + latest.vz * extra;
           // Extrapolate heading with the authoritative yaw rate so turns do not freeze between snapshots.
           yaw = normalizeAngle(latest.yaw + latest.yawVel * extra);
+          turretYaw = latest.turretYaw;
           yawVel = latest.yawVel;
           vx = latest.vx; vz = latest.vz;
           vy = latest.vy; pitch = latest.pitch;
           speed = latest.speed; steer = latest.steer; boost = latest.boost; health = latest.health; wheelSpin = latest.wheelSpin; driverId = latest.driverId;
         } else if (nextIdx === 0) {
           const s = samples[0];
-          x = s.x; y = s.y; z = s.z; yaw = s.yaw; yawVel = s.yawVel; vx = s.vx; vz = s.vz;
+          x = s.x; y = s.y; z = s.z; yaw = s.yaw; turretYaw = s.turretYaw; yawVel = s.yawVel; vx = s.vx; vz = s.vz;
           vy = s.vy; pitch = s.pitch;
           speed = s.speed; steer = s.steer; boost = s.boost; health = s.health; wheelSpin = s.wheelSpin; driverId = s.driverId;
         } else {
@@ -2263,6 +2338,7 @@ export class GameEngine {
           y = a.y + (b.y - a.y) * alpha;
           z = a.z + (b.z - a.z) * alpha;
           yaw = lerpAngle(a.yaw, b.yaw, alpha);
+          turretYaw = lerpAngle(a.turretYaw, b.turretYaw, alpha);
           yawVel = b.yawVel;
           vx = b.vx; vz = b.vz;
           vy = b.vy; pitch = a.pitch + (b.pitch - a.pitch) * alpha;
@@ -2274,29 +2350,44 @@ export class GameEngine {
           driverId = b.driverId;
         }
       }
-      r.x = x; r.y = y; r.z = z; r.vy = vy; r.pitch = pitch; r.yaw = yaw; r.yawVel = yawVel; r.vx = vx; r.vz = vz;
+      r.x = x; r.y = y; r.z = z; r.vy = vy; r.pitch = pitch; r.yaw = yaw; r.turretYaw = turretYaw; r.yawVel = yawVel; r.vx = vx; r.vz = vz;
       r.speed = speed; r.steer = steer; r.boost = boost; r.health = health; r.wheelSpin = wheelSpin; r.driverId = driverId;
       const destroyed = health <= 0;
       const group = r.model.group;
       group.position.set(x, y + (destroyed ? -0.22 : 0), z);
       group.rotation.y = yaw;
+      const isAir = r.kind === 'skybike' || r.kind === 'gunship';
       let targetRoll = 0.24;
       if (!destroyed) {
-        if (r.kind === 'skybike') {
-          const bank = clamp(-steer * 0.46 - (Math.abs(speed) > 4 ? steer * 0.12 : 0), -0.52, 0.52);
+        if (isAir) {
+          const bankMul = r.kind === 'gunship' ? 0.34 : 0.46;
+          const bank = clamp(-steer * bankMul - (Math.abs(speed) > 4 ? steer * 0.1 : 0), -0.52, 0.52);
           targetRoll = bank * Math.min(1, 0.35 + Math.abs(speed) / 14);
         } else {
           targetRoll = 0;
         }
       }
-      group.rotation.z += (targetRoll - group.rotation.z) * Math.min(1, dt * (r.kind === 'skybike' ? 6 : 4));
+      group.rotation.z += (targetRoll - group.rotation.z) * Math.min(1, dt * (isAir ? 6 : 4));
       const targetPitch = destroyed ? -0.1 : pitch;
-      group.rotation.x += (targetPitch - group.rotation.x) * Math.min(1, dt * (r.kind === 'skybike' ? 8 : 10));
+      group.rotation.x += (targetPitch - group.rotation.x) * Math.min(1, dt * (isAir ? 8 : 10));
       for (const w of r.model.wheels) w.rotation.x = wheelSpin;
+      // Independent Tank 120mm turret rotation relative to hull heading.
+      const turret = r.model.turret;
+      if (turret) {
+        const relTurret = normalizeAngle(turretYaw - yaw);
+        turret.rotation.y = lerpAngle(turret.rotation.y, relTurret, Math.min(1, dt * 14));
+      }
+      // Gunship spinning main & tail rotors (idle spin on pad, full RPM when piloted).
+      const rotors = r.model.rotors;
+      if (rotors && !destroyed) {
+        const rpm = driverId ? 24 : 4.2;
+        if (rotors.length > 0) rotors[0].rotation.y += dt * rpm;
+        if (rotors.length > 1) rotors[1].rotation.x += dt * (rpm * 1.45);
+      }
       const boostingNow = !destroyed && boost > 0.15;
       const glowS = 0.8 + boost * 0.5 + Math.sin(nowPerf * 0.03) * 0.08;
-      const glowX = r.kind === 'skybike' ? 0.3 : 0.32;
-      const glowY = r.kind === 'skybike' ? 1.3 : 1.15;
+      const glowX = r.kind === 'skybike' ? 0.3 : r.kind === 'gunship' ? 0.26 : 0.32;
+      const glowY = r.kind === 'skybike' ? 1.3 : r.kind === 'gunship' ? 1.05 : 1.15;
       for (const glow of r.model.boostGlows) {
         glow.visible = boostingNow;
         if (boostingNow) glow.scale.set(glowX * glowS, glowY * glowS, glowX * glowS);
@@ -2370,12 +2461,16 @@ export class GameEngine {
     if (driving && veh) {
       // Chase camera behind the active vehicle. Orbit, anchor position, height and body
       // roll are smoothed separately so 20 Hz snapshots and hard steering do not
-      // snap or jitter the view. Skybike flight follows the chassis altitude.
+      // snap or jitter the view. Skybike & Gunship flight follow chassis altitude;
+      // Tank chase camera orbits behind the independent 120mm turret aim yaw.
       const isBike = veh.kind === 'skybike';
-      const chaseDist = isBike ? 7.2 : 6.4;
-      const camHeight = isBike ? 2.6 : 3.15;
+      const isTank = veh.kind === 'tank';
+      const isGunship = veh.kind === 'gunship';
+      const isAir = isBike || isGunship;
+      const chaseDist = isGunship ? 9.6 : isTank ? 8.4 : isBike ? 7.2 : 6.4;
+      const camHeight = isGunship ? 3.8 : isTank ? 3.6 : isBike ? 2.6 : 3.15;
       const minCeilBottom = veh.y > 0.2 ? veh.y + 1.6 : 1.4;
-      const targetYaw = veh.yaw;
+      const targetYaw = isTank ? this.localYaw : veh.yaw;
       if (!this.vehicleCamReady) {
         this.vehicleCamReady = true;
         this.vehicleCamYaw = targetYaw;
@@ -2388,9 +2483,11 @@ export class GameEngine {
         this.vehicleCamZ = veh.z - fz0 * chaseDist;
         this.vehicleCamY = veh.y + camHeight;
       }
-      this.vehicleCamYaw = lerpAngle(this.vehicleCamYaw, targetYaw, 1 - Math.exp(-8.5 * dt));
-      // Slightly faster aim yaw keeps the crosshair close to the authoritative vehicle heading.
-      this.localYaw = lerpAngle(this.localYaw, targetYaw, 1 - Math.exp(-16 * dt));
+      this.vehicleCamYaw = lerpAngle(this.vehicleCamYaw, targetYaw, 1 - Math.exp(-(isTank ? 12 : 8.5) * dt));
+      if (!isTank) {
+        // Slightly faster aim yaw keeps the crosshair close to the authoritative vehicle heading.
+        this.localYaw = lerpAngle(this.localYaw, targetYaw, 1 - Math.exp(-16 * dt));
+      }
       const posFx = -Math.sin(this.vehicleCamYaw);
       const posFz = -Math.cos(this.vehicleCamYaw);
       const aimFx = -Math.sin(this.localYaw);
@@ -2398,7 +2495,7 @@ export class GameEngine {
       const follow = 1 - Math.exp(-22 * dt);
       this.vehicleCamX += (veh.x - posFx * chaseDist - this.vehicleCamX) * follow;
       this.vehicleCamZ += (veh.z - posFz * chaseDist - this.vehicleCamZ) * follow;
-      const bobAmp = isBike ? 0.035 : 0.02;
+      const bobAmp = isAir ? 0.035 : isTank ? 0.012 : 0.02;
       const desiredCamY = veh.y + camHeight + Math.sin(this.time * 7) * bobAmp * Math.min(1, Math.abs(veh.speed) / 10);
       const camCeil = Math.min(
         this.ceilingLimitAt(this.vehicleCamX, this.vehicleCamZ, 0.35, minCeilBottom),
@@ -2416,6 +2513,7 @@ export class GameEngine {
       const camZ = this.vehicleCamZ + (Math.random() - 0.5) * this.shake * 0.16;
       const camY = clamp(this.vehicleCamY + shakeY, 1.4, hardCamMaxY);
       camera.position.set(camX, camY, camZ);
+      this.world?.updateCascadeShadow(camX, camZ);
       // Look along the turret pitch so the crosshair matches where the cannon fires.
       const cp = Math.cos(this.vehiclePitch);
       const sp = Math.sin(this.vehiclePitch);
@@ -2446,10 +2544,10 @@ export class GameEngine {
       _a.set(lookX, lookY, lookZ);
       camera.up.set(0, 1, 0);
       camera.lookAt(_a);
-      const targetRoll = -this.boostSteerVisual(veh) * (isBike ? 0.085 : 0.03);
+      const targetRoll = isTank ? 0 : -this.boostSteerVisual(veh) * (isAir ? 0.075 : 0.03);
       this.vehicleRoll += (targetRoll - this.vehicleRoll) * (1 - Math.exp(-7 * dt));
       camera.rotation.z += this.vehicleRoll + (Math.random() - 0.5) * this.shake * 0.02;
-      const boostFov = veh.boost > 0.15 ? (isBike ? 7.5 : 5) : 0;
+      const boostFov = veh.boost > 0.15 ? (isAir ? 7.5 : isTank ? 3.5 : 5) : 0;
       const targetFov = Math.max(72, this.baseFov() * 0.92) + boostFov + Math.min(5, Math.abs(veh.speed) * 0.18);
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
       camera.updateProjectionMatrix();
@@ -2538,6 +2636,7 @@ export class GameEngine {
       this.pred.y + eye + bobY + this.cameraDip.value * 0.7 + shakeY,
       this.pred.z + rz * bobX,
     );
+    this.world?.updateCascadeShadow(camera.position.x, camera.position.z);
     const targetRoll = rp.strafeRoll * 0.5
       + Math.cos(rp.bobPhase) * 0.006 * rp.movingBob
       - this.punchX * 0.012
@@ -2633,6 +2732,13 @@ export class GameEngine {
     const snap = this.snapshot;
     const local = this.local;
 
+    // Decay dynamic muzzle-flash point light smoothly without per-frame allocations.
+    if (this.muzzleLight.intensity > 0.02) {
+      this.muzzleLight.intensity *= Math.exp(-26 * dt);
+    } else if (this.muzzleLight.intensity !== 0) {
+      this.muzzleLight.intensity = 0;
+    }
+
     // Countdown numbers.
     if (snap && snap.phase === 'countdown' && snap.countdownEndsAt) {
       const sec = Math.ceil((snap.countdownEndsAt - serverNow) / 1000);
@@ -2712,7 +2818,12 @@ export class GameEngine {
       let best = VEHICLE_ENTER_RANGE + 0.35;
       for (const r of this.vehicles.values()) {
         if (r.driverId || r.current.destroyedAt !== null) continue;
-        const verticalTolerance = r.kind === 'skybike' ? SKYBIKE_ENTER_VERTICAL_TOLERANCE : VEHICLE_ENTER_VERTICAL_TOLERANCE;
+        const verticalTolerance =
+          r.kind === 'skybike'
+            ? SKYBIKE_ENTER_VERTICAL_TOLERANCE
+            : r.kind === 'gunship'
+              ? GUNSHIP_ENTER_VERTICAL_TOLERANCE
+              : VEHICLE_ENTER_VERTICAL_TOLERANCE;
         if (Math.abs(r.y - this.pred.y) > verticalTolerance) continue;
         const d = Math.hypot(r.x - this.pred.x, r.z - this.pred.z);
         if (d <= best) {
@@ -2724,7 +2835,7 @@ export class GameEngine {
     }
     const info = this.hudLive;
     info.serverNow = serverNow;
-    info.localYaw = veh ? veh.yaw : this.localYaw;
+    info.localYaw = veh && veh.kind !== 'tank' ? veh.yaw : this.localYaw;
     info.zoomed = this.effectiveZoomed;
     info.inVehicle = Boolean(veh);
     info.nearVehicle = nearVehicle;

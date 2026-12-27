@@ -102,7 +102,10 @@ export function buildForgeMap(design: ForgeDesign): MapDef {
   };
 
   if (!design || !Array.isArray(design.objects)) return map;
-  const allowedItems = new Set(['pulse', 'sidearm', 'shotgun', 'sniper', 'rocket', 'voidblade', 'overshield', 'grenades', 'bubble']);
+  const allowedItems = new Set([
+    'pulse', 'sidearm', 'smg', 'dmr', 'lmg', 'gl',
+    'shotgun', 'sniper', 'rocket', 'voidblade', 'overshield', 'grenades', 'bubble',
+  ]);
   const source = design.objects.slice(0, FORGE_MAX_OBJECTS);
   let padIndex = 0;
 
@@ -196,7 +199,10 @@ export function sanitizeForgeDesign(input: unknown): ForgeDesign | null {
       rot,
     };
     if (obj.kind === 'weaponPad') {
-      const allowed = ['pulse', 'sidearm', 'shotgun', 'sniper', 'rocket', 'voidblade', 'overshield', 'grenades', 'bubble'];
+      const allowed = [
+        'pulse', 'sidearm', 'smg', 'dmr', 'lmg', 'gl',
+        'shotgun', 'sniper', 'rocket', 'voidblade', 'overshield', 'grenades', 'bubble',
+      ];
       out.item = (allowed.includes(String(obj.item)) ? obj.item : 'pulse') as ForgeObject['item'];
     }
     objects.push(out);
