@@ -19,6 +19,7 @@
     "tunnel:watch": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tunnel-watch.ps1",
     "tunnel:autostart": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tunnel-autostart.ps1",
     "tunnel:autostart:off": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tunnel-autostart.ps1 -Uninstall",
+    "tunnel:publish": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tunnel-publish.ps1",
     "test": "vitest run",
     "test:browser": "node scripts/browser-smoke.mjs",
     "typecheck": "tsc --noEmit"
