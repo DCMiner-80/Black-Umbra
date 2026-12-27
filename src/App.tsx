@@ -696,16 +696,6 @@ export default function App() {
 
           {activePanel === 'howto' ? <HowToPlayModal onClose={() => setActivePanel(null)} /> : null}
 
-          {!booted ? (
-            <div className="app-boot" role="status" aria-live="polite">
-              <div className="app-boot-card">
-                <div className="app-boot-spinner" aria-hidden="true" />
-                <div className="app-boot-eyebrow">BLACK UMBRA // UPLINK</div>
-                <h2>ESTABLISHING UPLINK</h2>
-                <p>Connecting to the game server…</p>
-              </div>
-            </div>
-          ) : null}
         </>
       )}
 

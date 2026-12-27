@@ -9,6 +9,7 @@ BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more 
 - Drivable Raider ground vehicle with mouse and keyboard steering, boost, cannon fire and hull damage, plus the flying Skybike with unlimited seeking dual missiles, automatic target lock, altitude hold and a twin-jet turbo boost.
 - 5 game modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
+- The main menu shows at once: a slow or offline game server never blocks the landing page. The top bar shows CONNECTING, RECONNECTING or OFFLINE, and playlists unlock when the server connects.
 - 4 arenas (Umbra Basin, Citadel Nine, Frostline and Umbra Depths) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles.
 - 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available. High-quality ambient occlusion skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show clean explosions.
 - Theater mode that saves your matches and plays them back.
@@ -50,7 +51,7 @@ This command builds the game when needed, copies `dist/`, `server/`, and `shared
 
 Freebuff community page: https://freebuff.com/community/p/black-umbra-orions-descent
 
-This page shows the game copy hosted by Freebuff Sites at https://black-umbra-orions-descent-my57cf.freebuff.site. Freebuff Sites serves static files only, so it cannot run the game's WebSocket server. On that host the game tries its own link first, then connects to the public game server at `wss://black-umbra.dcminer80.dpdns.org/ws`. The community page works while the public tunnel is online. The files `freebuff-site.json` and `scripts/site-worker.js` are the Freebuff Sites publish setup for that copy. After a new build, publish the site again from Freebuff Desktop (Publish) to update the community page.
+This page shows the game copy hosted by Freebuff Sites at https://black-umbra-orions-descent-my57cf.freebuff.site. Freebuff Sites serves static files only, so it cannot run the game's WebSocket server. On that host the game tries its own link first, then connects to the public game server at `wss://black-umbra.dcminer80.dpdns.org/ws`. The community page works while the public tunnel is online. The main menu shows right away, even when the server is offline; the top bar shows the link state, and playlists unlock when the server connects. The files `freebuff-site.json` and `scripts/site-worker.js` are the Freebuff Sites publish setup for that copy. After a new build, publish the site again from Freebuff Desktop (Publish) to update the community page.
 
 Play the current Freebuff preview here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-a979-536a500ff778.freebuff.site/
 
@@ -245,5 +246,5 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 - **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.
 - **Public tunnel link does not load:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `.tools/watch.log` and `.tools/tunnel.log` there. The link only works while this PC is on, the user is signed in, and the internet works. If the domain sign-in expired, run `npm run tunnel:setup` again.
 - **New game changes do not show on the public link:** run `npm run tunnel:publish` in the project folder, then reload the page with `Ctrl+F5`. Check `.tools/watch.log` and `.tools/tunnel.log` in `C:\Users\Dcimi\Black-Umbra-Public`.
-- **Community page stays on LINKING TO BATTLE / ESTABLISHING UPLINK:** the page needs the public tunnel. In `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `https://black-umbra.dcminer80.dpdns.org/api/health`. If the page shows an old build, publish the site again from Freebuff Desktop, then reload the page with `Ctrl+F5`.
+- **Community page shows CONNECTING or RECONNECTING:** the menu still shows, but online play needs the public tunnel. In `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `https://black-umbra.dcminer80.dpdns.org/api/health`. If the page shows an old build, publish the site again from Freebuff Desktop, then reload the page with `Ctrl+F5`.
 - **Autostart task is missing:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:autostart` again. If Windows blocks it, run PowerShell as administrator.
