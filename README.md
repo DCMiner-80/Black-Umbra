@@ -26,15 +26,19 @@ This link uses the Cloudflare named tunnel `black-umbra` on the domain `dcminer8
 
 Permanent background mode on Windows:
 
+The permanent public server runs from a stable folder on this PC: `C:\Users\Dcimi\Black-Umbra-Public`. That folder holds its own copy of the game server, game build, tunnel scripts, and tunnel client. It does not depend on a temporary Freebuff worktree. The Windows task **Black Umbra Tunnel** runs `scripts\tunnel-watch.vbs` from that folder at Windows logon and every minute. If the game server or tunnel stops, the task starts both again from the stable folder.
+
+Run these commands inside `C:\Users\Dcimi\Black-Umbra-Public` to control the permanent server:
+
 ```bash
-npm run tunnel:stay          # start the hidden game server and tunnel now
+npm run tunnel:stay          # start the hidden game server and tunnel from this folder
 npm run tunnel:stop          # stop both and pause autostart until the next tunnel:stay
 npm run tunnel:watch         # check once and restart both when they are down
-npm run tunnel:autostart     # install the Windows logon task + one-minute watchdog
+npm run tunnel:autostart     # point the Black Umbra Tunnel task at this folder
 npm run tunnel:autostart:off # remove the Windows task
 ```
 
-`npm run tunnel:autostart` registers the task **Black Umbra Tunnel**. It starts the tunnel at Windows logon and checks it every minute. If the game server or tunnel stops, the task starts both again. The restart log is `.tools/watch.log`. This works while your Windows user is signed in, the computer is on, and the internet works. To use the link on a fresh copy, run `npm run tunnel:setup` once to sign in to Cloudflare, then run `npm run tunnel:stay`.
+Run `npm run tunnel:autostart` in the folder that should stay permanent. That folder gets the scheduled task, and its `.tools/watch.log` and `.tools/tunnel.log` hold the restart and tunnel logs. Tunnel scripts in a worktree or other folder control only that folder's copy, so do not start a second game server on port 3010 while the permanent server runs. To set up the link on a fresh copy, run `npm run tunnel:setup` once to sign in to Cloudflare, install packages, build the game, then run `npm run tunnel:stay`. This works while your Windows user is signed in, the computer is on, and the internet works.
 
 Play the current Freebuff preview here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-a979-536a500ff778.freebuff.site/
 
@@ -227,5 +231,5 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 - **Black boxes appear when rockets or missiles hit:** update to the latest build and reload with `Ctrl+F5`. High-quality ambient occlusion now skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show bright explosions.
 - **Developer Mode stays locked:** check that the running server has `DEVELOPER_MODE_KEY` set or that `.env.local` contains `DEVELOPER_MODE_KEY=your-private-key`, then restart the server. Enter the same key in **Settings → Developer** with no extra spaces. The Freebuff preview stays locked until the project owner sets a key on its server.
 - **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.
-- **Public tunnel link does not load:** run `npm run tunnel:stay` and check `.tools/watch.log` and `.tools/tunnel.log`. The link only works while this PC is on, the user is signed in, and the internet works. If the domain sign-in expired, run `npm run tunnel:setup` again.
-- **Autostart task is missing:** run `npm run tunnel:autostart` again. If Windows blocks it, run PowerShell as administrator.
+- **Public tunnel link does not load:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `.tools/watch.log` and `.tools/tunnel.log` there. The link only works while this PC is on, the user is signed in, and the internet works. If the domain sign-in expired, run `npm run tunnel:setup` again.
+- **Autostart task is missing:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:autostart` again. If Windows blocks it, run PowerShell as administrator.
