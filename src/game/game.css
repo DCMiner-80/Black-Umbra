@@ -2281,6 +2281,14 @@
 .bu-veh-bar.hull i { background: linear-gradient(90deg, #6f8c96, #b6c8cc); }
 .bu-veh-bar.hull i.low { background: linear-gradient(90deg, #b5533f, #e39a72); }
 .bu-veh-bar.boost i { background: linear-gradient(90deg, #b89560, #e6cb98); }
+.bu-hud.turbo .bu-veh-row > b[data-ref="vehBoostKey"] {
+  color: #ffd36b;
+  text-shadow: 0 0 10px rgba(255, 160, 60, 0.95);
+}
+.bu-hud.turbo .bu-veh-bar.boost i {
+  background: linear-gradient(90deg, #ff8a2a, #fff1b8);
+  box-shadow: 0 0 12px rgba(255, 160, 60, 0.95);
+}
 .bu-veh-hint { border-top-color: rgba(214, 196, 164, 0.14); color: rgba(214, 207, 193, 0.8); }
 
 /* Hints, FPS, mute. */

@@ -402,6 +402,8 @@ export class Hud {
     vehiclePrompt: false,
     enterVehicleText: '',
     vehicleKind: '' as VehicleKind | '',
+    vehBoostKeyText: '',
+    turbo: false,
     respawnShown: false,
     respawnKicker: '',
     respawnSub: '',
@@ -1484,18 +1486,29 @@ export class Hud {
           this.refs.vehBoostFill.style.width = `${boostTenths}%`;
         }
         const vKind: VehicleKind = info.vehicleKind === 'skybike' ? 'skybike' : 'raider';
+        const isBike = vKind === 'skybike';
         if (vKind !== c.vehicleKind) {
           c.vehicleKind = vKind;
-          const isBike = vKind === 'skybike';
           this.refs.vehName.textContent = isBike ? 'SKYBIKE' : 'RAIDER';
           this.refs.vehClass.textContent = isBike ? 'GRAVITY MISSILE INTERCEPTOR' : 'ALL-TERRAIN ASSAULT VEHICLE';
           this.refs.vehHintText.innerHTML = isBike ? SKYBIKE_HINT_HTML : RAIDER_HINT_HTML;
-          this.refs.vehBoostKey.textContent = isBike ? 'SHIFT' : 'SPACE';
           root.classList.toggle('skybike', isBike);
+        }
+        const turbo = isBike && info.vehicleBoost > 0.15;
+        if (turbo !== c.turbo) {
+          c.turbo = turbo;
+          root.classList.toggle('turbo', turbo);
+        }
+        const boostKey = isBike ? (turbo ? 'TURBO' : 'SHIFT') : 'SPACE';
+        if (boostKey !== c.vehBoostKeyText) {
+          c.vehBoostKeyText = boostKey;
+          this.refs.vehBoostKey.textContent = boostKey;
         }
       } else if (c.vehicleKind) {
         c.vehicleKind = '';
-        root.classList.remove('skybike');
+        c.vehBoostKeyText = '';
+        c.turbo = false;
+        root.classList.remove('skybike', 'turbo');
       }
 
       // Damage indicators, objective icon visibility, low health, vehicle mode.

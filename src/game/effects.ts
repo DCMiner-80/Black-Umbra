@@ -1264,6 +1264,50 @@ export class FxSystem {
     }
   }
 
+  /** Short turbo exhaust jet for one Skybike nozzle. (dx, dz) points behind the bike. */
+  boostJet(x: number, y: number, z: number, dx: number, dz: number): void {
+    const jitter = (): number => (Math.random() - 0.5) * 0.07;
+    const speed = 3.2 + Math.random() * 2.4;
+    this.firePool.spawn({
+      x: x + jitter(),
+      y: y + jitter(),
+      z: z + jitter(),
+      vx: dx * speed + (Math.random() - 0.5) * 0.7,
+      vy: (Math.random() - 0.5) * 0.7,
+      vz: dz * speed + (Math.random() - 0.5) * 0.7,
+      life: 0.16 + Math.random() * 0.08,
+      size: 0.16,
+      sizeEnd: 0.4,
+      color: Math.random() > 0.45 ? '#ffd48a' : '#ff9a3c',
+      brightness: 2.8 + Math.random() * 0.8,
+      alpha: 0.85,
+      gravity: -0.2,
+      drag: 2.4,
+      fadePow: 1.2,
+    });
+    if (Math.random() > 0.5) {
+      this.smokePool.spawn({
+        x: x + jitter(),
+        y: y + jitter(),
+        z: z + jitter(),
+        vx: dx * speed * 0.55 + (Math.random() - 0.5) * 0.5,
+        vy: 0.25 + Math.random() * 0.35,
+        vz: dz * speed * 0.55 + (Math.random() - 0.5) * 0.5,
+        life: 0.34 + Math.random() * 0.2,
+        size: 0.14,
+        sizeEnd: 0.56,
+        color: '#6f6155',
+        brightness: 0.9,
+        alpha: 0.22,
+        gravity: -0.35,
+        drag: 2.2,
+        rotVel: (Math.random() - 0.5) * 1.2,
+        fadeIn: 0.12,
+        fadePow: 1.5,
+      });
+    }
+  }
+
   explosion(x: number, y: number, z: number, radius: number, color = '#ffb45e'): void {
     while (this.explosions.length >= 5) {
       const old = this.explosions.shift()!;

@@ -8,12 +8,14 @@ import { circleFreeAtHeight } from '../shared/collision';
 import { supportHeightAt } from '../shared/movement';
 import {
   COUNTDOWN_MS,
+  SKYBIKE_BOOST_SPEED,
   SKYBIKE_COLLISION_HEIGHT,
   SKYBIKE_COLLISION_PROBES,
   SKYBIKE_HOVER_HEIGHT,
   SKYBIKE_MAX_ALTITUDE,
   SKYBIKE_MAX_HEALTH,
   SKYBIKE_RADIUS,
+  SKYBIKE_SPEED,
   VEHICLE_COLLISION_HEIGHT,
   VEHICLE_MAX_HEALTH,
   VEHICLE_RADIUS,
@@ -494,6 +496,45 @@ describe('Skybike hover and flight', () => {
     expect(Number.isFinite(v.x) && Number.isFinite(v.z) && Number.isFinite(v.y)).toBe(true);
   });
 
+  it('turbo-boosts with Shift (zoom) and forward throttle, then returns to normal speed', () => {
+    const map = testMap({
+      vehicles: [{ id: 'v-bike', x: 0, z: 0, yaw: 0, kind: 'skybike' }],
+      halfSize: 200,
+    });
+    const { match, internals, t0 } = makePlayingMatch(map);
+    const t = { t: t0 };
+    const { a, v } = enterVehicle(match, internals, t, 'v-bike');
+
+    // Shift alone (no forward throttle) must not boost or creep.
+    hold(match, t, a, 500, { zoom: true, yaw: v.yaw });
+    expect(v.speed).toBeLessThan(1);
+    expect(v.boost).toBe(0);
+
+    // Normal forward speed stays under the boost cap.
+    hold(match, t, a, 2600, { forward: 1, yaw: v.yaw });
+    expect(v.speed).toBeGreaterThan(SKYBIKE_SPEED - 1);
+    expect(v.speed).toBeLessThanOrEqual(SKYBIKE_SPEED + 0.6);
+    expect(v.boost).toBe(0);
+
+    // Shift + W boosts to the turbo cap and fills the boost meter.
+    hold(match, t, a, 2200, { forward: 1, zoom: true, yaw: v.yaw });
+    expect(v.speed).toBeGreaterThan(SKYBIKE_SPEED + 3);
+    expect(v.speed).toBeLessThanOrEqual(SKYBIKE_BOOST_SPEED + 0.6);
+    expect(v.boost).toBeGreaterThan(0.85);
+    expect(v.pitch).toBeGreaterThan(0.03);
+
+    // Releasing Shift drops the boost meter and speed back to normal.
+    hold(match, t, a, 1500, { forward: 1, yaw: v.yaw });
+    expect(v.boost).toBeLessThan(0.2);
+    expect(v.speed).toBeLessThanOrEqual(SKYBIKE_SPEED + 1);
+    expect(Number.isFinite(v.x) && Number.isFinite(v.z) && Number.isFinite(v.y)).toBe(true);
+
+    // Space ascends; it must not act as the Skybike boost.
+    hold(match, t, a, 600, { forward: 1, jump: true, zoom: false, yaw: v.yaw });
+    expect(v.boost).toBe(0);
+    expect(v.vy).toBeGreaterThan(1);
+  });
+
   it('includes the seated rider in the Skybike hit box and drops wrecked bikes', () => {
     const map = testMap({
       vehicles: [{ id: 'v-bike', x: 0, z: 0, yaw: 0, kind: 'skybike' }],
@@ -582,6 +623,10 @@ describe('Skybike presentation wiring', () => {
     expect(modal).toContain('ascend in Skybike');
     const css = read('src/game/game.css');
     expect(css).toContain('.bu-hud.skybike .bu-veh-flight { display: flex; }');
+    expect(models).toContain('boostGlows');
+    expect(engine).toContain('boostJet');
+    expect(hud).toContain("'TURBO'");
+    expect(css).toContain('.bu-hud.turbo');
     const effects = read('src/game/effects.ts');
     expect(hud.toLowerCase()).toContain('missile');
     expect(engine.toLowerCase()).toContain('missile');

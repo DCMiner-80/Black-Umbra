@@ -1512,7 +1512,7 @@ const _camDir = new THREE.Vector3();
 export interface RaiderModel {
   group: THREE.Group;
   wheels: THREE.Object3D[];
-  boostGlow: THREE.Mesh;
+  boostGlows: THREE.Mesh[];
 }
 
 export function createRaiderModel(f: ModelFactory): RaiderModel {
@@ -1689,7 +1689,7 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
   }
   mergeGroup(group);
 
-  return { group, wheels, boostGlow };
+  return { group, wheels, boostGlows: [boostGlow] };
 }
 
 // ---------------------------------------------------------------------------
@@ -1879,12 +1879,16 @@ export function createSkybikeModel(f: ModelFactory): RaiderModel {
     }
   }
 
-  // Rear boost glow (engine toggles visibility and pulses the scale).
-  const boostGlow = f.part(group, 'cone', f.glow('#ffad5c', 0.9), [0, 0.72, 1.55], [0.3, 1.0, 0.3], [Math.PI / 2, 0, 0], false);
-  boostGlow.visible = false;
-  boostGlow.userData.noMerge = true;
+  // Twin rear turbo boost cones aligned with both nozzles (engine toggles visibility and pulses the scale).
+  const boostGlows: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const cone = f.part(group, 'cone', f.glow('#ffad5c', 0.95), [side * 0.18, 0.7, 1.64], [0.3, 1.25, 0.3], [Math.PI / 2, 0, 0], false);
+    cone.visible = false;
+    cone.userData.noMerge = true;
+    boostGlows.push(cone);
+  }
 
   mergeGroup(group);
 
-  return { group, wheels, boostGlow };
+  return { group, wheels, boostGlows };
 }

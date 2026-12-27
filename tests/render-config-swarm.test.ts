@@ -1,6 +1,9 @@
 import { describe, expect, it, afterEach } from 'vitest';
+import * as THREE from 'three';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { TUNING_CONFIG, TUNING_DEFAULTS, getTuningValue, resetTuning, setTuningValue } from '../shared/tuning';
 import { ambientParticleBudget, resolveRenderProfile } from '../src/game/pbr/renderQuality';
+import { excludeEffectsFromGtaoDepthPass, shouldExcludeFromGtaoDepth } from '../src/game/postfx';
 
 afterEach(() => resetTuning());
 
@@ -93,6 +96,36 @@ describe('render quality profiles', () => {
     expect(setTuningValue('postfx.exposure', 1.4)).toBe(true);
     expect(getTuningValue('postfx.exposure')).toBe(1.4);
     expect(TUNING_CONFIG.postfx.exposure).toBe(1.4);
+  });
+});
+
+describe('GTAO effect exclusion', () => {
+  it('keeps sprites and transparent or blended FX meshes out of the depth prepass', () => {
+    expect(shouldExcludeFromGtaoDepth({ isSprite: true })).toBe(true);
+    expect(shouldExcludeFromGtaoDepth({ isMesh: true, material: { transparent: true } })).toBe(true);
+    expect(shouldExcludeFromGtaoDepth({ isMesh: true, material: { blending: THREE.AdditiveBlending } })).toBe(true);
+    expect(shouldExcludeFromGtaoDepth({ isMesh: true, material: { depthWrite: false } })).toBe(true);
+    expect(shouldExcludeFromGtaoDepth({ isMesh: true, material: [{ transparent: false }, { transparent: true }] })).toBe(true);
+    expect(shouldExcludeFromGtaoDepth({ isMesh: true, material: { transparent: false, blending: THREE.NormalBlending, depthWrite: true } })).toBe(false);
+    expect(shouldExcludeFromGtaoDepth({ isMesh: true, material: [{ transparent: false, blending: THREE.NormalBlending, depthWrite: true }] })).toBe(false);
+    expect(shouldExcludeFromGtaoDepth({ isMesh: false })).toBe(false);
+  });
+
+  it('hides effect objects from the GTAO depth pass and restores them afterwards', () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
+    const pass = new GTAOPass(scene, camera, 16, 16);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial());
+    const solid = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+    scene.add(sprite, solid);
+    excludeEffectsFromGtaoDepthPass(pass, scene);
+    const internals = pass as unknown as { _overrideVisibility: () => void; _restoreVisibility: () => void };
+    internals._overrideVisibility();
+    expect(sprite.visible).toBe(false);
+    expect(solid.visible).toBe(true);
+    internals._restoreVisibility();
+    expect(sprite.visible).toBe(true);
+    pass.dispose();
   });
 });
 

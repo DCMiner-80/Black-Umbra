@@ -6,11 +6,11 @@ BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more 
 
 - Original modern tactical style: tactical sprint with a weapon-lowered carry pose, compass HUD, restrained military color grade, and modern weapon models.
 - Modern weapon names: MK-4 Carbine, P9 Sidearm, M12 Breacher, SR-7 Longshot, LAW Launcher, Tactical Knife and Raider Twin Cannon.
-- Drivable Raider ground vehicle with mouse and keyboard steering, boost, cannon fire and hull damage, plus the flying Skybike with unlimited seeking dual missiles, automatic target lock, altitude hold and boost.
+- Drivable Raider ground vehicle with mouse and keyboard steering, boost, cannon fire and hull damage, plus the flying Skybike with unlimited seeking dual missiles, automatic target lock, altitude hold and a twin-jet turbo boost.
 - 5 game modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
 - 4 arenas (Umbra Basin, Citadel Nine, Frostline and Umbra Depths) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles.
-- 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available.
+- 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available. High-quality ambient occlusion skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show clean explosions.
 - Theater mode that saves your matches and plays them back.
 - Server-verified Developer Mode for testing, locked by a private server key.
 - Performance work for both GPU and CPU: batched world geometry, lighter shadows and post-processing, adaptive render resolution, HUD DOM reuse, fewer per-frame allocations, lighter audio voice handling and server bot/snapshot optimizations.
@@ -101,11 +101,11 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 - `M` — mute or unmute audio.
 - `Tab` — scoreboard.
 - `Esc` — pause or release the mouse.
-- Skybike HUD — shows an altitude readout in meters, a flight state (`HOVER`, `CLIMB`, or `DESCEND`), and the current missile lock target (`SCANNING` when no enemy is locked).
+- Skybike HUD — shows an altitude readout in meters, a flight state (`HOVER`, `CLIMB`, or `DESCEND`), the current missile lock target (`SCANNING` when no enemy is locked), and a boost row that turns orange and shows `TURBO` while the turbo boost is active.
 
 Raider driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the cannon, and `E` exits.
 
-Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires unlimited seeking dual missiles that lock on automatically and launch one after another from alternating pods, and `E` exits. Once the Skybike takes off, releasing `Space` or `C` holds its current altitude so it stays in the air. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`.
+Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires unlimited seeking dual missiles that lock on automatically and launch one after another from alternating pods, and `E` exits. Once the Skybike takes off, releasing `Space` or `C` holds its current altitude so it stays in the air. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`. Hold `W` + `Shift` for the Skybike turbo boost: top speed rises from 18 m/s to 27 m/s, twin rear boost cones and exhaust jets light up, the camera widens, and the HUD boost row turns orange and shows `TURBO`.
 
 ## Developer Mode
 
@@ -208,5 +208,6 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 - **localhost:3010 does not load:** run `start-local.cmd` from the game folder and keep its window open. The launcher tells you if Node.js is too old or if another app owns port 3010. The server answers on both `http://localhost:3010` and `http://127.0.0.1:3010`; try `127.0.0.1` if `localhost` still fails.
 - **Old game still loads on localhost:** make sure the server you open is on `http://localhost:3010`, stop any old server on another port, pull the latest code, then run `npm start` or `start-local.cmd`.
 - **Code changes do not show up:** `npm start` rebuilds the game when source files are newer than `dist/`. If you start the server directly with `tsx`, run `npm run build` first.
+- **Black boxes appear when rockets or missiles hit:** update to the latest build and reload with `Ctrl+F5`. High-quality ambient occlusion now skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show bright explosions.
 - **Developer Mode stays locked:** check that the running server has `DEVELOPER_MODE_KEY` set or that `.env.local` contains `DEVELOPER_MODE_KEY=your-private-key`, then restart the server. Enter the same key in **Settings → Developer** with no extra spaces. The Freebuff preview stays locked until the project owner sets a key on its server.
 - **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.
