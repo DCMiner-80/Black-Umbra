@@ -24,7 +24,7 @@ Play the current build here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-
 
 This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. To run the new build on your own computer, use the local steps below.
 
-For local play, the new build uses `http://localhost:3010`. Port 3001 is the old port. If a localhost link shows the old game, an old local server is still running there. Stop it, pull the latest code, run `npm run build`, then `npm start` again. The Freebuff preview stays on its reserved port 3000. Local runs use port 3010, so they do not conflict with the old game on port 3001.
+For local play, the new build uses `http://localhost:3010`. `npm start` rebuilds the game when files changed, then serves it on port 3010. Port 3001 is the old port. If a localhost link shows the old game, an old local server is still running there. Stop it, pull the latest code, then run `npm start` or `start-local.cmd`. The Freebuff preview stays on its reserved port 3000. Local runs use port 3010, so they do not conflict with the old game on port 3001.
 
 ## Requirements
 
@@ -48,7 +48,7 @@ On Windows PowerShell, the same commands work. Use `$env:NAME="value"` to set a 
 npm run dev
 ```
 
-This starts the game server on port 3010 and the Vite client on port 5173. If port 5173 is busy, Vite picks the next free port. Open the client address printed in the terminal in two browsers or tabs to play with a friend, or start a match with bots. A local server always serves the files on your computer, so rebuild and restart it to see new code.
+This starts the game at `http://localhost:3010` with the Vite client, and runs the game server on port 3011 behind it. Open `http://localhost:3010` in two browsers or tabs to play with a friend, or start a match with bots. If another app already uses port 3010, Vite stops with an error so the dev server never moves to a different port. A local server always serves the files on your computer.
 
 ## Run (production build)
 
@@ -57,7 +57,7 @@ npm run build
 npm start
 ```
 
-`npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on port 3010 by default. Open `http://localhost:3010`.
+`npm run build` type-checks the code and builds the client into `dist/`. `npm start` runs the same build first when `dist/` is missing or older than the source files, then serves the built game and runs the game server on port 3010. Open `http://localhost:3010`.
 
 ## One-click local start on Windows
 
@@ -65,12 +65,12 @@ If you are on Windows, the game folder has a launcher for you. You do not need t
 
 1. Open the game folder. If you already have the project, run `git pull` first to get the newest files.
 2. Double-click `start-local.cmd`. Or, in PowerShell inside the game folder, run `.\start-local.cmd`.
-3. The launcher installs packages if needed, builds the game, and asks for a private Developer Mode key the first time. The key input is hidden. You can leave it blank to play with Developer Mode locked.
+3. The launcher installs packages if needed and asks for a private Developer Mode key the first time. The key input is hidden. You can leave it blank to play with Developer Mode locked.
 4. When a key is entered, the launcher saves it to `.env.local` in the project folder. That file is gitignored, and later launches load the key automatically without asking again.
-5. The game starts at `http://localhost:3010` and opens in your browser. Use the same key in **Settings → Developer** to turn on Developer Mode.
+5. The game builds when needed, starts at `http://localhost:3010`, and opens in your browser when the server is ready. Use the same key in **Settings → Developer** to turn on Developer Mode.
 6. Keep the launcher window open while you play. Press `Ctrl+C` in that window to stop the server.
 
-The launcher stops an existing local BLACK UMBRA server on port 3010 before it starts the new one. It also always runs from its own folder, so it will not hit the `C:\WINDOWS\system32` error.
+The launcher stops an existing local BLACK UMBRA server on port 3010 before it starts the new one. If another app is using port 3010, the launcher shows its name and PID and asks you to close it. It also checks the Node.js version and always runs from its own folder, so it will not hit the `C:\WINDOWS\system32` error.
 
 If you manage `.env.local` yourself, use this format:
 
@@ -205,7 +205,8 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 ## Troubleshooting
 
 - **Wrong folder error (`C:\WINDOWS\system32\package.json`):** run commands from the folder that contains `package.json`, or use the Windows launcher, which changes to its own folder automatically.
-- **Old game still loads on localhost:** make sure the server you open is on `http://localhost:3010`, stop any old server on another port, pull the latest code, run `npm run build`, then `npm start` or `start-local.cmd`.
-- **Code changes do not show up:** the local server serves the built files in `dist/`. Run `npm run build` and restart the server.
+- **localhost:3010 does not load:** run `start-local.cmd` from the game folder and keep its window open. The launcher tells you if Node.js is too old or if another app owns port 3010. The server answers on both `http://localhost:3010` and `http://127.0.0.1:3010`; try `127.0.0.1` if `localhost` still fails.
+- **Old game still loads on localhost:** make sure the server you open is on `http://localhost:3010`, stop any old server on another port, pull the latest code, then run `npm start` or `start-local.cmd`.
+- **Code changes do not show up:** `npm start` rebuilds the game when source files are newer than `dist/`. If you start the server directly with `tsx`, run `npm run build` first.
 - **Developer Mode stays locked:** check that the running server has `DEVELOPER_MODE_KEY` set or that `.env.local` contains `DEVELOPER_MODE_KEY=your-private-key`, then restart the server. Enter the same key in **Settings → Developer** with no extra spaces. The Freebuff preview stays locked until the project owner sets a key on its server.
 - **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.

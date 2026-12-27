@@ -34,7 +34,7 @@ page.on('pageerror', (e) => { errors.push('pageerror: ' + e.message); console.lo
 page.on('console', (m) => {
   if (m.type() === 'error') { errors.push('console: ' + m.text()); console.log('CONSOLE ERROR', m.text().slice(0, 300)); }
 });
-await page.goto('http://127.0.0.1:5173/', { waitUntil: 'domcontentloaded' });
+await page.goto('http://127.0.0.1:3010/', { waitUntil: 'domcontentloaded' });
 await page.waitForSelector('.footer-conn--on', { timeout: 30000 });
 console.log('online');
 

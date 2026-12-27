@@ -6,9 +6,10 @@
   "description": "BLACK UMBRA - a fast online modern tactical arena shooter with voice chat.",
   "scripts": {
     "dev": "concurrently -k -n server,client -c yellow,cyan \"npm:dev:server\" \"npm:dev:client\"",
-    "dev:server": "cross-env PORT=3010 tsx watch server/index.ts",
+    "dev:server": "cross-env PORT=3011 tsx watch server/index.ts",
     "dev:client": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
+    "prestart": "node scripts/ensure-build.mjs",
     "start": "cross-env NODE_ENV=production tsx server/index.ts",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
