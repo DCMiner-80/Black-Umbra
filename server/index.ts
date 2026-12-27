@@ -82,7 +82,15 @@ export interface ServerHandle {
   close: () => Promise<void>;
 }
 
-export function startServer(port = Number(process.env.PORT || 3010), host = process.env.HOST || '127.0.0.1'): Promise<ServerHandle> {
+function defaultPort(): number {
+  const raw = (process.env.PORT ?? '').trim();
+  if (!raw) return 3010;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 65535) return 3010;
+  return value;
+}
+
+export function startServer(port = defaultPort(), host = process.env.HOST || '127.0.0.1'): Promise<ServerHandle> {
   const manager = new RoomManager();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16_384 });
   const aliveSockets = new WeakMap<WebSocket, boolean>();
@@ -323,7 +331,7 @@ if (isMain) {
     })
     .catch((err: NodeJS.ErrnoException) => {
       if (err && err.code === 'EADDRINUSE') {
-        console.error(`[BLACK UMBRA] port ${Number(process.env.PORT || 3010)} is already in use. Close the app that uses that port, then start BLACK UMBRA again.`);
+        console.error(`[BLACK UMBRA] port ${defaultPort()} is already in use. Close the app that uses that port, then start BLACK UMBRA again.`);
       } else {
         console.error('[BLACK UMBRA] failed to start server:', err);
       }
