@@ -7,11 +7,28 @@ export interface GameSocketHandlers {
   onStatus: (status: SocketStatus) => void;
 }
 
+// The public game server. Static copies of the game, such as the Freebuff
+// Sites page, have no /ws endpoint of their own, so they use this server.
+const PUBLIC_SOCKET_URL = 'wss://black-umbra.dcminer80.dpdns.org/ws';
+
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
+}
+
 function resolveSocketUrl(): string {
   const configured = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
   if (configured) return configured;
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;
+}
+
+function canUsePublicFallback(primaryUrl: string): boolean {
+  if (primaryUrl === PUBLIC_SOCKET_URL) return false;
+  const configured = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
+  if (configured) return false;
+  if (typeof window === 'undefined') return false;
+  if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return false;
+  return !isLoopbackHost(window.location.hostname);
 }
 
 const BACKOFF_MS = [1000, 1500, 2500, 4000];
@@ -27,6 +44,7 @@ export class GameSocket {
   private attempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private everOpened = false;
+  private useFallback = false;
   private currentStatus: SocketStatus = 'offline';
 
   constructor(handlers: GameSocketHandlers) {
@@ -38,14 +56,17 @@ export class GameSocket {
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
     const nextStatus: SocketStatus = this.attempt === 0 && !this.everOpened ? 'connecting' : 'reconnecting';
     this.setStatus(nextStatus);
+    const primaryUrl = resolveSocketUrl();
+    const url = this.useFallback ? PUBLIC_SOCKET_URL : primaryUrl;
     let ws: WebSocket;
     try {
-      ws = new WebSocket(resolveSocketUrl());
+      ws = new WebSocket(url);
     } catch {
       this.scheduleReconnect();
       return;
     }
     this.ws = ws;
+    let opened = false;
 
     ws.onopen = () => {
       if (this.closed) {
@@ -56,6 +77,7 @@ export class GameSocket {
         }
         return;
       }
+      opened = true;
       this.everOpened = true;
       this.attempt = 0;
       this.setStatus('connected');
@@ -81,6 +103,18 @@ export class GameSocket {
     ws.onclose = () => {
       if (this.ws === ws) this.ws = null;
       if (this.closed) return;
+      // A static host cannot open /ws. Try the public game server once when
+      // the first same-origin connection fails before it opens.
+      if (!opened && !this.useFallback && canUsePublicFallback(primaryUrl)) {
+        this.useFallback = true;
+        if (!this.reconnectTimer) {
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            this.connect();
+          }, 0);
+        }
+        return;
+      }
       this.scheduleReconnect();
     };
   }

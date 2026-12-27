@@ -48,6 +48,10 @@ npm run tunnel:publish
 
 This command builds the game when needed, copies `dist/`, `server/`, and `shared/` into `C:\Users\Dcimi\Black-Umbra-Public`, stops the stable server and tunnel, starts them again from the stable folder, and checks the public link and built game file. Run it from the project folder, not from the stable folder.
 
+Freebuff community page: https://freebuff.com/community/p/black-umbra-orions-descent
+
+This page shows the game copy hosted by Freebuff Sites at https://black-umbra-orions-descent-my57cf.freebuff.site. Freebuff Sites serves static files only, so it cannot run the game's WebSocket server. On that host the game tries its own link first, then connects to the public game server at `wss://black-umbra.dcminer80.dpdns.org/ws`. The community page works while the public tunnel is online. The files `freebuff-site.json` and `scripts/site-worker.js` are the Freebuff Sites publish setup for that copy. After a new build, publish the site again from Freebuff Desktop (Publish) to update the community page.
+
 Play the current Freebuff preview here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-a979-536a500ff778.freebuff.site/
 
 This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. To run the new build on your own computer, use the local steps below.
@@ -241,4 +245,5 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 - **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.
 - **Public tunnel link does not load:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `.tools/watch.log` and `.tools/tunnel.log` there. The link only works while this PC is on, the user is signed in, and the internet works. If the domain sign-in expired, run `npm run tunnel:setup` again.
 - **New game changes do not show on the public link:** run `npm run tunnel:publish` in the project folder, then reload the page with `Ctrl+F5`. Check `.tools/watch.log` and `.tools/tunnel.log` in `C:\Users\Dcimi\Black-Umbra-Public`.
+- **Community page stays on LINKING TO BATTLE / ESTABLISHING UPLINK:** the page needs the public tunnel. In `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `https://black-umbra.dcminer80.dpdns.org/api/health`. If the page shows an old build, publish the site again from Freebuff Desktop, then reload the page with `Ctrl+F5`.
 - **Autostart task is missing:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:autostart` again. If Windows blocks it, run PowerShell as administrator.
