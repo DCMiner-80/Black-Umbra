@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { RoomManager } from './rooms';
@@ -81,7 +82,15 @@ export interface ServerHandle {
   close: () => Promise<void>;
 }
 
-export function startServer(port = Number(process.env.PORT || 3010), host = process.env.HOST || '127.0.0.1'): Promise<ServerHandle> {
+function defaultPort(): number {
+  const raw = (process.env.PORT ?? '').trim();
+  if (!raw) return 3010;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 65535) return 3010;
+  return value;
+}
+
+export function startServer(port = defaultPort(), host = process.env.HOST || '127.0.0.1'): Promise<ServerHandle> {
   const manager = new RoomManager();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16_384 });
   const aliveSockets = new WeakMap<WebSocket, boolean>();
@@ -114,7 +123,7 @@ export function startServer(port = Number(process.env.PORT || 3010), host = proc
   }, 30_000);
   heartbeat.unref?.();
 
-  const server = http.createServer((req, res) => {
+  const handleRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     try {
       if (req.method === 'OPTIONS') {
         res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
@@ -186,9 +195,9 @@ export function startServer(port = Number(process.env.PORT || 3010), host = proc
       if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Internal server error' });
       else res.end();
     }
-  });
+  };
 
-  server.on('upgrade', (req, socket, head) => {
+  const handleUpgrade = (req: http.IncomingMessage, socket: Duplex, head: Buffer): void => {
     let pathname = '';
     try {
       pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
@@ -203,52 +212,100 @@ export function startServer(port = Number(process.env.PORT || 3010), host = proc
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit('connection', ws, req);
     });
-  });
+  };
 
-  return new Promise<ServerHandle>((resolve, reject) => {
-    const onError = (err: Error) => {
+  const listen = (bindHost: string, bindPort: number): Promise<http.Server> =>
+    new Promise<http.Server>((resolve, reject) => {
+      const srv = http.createServer(handleRequest);
+      srv.on('upgrade', handleUpgrade);
+      const onError = (err: Error) => {
+        srv.off('listening', onListening);
+        reject(err);
+      };
+      const onListening = () => {
+        srv.off('error', onError);
+        resolve(srv);
+      };
+      srv.once('error', onError);
+      srv.once('listening', onListening);
+      srv.listen(bindPort, bindHost);
+    });
+
+  return (async () => {
+    let primary: http.Server;
+    try {
+      primary = await listen(host, port);
+    } catch (err) {
       clearInterval(heartbeat);
       manager.destroy();
-      reject(err);
-    };
-    server.once('error', onError);
-    server.listen(port, host, () => {
-      server.off('error', onError);
-      const addr = server.address();
-      const actualPort = typeof addr === 'object' && addr ? addr.port : port;
-      console.log(`[BLACK UMBRA] server listening on http://${host}:${actualPort} (ws path /ws)`);
-      resolve({
-        server,
-        manager,
-        port: actualPort,
-        host,
-        close: () =>
-          new Promise<void>((res) => {
-            clearInterval(heartbeat);
-            manager.destroy();
-            for (const ws of wss.clients) {
-              try {
-                ws.terminate();
-              } catch {
-                // ignore
-              }
+      throw err;
+    }
+    const servers: http.Server[] = [primary];
+    const addr = primary.address();
+    const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+
+    // Also answer on IPv6 loopback so http://localhost:PORT works when the
+    // browser resolves localhost to ::1 before 127.0.0.1.
+    if (host === '127.0.0.1') {
+      try {
+        const ipv6 = await listen('::1', actualPort);
+        servers.push(ipv6);
+      } catch {
+        // IPv6 loopback is not available on this machine.
+      }
+    }
+
+    const displayHost = host === '::' || host === '0.0.0.0' ? 'localhost' : host;
+    console.log(`[BLACK UMBRA] server listening on http://${displayHost}:${actualPort} (ws path /ws)`);
+    return {
+      server: primary,
+      manager,
+      port: actualPort,
+      host,
+      close: () =>
+        new Promise<void>((res) => {
+          clearInterval(heartbeat);
+          manager.destroy();
+          for (const ws of wss.clients) {
+            try {
+              ws.terminate();
+            } catch {
+              // ignore
             }
-            wss.close(() => {
-              server.close(() => res());
-            });
-          }),
-      });
-    });
-  });
+          }
+          wss.close(() => {
+            let remaining = servers.length;
+            if (remaining === 0) {
+              res();
+              return;
+            }
+            const finish = () => {
+              remaining -= 1;
+              if (remaining === 0) res();
+            };
+            for (const srv of servers) {
+              srv.close(finish);
+            }
+          });
+        }),
+    };
+  })();
 }
 
 const isMain = (() => {
   const entry = process.argv[1];
   if (!entry) return false;
   try {
-    return path.resolve(entry) === fileURLToPath(import.meta.url);
+    const moduleFile = fs.realpathSync.native(fileURLToPath(import.meta.url));
+    const entryFile = fs.realpathSync.native(path.resolve(entry));
+    if (process.platform === 'win32') return moduleFile.toLowerCase() === entryFile.toLowerCase();
+    return moduleFile === entryFile;
   } catch {
-    return false;
+    try {
+      return path.resolve(entry) === fileURLToPath(import.meta.url);
+    } catch {
+      return false;
+    }
   }
 })();
 
@@ -272,8 +329,12 @@ if (isMain) {
         console.error('[BLACK UMBRA] unhandled rejection:', err);
       });
     })
-    .catch((err) => {
-      console.error('[BLACK UMBRA] failed to start server:', err);
+    .catch((err: NodeJS.ErrnoException) => {
+      if (err && err.code === 'EADDRINUSE') {
+        console.error(`[BLACK UMBRA] port ${defaultPort()} is already in use. Close the app that uses that port, then start BLACK UMBRA again.`);
+      } else {
+        console.error('[BLACK UMBRA] failed to start server:', err);
+      }
       process.exit(1);
     });
 }

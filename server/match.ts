@@ -62,26 +62,33 @@ import {
   SKYBIKE_BRAKE,
   SKYBIKE_COAST_DRAG,
   SKYBIKE_COLLISION_HEIGHT,
+  SKYBIKE_COLLISION_PROBES,
   SKYBIKE_COLLISION_SCRUB,
   SKYBIKE_DESCEND_SPEED,
   SKYBIKE_ENTER_VERTICAL_TOLERANCE,
-  SKYBIKE_GUN_DAMAGE,
-  SKYBIKE_GUN_FIRE_RATE,
-  SKYBIKE_GUN_MUZZLE_SPACING,
-  SKYBIKE_GUN_ORIGIN_HEIGHT,
-  SKYBIKE_GUN_RANGE,
-  SKYBIKE_GUN_SPREAD,
   SKYBIKE_HOVER_HEIGHT,
   SKYBIKE_MAX_ALTITUDE,
   SKYBIKE_MAX_HEALTH,
   SKYBIKE_MAX_YAW_RATE,
+  SKYBIKE_MISSILE_CLOSE_LOCK_RANGE,
+  SKYBIKE_MISSILE_DAMAGE,
+  SKYBIKE_MISSILE_FIRE_INTERVAL,
+  SKYBIKE_MISSILE_LIFETIME_MS,
+  SKYBIKE_MISSILE_LOCK_RANGE,
+  SKYBIKE_MISSILE_MUZZLE_SPACING,
+  SKYBIKE_MISSILE_ORIGIN_HEIGHT,
+  SKYBIKE_MISSILE_SPEED,
+  SKYBIKE_MISSILE_SPLASH_RADIUS,
+  SKYBIKE_MISSILE_TURN_RATE,
   SKYBIKE_RADIUS,
   SKYBIKE_REVERSE_ACCEL,
   SKYBIKE_RIDER_HEIGHT,
   SKYBIKE_SEAT_HEIGHT,
+  SKYBIKE_NOSE_EXTENT,
   SKYBIKE_SPEED,
   SKYBIKE_STEER_RESPONSE,
   SKYBIKE_STEER_RETURN,
+  SKYBIKE_TAIL_EXTENT,
   SKYBIKE_VERTICAL_ACCEL,
   SKYBIKE_YAW_RESPONSE,
   SKYBIKE_YAW_RETURN,
@@ -110,6 +117,7 @@ import {
   circleFreeAtHeight,
   circleHitsCollider,
   clamp,
+  type CircleHit,
   dist2D,
   normalizeAngle,
   randomId,
@@ -135,7 +143,7 @@ import {
 import { BotController } from './bots';
 import type { BotThinkContext } from './bots';
 
-export type KillWeapon = WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble';
+export type KillWeapon = WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble' | 'missile';
 
 export interface InternalPlayer {
   id: string;
@@ -262,13 +270,17 @@ interface VehicleInternal {
   wheelSpin: number;
   destroyedAt: number | null;
   ram: Map<string, number>;
+  nextMissileSide: -1 | 1;
+  lockTargetId: string | null;
 }
 
 interface ProjectileInternal {
   id: string;
-  kind: 'rocket' | 'frag' | 'plasma' | 'bolt';
+  kind: 'rocket' | 'frag' | 'plasma' | 'bolt' | 'missile';
   /** Weapon that fired a physical bolt (sniper). */
   weapon?: WeaponId;
+  /** Locked enemy player id for a seeking missile. */
+  targetId?: string | null;
   ownerId: string;
   team: Team;
   x: number;
@@ -358,6 +370,67 @@ function vehicleCeilingLimit(
     if (allowed < cap) cap = allowed;
   }
   return cap;
+}
+
+/** Highest Y across every Skybike footprint probe, so long forks clear low ceilings. */
+function skybikeCeilingLimit(
+  x: number,
+  z: number,
+  yaw: number,
+  currentY: number,
+  height: number,
+  colliders: MapCollider[],
+): number {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  let cap = Infinity;
+  for (const probe of SKYBIKE_COLLISION_PROBES) {
+    const limit = vehicleCeilingLimit(
+      x + fx * probe.offset,
+      z + fz * probe.offset,
+      probe.radius,
+      currentY,
+      height,
+      colliders,
+    );
+    if (limit < cap) cap = limit;
+  }
+  return cap;
+}
+
+/** Push the whole Skybike out of walls when any footprint probe, including the forks, hits. */
+function resolveSkybikeFootprint(
+  x: number,
+  z: number,
+  yaw: number,
+  feetY: number,
+  height: number,
+  colliders: MapCollider[],
+): CircleHit {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  let px = x;
+  let pz = z;
+  let hit = false;
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false;
+    for (const probe of SKYBIKE_COLLISION_PROBES) {
+      const qx = px + fx * probe.offset;
+      const qz = pz + fz * probe.offset;
+      const res = resolveCircleVsCollidersAtHeight(qx, qz, probe.radius, feetY, height, colliders);
+      if (!res.hit) continue;
+      hit = true;
+      const dx = res.x - qx;
+      const dz = res.z - qz;
+      if (dx * dx + dz * dz > 1e-10) {
+        px += dx;
+        pz += dz;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return { x: px, z: pz, hit };
 }
 
 function approach(value: number, target: number, maxDelta: number): number {
@@ -562,6 +635,8 @@ export class Match {
         wheelSpin: 0,
         destroyedAt: null,
         ram: new Map(),
+        nextMissileSide: -1,
+        lockTargetId: null,
       });
     }
   }
@@ -1589,23 +1664,30 @@ export class Match {
     const fz = -Math.cos(v.yaw);
     const rx = Math.cos(v.yaw);
     const rz = -Math.sin(v.yaw);
+    // A Skybike rider must step clear of the long fork tips and rear tail.
+    const frontNear = sky ? SKYBIKE_NOSE_EXTENT + PLAYER_RADIUS + 0.35 : 2.15;
+    const frontFar = sky ? frontNear + 0.55 : 2.7;
+    const frontRing = sky ? frontNear + 0.65 : 3.5;
+    const rearNear = sky ? SKYBIKE_TAIL_EXTENT + PLAYER_RADIUS + 0.25 : 2.15;
+    const rearFar = Math.max(2.7, rearNear);
+    const rearRing = Math.max(3.5, rearNear + 0.65);
     const candidates: [number, number][] = [
       [rx * 2.0, rz * 2.0],
       [-rx * 2.0, -rz * 2.0],
-      [-fx * 2.15, -fz * 2.15],
-      [fx * 2.15, fz * 2.15],
+      [-fx * rearNear, -fz * rearNear],
+      [fx * frontNear, fz * frontNear],
       [rx * 2.6, rz * 2.6],
       [-rx * 2.6, -rz * 2.6],
-      [-fx * 2.7, -fz * 2.7],
-      [fx * 2.7, fz * 2.7],
-      [rx * 2.0 - fx * 2.0, rz * 2.0 - fz * 2.0],
-      [-rx * 2.0 - fx * 2.0, -rz * 2.0 - fz * 2.0],
-      [rx * 2.0 + fx * 2.0, rz * 2.0 + fz * 2.0],
-      [-rx * 2.0 + fx * 2.0, -rz * 2.0 + fz * 2.0],
+      [-fx * rearFar, -fz * rearFar],
+      [fx * frontFar, fz * frontFar],
+      [rx * 2.0 - fx * rearNear, rz * 2.0 - fz * rearNear],
+      [-rx * 2.0 - fx * rearNear, -rz * 2.0 - fz * rearNear],
+      [rx * 2.0 + fx * frontNear, rz * 2.0 + fz * frontNear],
+      [-rx * 2.0 + fx * frontNear, -rz * 2.0 + fz * frontNear],
       [rx * 3.4, rz * 3.4],
       [-rx * 3.4, -rz * 3.4],
-      [-fx * 3.5, -fz * 3.5],
-      [fx * 3.5, fz * 3.5],
+      [-fx * rearRing, -fz * rearRing],
+      [fx * frontRing, fz * frontRing],
     ];
     for (const [ox, oz] of candidates) {
       const cx = v.x + ox;
@@ -1697,9 +1779,9 @@ export class Match {
       }
       const support = supportHeightAt(v.x, v.z, radius, this.map.colliders, v.y + 0.6, this.map.ramps);
       const hoverY = support + SKYBIKE_HOVER_HEIGHT;
-      const targetVy = clamp((hoverY - v.y) * 3.2, -SKYBIKE_DESCEND_SPEED, SKYBIKE_ASCEND_SPEED);
-      v.vy = approach(v.vy, targetVy, SKYBIKE_VERTICAL_ACCEL * dt);
-      const ceil = vehicleCeilingLimit(v.x, v.z, radius, v.y, SKYBIKE_RIDER_HEIGHT, this.map.colliders);
+      // Parked Skybikes hold their current altitude; only the hover floor lifts them.
+      v.vy = approach(v.vy, 0, SKYBIKE_VERTICAL_ACCEL * dt);
+      const ceil = skybikeCeilingLimit(v.x, v.z, v.yaw, v.y, SKYBIKE_RIDER_HEIGHT, this.map.colliders);
       const floor = Math.max(0, Math.min(hoverY, ceil));
       let ny = v.y + v.vy * dt;
       if (ny > ceil) {
@@ -1750,8 +1832,38 @@ export class Match {
     }
   }
 
+  /** Nearest enemy pilot target for the Skybike's automatic missile lock. */
+  private findSkybikeLockTarget(v: VehicleInternal, owner: InternalPlayer): InternalPlayer | null {
+    const fx = -Math.sin(v.yaw);
+    const fz = -Math.cos(v.yaw);
+    let front: InternalPlayer | null = null;
+    let frontDist = Infinity;
+    let close: InternalPlayer | null = null;
+    let closeDist = Infinity;
+    for (const p of this.players.values()) {
+      if (!p.alive || p.id === owner.id || p.team === owner.team) continue;
+      const dx = p.x - v.x;
+      const dy = p.y - v.y;
+      const dz = p.z - v.z;
+      const d = Math.hypot(dx, dy, dz);
+      if (d > SKYBIKE_MISSILE_LOCK_RANGE) continue;
+      const flat = Math.hypot(dx, dz);
+      const dot = flat > 1e-4 ? (dx * fx + dz * fz) / flat : 1;
+      if (dot >= 0.2 && d < frontDist) {
+        frontDist = d;
+        front = p;
+      }
+      if (d <= SKYBIKE_MISSILE_CLOSE_LOCK_RANGE && d < closeDist) {
+        closeDist = d;
+        close = p;
+      }
+    }
+    return front ?? close;
+  }
+
   private updateVehicles(now: number, dt: number): void {
     for (const v of this.vehicles.values()) {
+      v.lockTargetId = null;
       const sky = v.kind === 'skybike';
       const radius = sky ? SKYBIKE_RADIUS : VEHICLE_RADIUS;
       const bodyHeight = sky ? SKYBIKE_RIDER_HEIGHT : VEHICLE_COLLISION_HEIGHT;
@@ -1796,6 +1908,7 @@ export class Match {
         this.settleUnmannedVehicle(v, sky, radius, dt);
         continue;
       }
+      v.lockTargetId = sky ? (this.findSkybikeLockTarget(v, driver)?.id ?? null) : null;
       const inp = driver.input;
       const throttle = Number.isFinite(inp.forward) ? clamp(inp.forward, -1, 1) : 0;
       const rawSteer = inp.steer ?? inp.strafe;
@@ -1861,7 +1974,7 @@ export class Match {
       let curVy = v.vy;
 
       if (sky) {
-        // Vertical flight: hover above support, ascend with jump, descend with crouch.
+        // Vertical flight: Space rises, C descends, and releasing both holds current altitude.
         const support = supportHeightAt(v.x, v.z, radius, this.map.colliders, v.y + 0.6, this.map.ramps);
         const hoverY = support + SKYBIKE_HOVER_HEIGHT;
         const wantsUp = Boolean(inp.jump) && !inp.crouch;
@@ -1869,10 +1982,10 @@ export class Match {
         let targetVy: number;
         if (wantsDown) targetVy = -SKYBIKE_DESCEND_SPEED;
         else if (wantsUp) targetVy = SKYBIKE_ASCEND_SPEED * (boosting ? 1.15 : 1);
-        else targetVy = clamp((hoverY - v.y) * 3.2, -SKYBIKE_DESCEND_SPEED, SKYBIKE_ASCEND_SPEED);
+        else targetVy = 0;
         curVy = approach(v.vy, targetVy, SKYBIKE_VERTICAL_ACCEL * dt);
         let ny = v.y + curVy * dt;
-        const ceil = vehicleCeilingLimit(v.x, v.z, radius, v.y, bodyHeight, this.map.colliders);
+        const ceil = skybikeCeilingLimit(v.x, v.z, v.yaw, v.y, bodyHeight, this.map.colliders);
         const hoverFloor = Math.max(0, Math.min(hoverY, ceil));
         if (ny > ceil) {
           ny = Math.max(0, ceil);
@@ -1890,19 +2003,27 @@ export class Match {
         curY = ny;
 
         // Height-aware flight collision at the new altitude: clears low cover when high enough.
+        // The multi-circle footprint keeps the long fork tips and tail out of walls.
         let px = v.x;
         let pz = v.z;
         if (moveDist > 1e-6) {
           for (let i = 0; i < steps; i++) {
             px += sx;
             pz += sz;
-            const res = resolveCircleVsCollidersAtHeight(px, pz, radius, curY, bodyHeight, this.map.colliders);
+            const res = resolveSkybikeFootprint(px, pz, v.yaw, curY, bodyHeight, this.map.colliders);
             px = res.x;
             pz = res.z;
             if (res.hit) collided = true;
           }
           nx = px;
           nz = pz;
+        } else {
+          const res = resolveSkybikeFootprint(v.x, v.z, v.yaw, curY, bodyHeight, this.map.colliders);
+          if (res.hit) {
+            nx = res.x;
+            nz = res.z;
+            collided = true;
+          }
         }
       } else if (moveDist > 1e-6) {
         // Raider: sub-stepped ramp/deck tracking with step-up, snap-down, airborne gravity
@@ -1961,9 +2082,28 @@ export class Match {
           curVy = 0;
         }
       }
-      const boundary = Math.abs(nx) > lim || Math.abs(nz) > lim;
-      const tx = clamp(nx, -lim, lim);
-      const tz = clamp(nz, -lim, lim);
+      // Arena bounds follow the whole footprint, not only the center circle.
+      let minX = -lim;
+      let maxX = lim;
+      let minZ = -lim;
+      let maxZ = lim;
+      if (sky) {
+        minX = -Infinity;
+        maxX = Infinity;
+        minZ = -Infinity;
+        maxZ = Infinity;
+        for (const probe of SKYBIKE_COLLISION_PROBES) {
+          const ox = fx * probe.offset;
+          const oz = fz * probe.offset;
+          minX = Math.max(minX, -this.map.halfSize + probe.radius - ox);
+          maxX = Math.min(maxX, this.map.halfSize - probe.radius - ox);
+          minZ = Math.max(minZ, -this.map.halfSize + probe.radius - oz);
+          maxZ = Math.min(maxZ, this.map.halfSize - probe.radius - oz);
+        }
+      }
+      const boundary = nx < minX - 1e-6 || nx > maxX + 1e-6 || nz < minZ - 1e-6 || nz > maxZ + 1e-6;
+      const tx = clamp(nx, minX, maxX);
+      const tz = clamp(nz, minZ, maxZ);
       const dx = tx - v.x;
       const dz = tz - v.z;
       if (collided || boundary) {
@@ -2039,26 +2179,44 @@ export class Match {
     p.zoomed = Boolean(p.input.zoom);
     if (!p.input.fire) return;
     if (v.kind === 'skybike') {
-      // Dual turret machine guns: both barrels fire at the elevated muzzle height.
-      if (now - p.lastShotAt < 1000 / SKYBIKE_GUN_FIRE_RATE) return;
+      // Unlimited seeking missiles: dual pods launch alternately and auto-lock.
+      if (now - p.lastShotAt < SKYBIKE_MISSILE_FIRE_INTERVAL * 1000) return;
       if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
       p.lastShotAt = now;
-      const spread = SKYBIKE_GUN_SPREAD * (p.input.zoom ? 0.45 : 1);
-      const rx = Math.cos(p.yaw);
-      const rz = -Math.sin(p.yaw);
-      for (const side of [-1, 1]) {
-        const yaw = p.yaw + (Math.random() + Math.random() - 1) * spread;
-        const pitch = clamp(p.pitch + (Math.random() + Math.random() - 1) * spread, -1.45, 1.45);
-        const dir = forwardFrom(yaw, pitch);
-        const muzzle = side * SKYBIKE_GUN_MUZZLE_SPACING;
-        const origin: Vec3 = [
-          n3(v.x + rx * muzzle),
-          n3(v.y + SKYBIKE_GUN_ORIGIN_HEIGHT),
-          n3(v.z + rz * muzzle),
-        ];
-        const res = this.traceHitscan(p, origin, dir, SKYBIKE_GUN_RANGE, now, SKYBIKE_GUN_DAMAGE, 1, 'turret');
-        this.pushEvent({ type: 'shot', playerId: p.id, weapon: 'turret', origin, dir, hit: res.connected, ...(res.targetId ? { targetId: res.targetId } : {}) });
-      }
+      const target = this.findSkybikeLockTarget(v, p);
+      const targetId = target?.id ?? null;
+      v.lockTargetId = targetId;
+      const side = v.nextMissileSide;
+      v.nextMissileSide = side === -1 ? 1 : -1;
+      const rx = Math.cos(v.yaw);
+      const rz = -Math.sin(v.yaw);
+      const fx = -Math.sin(v.yaw);
+      const fz = -Math.cos(v.yaw);
+      const lateral = side * SKYBIKE_MISSILE_MUZZLE_SPACING;
+      const origin: Vec3 = [
+        n3(v.x + rx * lateral + fx * 0.2),
+        n3(v.y + SKYBIKE_MISSILE_ORIGIN_HEIGHT),
+        n3(v.z + rz * lateral + fz * 0.2),
+      ];
+      const dir = forwardFrom(p.yaw, p.pitch);
+      this.projectiles.push({
+        id: randomId('ms-'),
+        kind: 'missile',
+        ownerId: p.id,
+        team: p.team,
+        x: origin[0],
+        y: origin[1],
+        z: origin[2],
+        vx: dir[0] * SKYBIKE_MISSILE_SPEED,
+        vy: dir[1] * SKYBIKE_MISSILE_SPEED,
+        vz: dir[2] * SKYBIKE_MISSILE_SPEED,
+        targetId,
+        stickyTarget: null,
+        createdAt: now,
+        fuseAt: now + SKYBIKE_MISSILE_LIFETIME_MS,
+        dead: false,
+      });
+      this.pushEvent({ type: 'missile', playerId: p.id, origin, targetId });
       return;
     }
     const def = WEAPONS.turret;
@@ -2131,7 +2289,7 @@ export class Match {
     ownerTeam: Team,
     radius: number,
     maxDmg: number,
-    kind: 'rocket' | 'grenade',
+    kind: 'rocket' | 'grenade' | 'missile',
     now: number,
     sticky: boolean,
   ): void {
@@ -2142,6 +2300,7 @@ export class Match {
       if (v.destroyedAt !== null) continue;
       const driver = v.driverId ? this.players.get(v.driverId) : null;
       if (driver && owner && driver.id !== owner.id && driver.team === ownerTeam) continue;
+      if (kind === 'missile' && owner && v.driverId === owner.id) continue;
       const d = dist2D(v.x, v.z, x, z);
       if (d > radius + 1.0) continue;
       const vHeight = vehicleHitHeight(v.kind);
@@ -2153,9 +2312,11 @@ export class Match {
 
     for (const target of [...this.players.values()]) {
       if (!target.alive || target.vehicleId) continue;
+      if (kind === 'missile' && target.id === ownerId) continue;
       const d = dist2D(target.x, target.z, x, z);
       if (d > radius) continue;
       if (owner && target.id !== owner.id && target.team === owner.team) continue;
+      if (kind === 'missile' && (y < target.y - radius * 0.5 || y > target.y + PLAYER_HEIGHT + radius * 0.5)) continue;
       if (!centerInBubble && this.isPointInBubble(target.x, target.y + 1.0, target.z, now)) continue;
       const dmg = maxDmg * (1 - 0.6 * clamp(d / radius, 0, 1));
       this.applyDamage(target, dmg, owner, { kind, headshot: false, multiplier: 1, sticky }, now);
@@ -2163,10 +2324,13 @@ export class Match {
   }
 
   private explodeProjectile(proj: ProjectileInternal, x: number, y: number, z: number, now: number, sticky: boolean): void {
-    if (proj.kind === 'rocket') {
-      const def = WEAPONS.rocket;
-      this.pushEvent({ type: 'explosion', kind: 'rocket', x: n3(x), y: n3(y), z: n3(z), radius: def.explosionRadius, ownerId: proj.ownerId, team: proj.team });
-      this.applyBlast(x, y, z, proj.ownerId, proj.team, def.explosionRadius, def.damage, 'rocket', now, false);
+    if (proj.kind === 'rocket' || proj.kind === 'missile') {
+      const missile = proj.kind === 'missile';
+      const radius = missile ? SKYBIKE_MISSILE_SPLASH_RADIUS : WEAPONS.rocket.explosionRadius;
+      const damage = missile ? SKYBIKE_MISSILE_DAMAGE : WEAPONS.rocket.damage;
+      const kind: 'rocket' | 'missile' = missile ? 'missile' : 'rocket';
+      this.pushEvent({ type: 'explosion', kind, x: n3(x), y: n3(y), z: n3(z), radius, ownerId: proj.ownerId, team: proj.team });
+      this.applyBlast(x, y, z, proj.ownerId, proj.team, radius, damage, kind, now, false);
     } else if (proj.kind === 'frag' || proj.kind === 'plasma') {
       const g = GRENADES[proj.kind];
       this.pushEvent({ type: 'explosion', kind: proj.kind, x: n3(x), y: n3(y), z: n3(z), radius: g.radius, ownerId: proj.ownerId, team: proj.team });
@@ -2395,6 +2559,73 @@ export class Match {
     }
   }
 
+  /** Turn a seeking missile toward its target at a bounded rate. */
+  private steerMissile(proj: ProjectileInternal, target: InternalPlayer, dt: number): void {
+    const dx = target.x - proj.x;
+    const dy = target.y + 1.0 - proj.y;
+    const dz = target.z - proj.z;
+    const d = Math.hypot(dx, dy, dz);
+    if (d < 1e-4) return;
+    const tx = dx / d;
+    const ty = dy / d;
+    const tz = dz / d;
+    const speed = SKYBIKE_MISSILE_SPEED;
+    const curSpeed = Math.hypot(proj.vx, proj.vy, proj.vz) || speed;
+    const cx = proj.vx / curSpeed;
+    const cy = proj.vy / curSpeed;
+    const cz = proj.vz / curSpeed;
+    const dot = clamp(cx * tx + cy * ty + cz * tz, -1, 1);
+    const angle = Math.acos(dot);
+    let nx = tx;
+    let ny = ty;
+    let nz = tz;
+    if (angle > 1e-4) {
+      const maxTurn = SKYBIKE_MISSILE_TURN_RATE * dt;
+      if (angle > maxTurn) {
+        // Rotate the current heading toward the target around the c×t axis.
+        // A true rotation also handles targets directly behind the missile.
+        let ax = cy * tz - cz * ty;
+        let ay = cz * tx - cx * tz;
+        let az = cx * ty - cy * tx;
+        const al = Math.hypot(ax, ay, az);
+        if (al < 1e-5) {
+          if (Math.abs(cx) < 0.9) {
+            ax = 0;
+            ay = -cz;
+            az = cy;
+          } else {
+            ax = cy;
+            ay = -cx;
+            az = 0;
+          }
+          const pl = Math.hypot(ax, ay, az) || 1;
+          ax /= pl;
+          ay /= pl;
+          az /= pl;
+        } else {
+          ax /= al;
+          ay /= al;
+          az /= al;
+        }
+        const s = Math.sin(maxTurn);
+        const co = Math.cos(maxTurn);
+        const ca = cx * ax + cy * ay + cz * az;
+        nx = cx * co + (ay * cz - az * cy) * s + ax * ca * (1 - co);
+        ny = cy * co + (az * cx - ax * cz) * s + ay * ca * (1 - co);
+        nz = cz * co + (ax * cy - ay * cx) * s + az * ca * (1 - co);
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nx /= nl;
+        ny /= nl;
+        nz /= nl;
+      }
+    }
+    // Tighten the turn radius under hard course corrections while keeping full speed when aligned.
+    const turnSpeed = angle > 0.08 ? speed * clamp(1 - angle * 0.55, 0.38, 1) : speed;
+    proj.vx = nx * turnSpeed;
+    proj.vy = ny * turnSpeed;
+    proj.vz = nz * turnSpeed;
+  }
+
   private updateProjectiles(now: number, dt: number): void {
     const half = this.map.halfSize;
     for (const proj of [...this.projectiles]) {
@@ -2405,7 +2636,26 @@ export class Match {
         continue;
       }
 
-      if (proj.kind === 'rocket') {
+      if (proj.kind === 'rocket' || proj.kind === 'missile') {
+        if (proj.kind === 'missile' && now - proj.createdAt >= 200) {
+          // Brief straight launch run before the seeker starts turning.
+          let target = proj.targetId ? this.players.get(proj.targetId) ?? null : null;
+          if (!target || !target.alive || target.team === proj.team || target.id === proj.ownerId) {
+            target = null;
+            proj.targetId = null;
+            let bestDist = Infinity;
+            for (const p of this.players.values()) {
+              if (!p.alive || p.team === proj.team || p.id === proj.ownerId) continue;
+              const d = Math.hypot(p.x - proj.x, p.y + 1.0 - proj.y, p.z - proj.z);
+              if (d <= SKYBIKE_MISSILE_CLOSE_LOCK_RANGE && d < bestDist) {
+                bestDist = d;
+                target = p;
+              }
+            }
+            if (target) proj.targetId = target.id;
+          }
+          if (target) this.steerMissile(proj, target, dt);
+        }
         const speed = Math.hypot(proj.vx, proj.vy, proj.vz);
         if (speed < 1e-4) {
           proj.dead = true;
@@ -2424,11 +2674,22 @@ export class Match {
 
         // Height-aware swept world hit. A rocket fired while standing on a crate
         // must leave the platform instead of detonating on the collider below.
-        const rocketRadius = TUNING_CONFIG.weapons.rocket.projectileRadius;
+        const rocketRadius = proj.kind === 'missile' ? 0.2 : TUNING_CONFIG.weapons.rocket.projectileRadius;
         const worldT = raycastColliders3D(proj.x, proj.y, proj.z, ux, uy, uz, step, this.map.colliders, rocketRadius);
         if (worldT < step - 1e-4) {
           bestFrac = worldT / step;
           hit = true;
+        }
+        // Floor plane: a steep or unlocked missile must not pass below the map.
+        if (proj.y <= rocketRadius) {
+          bestFrac = 0;
+          hit = true;
+        } else if (uy < -1e-6) {
+          const tGround = (rocketRadius - proj.y) / uy;
+          if (tGround >= 0 && tGround < step) {
+            const f = tGround / step;
+            if (f < bestFrac) { bestFrac = f; hit = true; }
+          }
         }
         if (proj.vx > 1e-6) {
           const f = (half - proj.x) / (proj.vx * dt);
@@ -2463,7 +2724,8 @@ export class Match {
           const len2 = ex * ex + ey * ey + ez * ez;
           const s = len2 > 1e-9 ? clamp(((cx - proj.x) * ex + (cy - proj.y) * ey + (cz - proj.z) * ez) / len2, 0, 1) : 0;
           const qx = proj.x + ex * s, qy = proj.y + ey * s, qz = proj.z + ez * s;
-          if (Math.hypot(qx - cx, qy - cy, qz - cz) <= 1.0 && s < bestFrac) { bestFrac = s; hit = true; }
+          const hitRadius = proj.kind === 'missile' ? 2.0 : 1.0;
+          if (Math.hypot(qx - cx, qy - cy, qz - cz) <= hitRadius && s < bestFrac) { bestFrac = s; hit = true; }
         }
         for (const v of this.vehicles.values()) {
           if (v.destroyedAt !== null) continue;
@@ -2475,7 +2737,8 @@ export class Match {
           const len2 = ex * ex + ey * ey + ez * ez;
           const s = len2 > 1e-9 ? clamp(((cx - proj.x) * ex + (cy - proj.y) * ey + (cz - proj.z) * ez) / len2, 0, 1) : 0;
           const qx = proj.x + ex * s, qy = proj.y + ey * s, qz = proj.z + ez * s;
-          if (Math.hypot(qx - cx, qy - cy, qz - cz) <= (sky ? 1.3 : 1.65) && s < bestFrac) { bestFrac = s; hit = true; }
+          const vehicleHitRadius = proj.kind === 'missile' ? 2.0 : (sky ? 1.3 : 1.65);
+          if (Math.hypot(qx - cx, qy - cy, qz - cz) <= vehicleHitRadius && s < bestFrac) { bestFrac = s; hit = true; }
         }
         if (hit) {
           const ex = proj.x + (nx - proj.x) * bestFrac;
@@ -2483,7 +2746,7 @@ export class Match {
           const ez = proj.z + (nz - proj.z) * bestFrac;
           proj.dead = true;
           this.explodeProjectile(proj, ex, ey, ez, now, false);
-        } else if (now - proj.createdAt >= 4000) {
+        } else if (now - proj.createdAt >= (proj.kind === 'missile' ? SKYBIKE_MISSILE_LIFETIME_MS : 4000)) {
           proj.dead = true;
           this.explodeProjectile(proj, nx, ny, nz, now, false);
         } else {
@@ -3247,6 +3510,7 @@ export class Match {
         id: pj.id,
         kind: pj.kind,
         ...(pj.weapon ? { weapon: pj.weapon } : {}),
+        ...(pj.kind === 'missile' ? { targetId: pj.targetId ?? null } : {}),
         ownerId: pj.ownerId,
         team: pj.team,
         x: n3(pj.x),
@@ -3287,6 +3551,7 @@ export class Match {
         driverId: v.driverId,
         boost: n2(v.boost),
         wheelSpin: n2(v.wheelSpin),
+        lockTargetId: v.lockTargetId,
         destroyedAt: v.destroyedAt,
       })),
       bubbles: this.bubbles.map((b) => ({ ...b })),

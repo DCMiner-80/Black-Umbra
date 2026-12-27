@@ -1,9 +1,9 @@
 // Headless browser play test for BLACK UMBRA.
-// Run with the dev server on http://127.0.0.1:5173 and server on port 3010.
+// Run with the dev server (npm run dev) on http://127.0.0.1:3010.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 
-const BASE = process.env.BASE_URL || 'http://127.0.0.1:5173';
+const BASE = process.env.BASE_URL || 'http://127.0.0.1:3010';
 const SHOTS = 'screenshots';
 fs.mkdirSync(SHOTS, { recursive: true });
 

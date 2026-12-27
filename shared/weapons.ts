@@ -66,11 +66,24 @@ export const VEHICLE_YAW_RETURN = 8;
 export const VEHICLE_COLLISION_SCRUB = 30;
 export const VEHICLE_SEAT_HEIGHT = 0.55;
 
-/** Gravity Skybike: hovering twin-gun flight motorcycle. */
+/** Gravity Skybike: hovering flight bike with seeking dual missiles. */
 export const SKYBIKE_MAX_HEALTH = 190;
 export const SKYBIKE_SPEED = 18;
 export const SKYBIKE_BOOST_SPEED = 27;
 export const SKYBIKE_RADIUS = 1.25;
+/**
+ * Collision circles along the Skybike centerline. Positive offsets reach forward
+ * toward the long fork tips; negative offsets cover the rear tail and nozzles.
+ */
+export const SKYBIKE_COLLISION_PROBES = [
+  { offset: -0.85, radius: 0.8 },
+  { offset: 0, radius: SKYBIKE_RADIUS },
+  { offset: 1.35, radius: 0.78 },
+  { offset: 2.38, radius: 0.64 },
+] as const;
+/** Forward and rear reach of the Skybike collision footprint from its center, in metres. */
+export const SKYBIKE_NOSE_EXTENT = Math.max(...SKYBIKE_COLLISION_PROBES.map((p) => p.offset + p.radius));
+export const SKYBIKE_TAIL_EXTENT = Math.max(...SKYBIKE_COLLISION_PROBES.map((p) => p.radius - p.offset));
 export const SKYBIKE_COLLISION_HEIGHT = 2.0;
 export const SKYBIKE_HOVER_HEIGHT = 1.15;
 export const SKYBIKE_MAX_ALTITUDE = 34;
@@ -91,12 +104,17 @@ export const SKYBIKE_COLLISION_SCRUB = 24;
 export const SKYBIKE_SEAT_HEIGHT = 0.8;
 export const SKYBIKE_RIDER_HEIGHT = SKYBIKE_SEAT_HEIGHT + PLAYER_HEIGHT;
 export const SKYBIKE_ENTER_VERTICAL_TOLERANCE = 2.2;
-export const SKYBIKE_GUN_FIRE_RATE = 10;
-export const SKYBIKE_GUN_DAMAGE = 6;
-export const SKYBIKE_GUN_RANGE = 85;
-export const SKYBIKE_GUN_SPREAD = 0.018;
-export const SKYBIKE_GUN_MUZZLE_SPACING = 0.28;
-export const SKYBIKE_GUN_ORIGIN_HEIGHT = 0.95;
+export const SKYBIKE_MISSILE_FIRE_INTERVAL = 0.7;
+export const SKYBIKE_MISSILE_DAMAGE = 60;
+export const SKYBIKE_MISSILE_SPLASH_RADIUS = 3.4;
+export const SKYBIKE_MISSILE_SPEED = 42;
+export const SKYBIKE_MISSILE_TURN_RATE = 3.2;
+export const SKYBIKE_MISSILE_LOCK_RANGE = 80;
+/** Close-range fallback lock radius used by the HUD lock and missile reacquisition. */
+export const SKYBIKE_MISSILE_CLOSE_LOCK_RANGE = 25;
+export const SKYBIKE_MISSILE_LIFETIME_MS = 5000;
+export const SKYBIKE_MISSILE_MUZZLE_SPACING = 0.5;
+export const SKYBIKE_MISSILE_ORIGIN_HEIGHT = 0.82;
 
 export const TEAM_NAMES = {
   alpha: 'ALPHA',

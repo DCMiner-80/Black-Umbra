@@ -10,6 +10,54 @@ import { TUNING_CONFIG, onTuningChange } from '../../shared/tuning';
 import type { MapTheme, Quality } from '../../shared/types';
 import { resolveRenderProfile } from './pbr/renderQuality';
 
+type GtaoDepthMaterial = {
+  transparent?: boolean;
+  blending?: number;
+  depthWrite?: boolean;
+};
+
+type GtaoDepthObject = {
+  isSprite?: boolean;
+  isMesh?: boolean;
+  material?: GtaoDepthMaterial | GtaoDepthMaterial[];
+};
+
+type GtaoVisibilityHooks = {
+  _overrideVisibility?: () => void;
+  _visibilityCache?: THREE.Object3D[];
+};
+
+/**
+ * True for sprites and transparent/blended/depthless meshes. GTAOPass must skip these in
+ * its override depth pass, or their billboards show up as solid black boxes at impact.
+ */
+export function shouldExcludeFromGtaoDepth(obj: GtaoDepthObject): boolean {
+  if (obj.isSprite) return true;
+  if (!obj.isMesh) return false;
+  const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+  return mats.some((m) => Boolean(m && (m.transparent || (m.blending !== undefined && m.blending !== THREE.NormalBlending) || m.depthWrite === false)));
+}
+
+/**
+ * GTAOPass hides Points and Lines for its normal/depth prepass, but not additive glow
+ * sprites or transparent FX meshes. Push those onto the pass's own visibility cache so
+ * its stock restore step brings them back after the prepass.
+ */
+export function excludeEffectsFromGtaoDepthPass(pass: GTAOPass, scene: THREE.Scene): void {
+  const hooks = pass as unknown as GtaoVisibilityHooks;
+  const cache = hooks._visibilityCache;
+  if (typeof hooks._overrideVisibility !== 'function' || !Array.isArray(cache)) return;
+  const baseOverride = hooks._overrideVisibility.bind(pass);
+  hooks._overrideVisibility = () => {
+    baseOverride();
+    scene.traverse((obj) => {
+      if (!obj.visible || !shouldExcludeFromGtaoDepth(obj as unknown as GtaoDepthObject)) return;
+      obj.visible = false;
+      cache.push(obj);
+    });
+  };
+}
+
 export interface PostFXOptions {
   quality: Quality;
   theme: MapTheme;
@@ -348,6 +396,7 @@ export class PostFX {
       if (profile.gtao) {
         try {
           const pass = new GTAOPass(scene, camera, effectiveW, effectiveH);
+          excludeEffectsFromGtaoDepthPass(pass, scene);
           pass.output = GTAOPass.OUTPUT.Default;
           pass.blendIntensity = TUNING_CONFIG.postfx.ssao.intensity;
           pass.updateGtaoMaterial({

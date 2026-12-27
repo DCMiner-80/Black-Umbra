@@ -1220,6 +1220,70 @@
 }
 .bu-veh-hint kbd { font-size: 9px; margin: 0 1px; }
 
+.bu-veh-flight {
+  display: none;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 4px;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(201, 194, 180, 0.82);
+}
+.bu-hud.skybike .bu-veh-flight { display: flex; }
+.bu-veh-flight-label { width: 42px; text-align: left; flex: 0 0 auto; }
+.bu-veh-flight b {
+  flex: 1 1 auto;
+  text-align: right;
+  font-size: 17px;
+  line-height: 1;
+  color: #ece6d8;
+  font-variant-numeric: tabular-nums;
+}
+.bu-veh-flight-unit { flex: 0 0 auto; color: rgba(201, 194, 180, 0.72); }
+.bu-veh-flight-state {
+  flex: 0 0 62px;
+  padding: 2px 5px;
+  text-align: center;
+  color: #ece6d8;
+  background: rgba(214, 179, 122, 0.12);
+  border: 1px solid rgba(214, 179, 122, 0.38);
+}
+.bu-veh-flight-state[data-state="climb"] {
+  color: #e6f1ee;
+  border-color: rgba(141, 180, 196, 0.62);
+}
+.bu-veh-flight-state[data-state="descend"] {
+  color: #f0dcb4;
+  border-color: rgba(214, 179, 122, 0.62);
+}
+
+.bu-veh-lock {
+  display: none;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 5px;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(201, 194, 180, 0.82);
+}
+.bu-hud.skybike .bu-veh-lock { display: flex; }
+.bu-veh-lock-label { width: 42px; text-align: left; flex: 0 0 auto; }
+.bu-veh-lock b {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  font-size: 10px;
+  color: #ece6d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bu-veh-lock b[data-locked="true"] { color: #ffd08a; }
+
 /* ---------- Countdown / respawn ---------- */
 .bu-countdown {
   position: absolute;
@@ -2217,6 +2281,14 @@
 .bu-veh-bar.hull i { background: linear-gradient(90deg, #6f8c96, #b6c8cc); }
 .bu-veh-bar.hull i.low { background: linear-gradient(90deg, #b5533f, #e39a72); }
 .bu-veh-bar.boost i { background: linear-gradient(90deg, #b89560, #e6cb98); }
+.bu-hud.turbo .bu-veh-row > b[data-ref="vehBoostKey"] {
+  color: #ffd36b;
+  text-shadow: 0 0 10px rgba(255, 160, 60, 0.95);
+}
+.bu-hud.turbo .bu-veh-bar.boost i {
+  background: linear-gradient(90deg, #ff8a2a, #fff1b8);
+  box-shadow: 0 0 12px rgba(255, 160, 60, 0.95);
+}
 .bu-veh-hint { border-top-color: rgba(214, 196, 164, 0.14); color: rgba(214, 207, 193, 0.8); }
 
 /* Hints, FPS, mute. */

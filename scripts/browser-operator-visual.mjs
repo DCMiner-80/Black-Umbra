@@ -352,7 +352,7 @@ async function main() {
 
   const briefText = briefing.briefingControls.map((r) => r.text).join(' | ');
   const briefRow = (kbd, desc) => briefing.briefingControls.some((r) => r.text.toUpperCase().startsWith(kbd.toUpperCase()) && r.text.toLowerCase().includes(desc.toLowerCase()));
-  check('Briefing shows RMB frag, Shift/MMB zoom and G plasma controls', briefRow('RMB', 'Throw frag grenade') && briefRow('SHIFT / MMB', 'Zoom / aim down sights') && briefRow('G / Q', 'Plasma / frag grenade'), briefText);
+  check('Briefing shows RMB frag, Shift/MMB zoom and G plasma controls', briefRow('RMB', 'Throw frag grenade') && briefRow('SHIFT / MMB', 'Zoom / aim') && briefRow('SHIFT / MMB', 'Shift boosts Skybike only') && briefRow('G / Q', 'Plasma / frag grenade'), briefText);
   const briefCard = briefing.briefingCard;
   const briefControlsBox = briefing.briefingControlsContainer;
   const briefRowsInside = Boolean(

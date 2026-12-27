@@ -663,7 +663,7 @@ interface BubbleView {
 
 interface ProjectileView {
   group: THREE.Group;
-  kind: 'rocket' | 'frag' | 'plasma' | 'bolt';
+  kind: 'rocket' | 'missile' | 'frag' | 'plasma' | 'bolt';
   /** True for high-velocity sniper rounds: elongated slug, no gravity. */
   isBolt: boolean;
   serverX: number;
@@ -1264,6 +1264,50 @@ export class FxSystem {
     }
   }
 
+  /** Short turbo exhaust jet for one Skybike nozzle. (dx, dz) points behind the bike. */
+  boostJet(x: number, y: number, z: number, dx: number, dz: number): void {
+    const jitter = (): number => (Math.random() - 0.5) * 0.07;
+    const speed = 3.2 + Math.random() * 2.4;
+    this.firePool.spawn({
+      x: x + jitter(),
+      y: y + jitter(),
+      z: z + jitter(),
+      vx: dx * speed + (Math.random() - 0.5) * 0.7,
+      vy: (Math.random() - 0.5) * 0.7,
+      vz: dz * speed + (Math.random() - 0.5) * 0.7,
+      life: 0.16 + Math.random() * 0.08,
+      size: 0.16,
+      sizeEnd: 0.4,
+      color: Math.random() > 0.45 ? '#ffd48a' : '#ff9a3c',
+      brightness: 2.8 + Math.random() * 0.8,
+      alpha: 0.85,
+      gravity: -0.2,
+      drag: 2.4,
+      fadePow: 1.2,
+    });
+    if (Math.random() > 0.5) {
+      this.smokePool.spawn({
+        x: x + jitter(),
+        y: y + jitter(),
+        z: z + jitter(),
+        vx: dx * speed * 0.55 + (Math.random() - 0.5) * 0.5,
+        vy: 0.25 + Math.random() * 0.35,
+        vz: dz * speed * 0.55 + (Math.random() - 0.5) * 0.5,
+        life: 0.34 + Math.random() * 0.2,
+        size: 0.14,
+        sizeEnd: 0.56,
+        color: '#6f6155',
+        brightness: 0.9,
+        alpha: 0.22,
+        gravity: -0.35,
+        drag: 2.2,
+        rotVel: (Math.random() - 0.5) * 1.2,
+        fadeIn: 0.12,
+        fadePow: 1.5,
+      });
+    }
+  }
+
   explosion(x: number, y: number, z: number, radius: number, color = '#ffb45e'): void {
     while (this.explosions.length >= 5) {
       const old = this.explosions.shift()!;
@@ -1530,6 +1574,16 @@ export class FxSystem {
       f.part(group, 'cylinder', f.accent('#ffe7bd', 1.5), [0, 0, 0.1], [0.024, 1.05, 0.024], [Math.PI / 2, 0, 0], false);
       f.part(group, 'cone', f.accent('#fff3dd', 1.8), [0, 0, -0.62], [0.048, 0.24, 0.048], [-Math.PI / 2, 0, 0], false);
       addGlow('#ffd9a0', 1.7, 0.58, [0, 0, 0.12]);
+    } else if (p.kind === 'missile') {
+      // Seeking Skybike missile: compact olive body with tan nose cone, dark fins and warm exhaust.
+      const dark = f.mat('dark');
+      const olive = f.mat('olive');
+      f.part(group, 'cylinder', olive, [0, 0, 0], [0.06, 0.48, 0.06], [Math.PI / 2, 0, 0], false);
+      f.part(group, 'cone', f.accent('#e8bb7c', 1.1), [0, 0, -0.32], [0.068, 0.17, 0.068], [-Math.PI / 2, 0, 0], false);
+      f.part(group, 'box', dark, [0, 0, 0.18], [0.2, 0.02, 0.13], [0, 0, 0], false);
+      f.part(group, 'box', dark, [0, 0, 0.18], [0.02, 0.2, 0.13], [0, 0, 0], false);
+      f.part(group, 'cylinder', dark, [0, 0, 0.22], [0.042, 0.08, 0.042], [Math.PI / 2, 0, 0], false);
+      addGlow('#ffb45e', 2.0, 0.7, [0, 0, 0.44]);
     } else if (p.kind === 'rocket') {
       const dark = f.mat('dark');
       const olive = f.mat('olive');
@@ -1739,8 +1793,8 @@ export class FxSystem {
     for (const v of this.projectiles.values()) {
       const t = Math.min(0.28, (nowPerf - v.recvPerf) / 1000);
       let ty = v.serverY + v.vy * t;
-      // Rockets and sniper bolts fly flat; grenades arc under gravity.
-      if (v.kind !== 'rocket' && !v.isBolt) ty -= 0.5 * 23 * t * t;
+      // Rockets, seeking missiles and sniper bolts fly flat; grenades arc under gravity.
+      if (v.kind !== 'rocket' && v.kind !== 'missile' && !v.isBolt) ty -= 0.5 * 23 * t * t;
       _v1.set(v.serverX + v.vx * t, ty, v.serverZ + v.vz * t);
       v.smooth.lerp(_v1, 1 - Math.exp(-28 * step));
       v.group.position.copy(v.smooth);
@@ -1763,6 +1817,65 @@ export class FxSystem {
         if (v.lightTimer <= 0 && this.projectiles.size <= 24) {
           v.lightTimer = 0.055;
           this.lightPool.flash(v.smooth.x, v.smooth.y, v.smooth.z, '#9fefff', 10, 8, 0.09);
+        }
+      } else if (v.kind === 'missile') {
+        _v2.set(v.vx, v.vy, v.vz);
+        if (_v2.lengthSq() > 0.01) {
+          _v2.normalize();
+          _q.setFromUnitVectors(_fwd, _v2);
+          v.group.quaternion.slerp(_q, 0.55);
+        }
+        v.fireTimer -= step;
+        if (v.fireTimer <= 0) {
+          v.fireTimer = 0.024;
+          const jx = (Math.random() - 0.5) * 0.09;
+          const jy = (Math.random() - 0.5) * 0.09;
+          const jz = (Math.random() - 0.5) * 0.09;
+          this.firePool.spawn({
+            x: v.smooth.x - v.vx * 0.02 + jx,
+            y: v.smooth.y - v.vy * 0.02 + jy,
+            z: v.smooth.z - v.vz * 0.02 + jz,
+            vx: -v.vx * 0.07 + (Math.random() - 0.5) * 0.55,
+            vy: 0.22 + Math.random() * 0.4,
+            vz: -v.vz * 0.07 + (Math.random() - 0.5) * 0.55,
+            life: 0.17 + Math.random() * 0.09,
+            size: 0.12,
+            sizeEnd: 0.24,
+            color: Math.random() > 0.5 ? '#ffd08a' : '#ff9f43',
+            brightness: 2.5 + Math.random() * 0.6,
+            alpha: 0.9,
+            gravity: -0.6,
+            drag: 2.8,
+            fadePow: 1.3,
+          });
+        }
+        v.smokeTimer -= step;
+        if (v.smokeTimer <= 0 && this.projectiles.size < 24) {
+          v.smokeTimer = 0.11;
+          this.smokePool.spawn({
+            x: v.smooth.x - v.vx * 0.032 + (Math.random() - 0.5) * 0.08,
+            y: v.smooth.y + (Math.random() - 0.5) * 0.08,
+            z: v.smooth.z - v.vz * 0.032 + (Math.random() - 0.5) * 0.08,
+            vx: -v.vx * 0.04 + (Math.random() - 0.5) * 0.35,
+            vy: 0.28 + Math.random() * 0.3,
+            vz: -v.vz * 0.04 + (Math.random() - 0.5) * 0.35,
+            life: 0.55 + Math.random() * 0.25,
+            size: 0.14,
+            sizeEnd: 0.52,
+            color: Math.random() > 0.5 ? '#5c554c' : '#7a7164',
+            brightness: 0.9,
+            alpha: 0.32,
+            gravity: -0.4,
+            drag: 1.6,
+            rotVel: (Math.random() - 0.5) * 1.0,
+            fadeIn: 0.12,
+            fadePow: 1.6,
+          });
+        }
+        v.lightTimer -= step;
+        if (v.lightTimer <= 0) {
+          v.lightTimer = 0.055;
+          this.lightPool.flash(v.smooth.x, v.smooth.y, v.smooth.z, '#ffb35c', 13, 9, 0.09);
         }
       } else if (v.kind === 'rocket') {
         _v2.set(v.vx, v.vy, v.vz);

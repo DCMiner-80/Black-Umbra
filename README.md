@@ -1,16 +1,16 @@
 # BLACK UMBRA
 
-BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more players. You play as a modern Special Forces operator on small 3D maps and fight with rifles, snipers, grenades, a Raider vehicle and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
+BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more players. You play as a modern Special Forces operator on 3D maps and fight with rifles, snipers, grenades, Raider and Skybike vehicles, and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
 
 ## Features
 
 - Original modern tactical style: tactical sprint with a weapon-lowered carry pose, compass HUD, restrained military color grade, and modern weapon models.
 - Modern weapon names: MK-4 Carbine, P9 Sidearm, M12 Breacher, SR-7 Longshot, LAW Launcher, Tactical Knife and Raider Twin Cannon.
-- Drivable Raider vehicle with mouse and keyboard steering, boost, cannon fire and hull damage.
+- Drivable Raider ground vehicle with mouse and keyboard steering, boost, cannon fire and hull damage, plus the flying Skybike with unlimited seeking dual missiles, automatic target lock, altitude hold and a twin-jet turbo boost.
 - 5 game modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
-- 3 arenas (Umbra Basin, Citadel Nine, Frostline) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor.
-- 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available.
+- 4 arenas (Umbra Basin, Citadel Nine, Frostline and Umbra Depths) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles.
+- 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available. High-quality ambient occlusion skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show clean explosions.
 - Theater mode that saves your matches and plays them back.
 - Server-verified Developer Mode for testing, locked by a private server key.
 - Performance work for both GPU and CPU: batched world geometry, lighter shadows and post-processing, adaptive render resolution, HUD DOM reuse, fewer per-frame allocations, lighter audio voice handling and server bot/snapshot optimizations.
@@ -24,7 +24,7 @@ Play the current build here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-
 
 This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. To run the new build on your own computer, use the local steps below.
 
-For local play, the new build uses `http://localhost:3010`. Port 3001 is the old port. If a localhost link shows the old game, an old local server is still running there. Stop it, pull the latest code, run `npm run build`, then `npm start` again. The Freebuff preview stays on its reserved port 3000. Local runs use port 3010, so they do not conflict with the old game on port 3001.
+For local play, the new build uses `http://localhost:3010`. `npm start` rebuilds the game when files changed, then serves it on port 3010. Port 3001 is the old port. If a localhost link shows the old game, an old local server is still running there. Stop it, pull the latest code, then run `npm start` or `start-local.cmd`. The Freebuff preview stays on its reserved port 3000. Local runs use port 3010, so they do not conflict with the old game on port 3001.
 
 ## Requirements
 
@@ -48,7 +48,7 @@ On Windows PowerShell, the same commands work. Use `$env:NAME="value"` to set a 
 npm run dev
 ```
 
-This starts the game server on port 3010 and the Vite client on port 5173. If port 5173 is busy, Vite picks the next free port. Open the client address printed in the terminal in two browsers or tabs to play with a friend, or start a match with bots. A local server always serves the files on your computer, so rebuild and restart it to see new code.
+This starts the game at `http://localhost:3010` with the Vite client, and runs the game server on port 3011 behind it. Open `http://localhost:3010` in two browsers or tabs to play with a friend, or start a match with bots. If another app already uses port 3010, Vite stops with an error so the dev server never moves to a different port. A local server always serves the files on your computer.
 
 ## Run (production build)
 
@@ -57,7 +57,7 @@ npm run build
 npm start
 ```
 
-`npm run build` type-checks the code and builds the client into `dist/`. `npm start` serves the built game and runs the game server on port 3010 by default. Open `http://localhost:3010`.
+`npm run build` type-checks the code and builds the client into `dist/`. `npm start` runs the same build first when `dist/` is missing or older than the source files, then serves the built game and runs the game server on port 3010. Open `http://localhost:3010`.
 
 ## One-click local start on Windows
 
@@ -65,12 +65,12 @@ If you are on Windows, the game folder has a launcher for you. You do not need t
 
 1. Open the game folder. If you already have the project, run `git pull` first to get the newest files.
 2. Double-click `start-local.cmd`. Or, in PowerShell inside the game folder, run `.\start-local.cmd`.
-3. The launcher installs packages if needed, builds the game, and asks for a private Developer Mode key the first time. The key input is hidden. You can leave it blank to play with Developer Mode locked.
+3. The launcher installs packages if needed and asks for a private Developer Mode key the first time. The key input is hidden. You can leave it blank to play with Developer Mode locked.
 4. When a key is entered, the launcher saves it to `.env.local` in the project folder. That file is gitignored, and later launches load the key automatically without asking again.
-5. The game starts at `http://localhost:3010` and opens in your browser. Use the same key in **Settings → Developer** to turn on Developer Mode.
+5. The game builds when needed, starts at `http://localhost:3010`, and opens in your browser when the server is ready. Use the same key in **Settings → Developer** to turn on Developer Mode.
 6. Keep the launcher window open while you play. Press `Ctrl+C` in that window to stop the server.
 
-The launcher stops an existing local BLACK UMBRA server on port 3010 before it starts the new one. It also always runs from its own folder, so it will not hit the `C:\WINDOWS\system32` error.
+The launcher stops an existing local BLACK UMBRA server on port 3010 before it starts the new one. If another app is using port 3010, the launcher shows its name and PID and asks you to close it. It also checks the Node.js version and always runs from its own folder, so it will not hit the `C:\WINDOWS\system32` error.
 
 If you manage `.env.local` yourself, use this format:
 
@@ -83,17 +83,17 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 ## Controls
 
 - `W A S D` — move. Hold forward on the ground while not aiming, firing, or reloading to build into a tactical sprint.
-- Mouse — aim. While driving the Raider, mouse X steers the vehicle and mouse Y keeps the camera pitch.
-- `Left click` — fire weapon. In the Raider, fires the twin cannon.
+- Mouse — aim. While driving the Raider or Skybike, mouse X steers the vehicle and mouse Y keeps the camera pitch.
+- `Left click` — fire weapon. In the Raider, fires the twin cannon. In the Skybike, fires unlimited seeking dual missiles that lock on automatically and launch one after another.
 - `Right click` — throw a frag grenade. You start with 5 frags, and each throw has a 650 ms cooldown.
-- `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights.
+- `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights on foot. `Shift` boosts the Skybike. `Shift` does not boost the Raider; the Raider boosts with `Space`.
 - `Q` — alternate frag grenade key.
 - `G` — throw a plasma grenade.
 - `R` — reload.
-- `Space` — jump on foot, or boost in the Raider.
-- `C` — crouch. Press it while moving to slide.
+- `Space` — jump on foot, rise in the Skybike, or boost in the Raider. Release it in the Skybike to hold your current altitude.
+- `C` — crouch. Press it while moving to slide. Hold it in the Skybike to descend, then release it to hold your altitude.
 - `F` — melee strike.
-- `E` — enter or exit the Raider vehicle.
+- `E` — enter or exit the Raider or Skybike vehicle.
 - `X` — deploy bubble shield.
 - `1` / `2` / mouse wheel — swap weapons.
 - `Z` — drop the flag or skull.
@@ -101,8 +101,11 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 - `M` — mute or unmute audio.
 - `Tab` — scoreboard.
 - `Esc` — pause or release the mouse.
+- Skybike HUD — shows an altitude readout in meters, a flight state (`HOVER`, `CLIMB`, or `DESCEND`), the current missile lock target (`SCANNING` when no enemy is locked), and a boost row that turns orange and shows `TURBO` while the turbo boost is active.
 
 Raider driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the cannon, and `E` exits.
+
+Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires unlimited seeking dual missiles that lock on automatically and launch one after another from alternating pods, and `E` exits. Once the Skybike takes off, releasing `Space` or `C` holds its current altitude so it stays in the air. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`. Hold `W` + `Shift` for the Skybike turbo boost: top speed rises from 18 m/s to 27 m/s, twin rear boost cones and exhaust jets light up, the camera widens, and the HUD boost row turns orange and shows `TURBO`.
 
 ## Developer Mode
 
@@ -202,7 +205,9 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 ## Troubleshooting
 
 - **Wrong folder error (`C:\WINDOWS\system32\package.json`):** run commands from the folder that contains `package.json`, or use the Windows launcher, which changes to its own folder automatically.
-- **Old game still loads on localhost:** make sure the server you open is on `http://localhost:3010`, stop any old server on another port, pull the latest code, run `npm run build`, then `npm start` or `start-local.cmd`.
-- **Code changes do not show up:** the local server serves the built files in `dist/`. Run `npm run build` and restart the server.
+- **localhost:3010 does not load:** run `start-local.cmd` from the game folder and keep its window open. The launcher tells you if Node.js is too old or if another app owns port 3010. The server answers on both `http://localhost:3010` and `http://127.0.0.1:3010`; try `127.0.0.1` if `localhost` still fails.
+- **Old game still loads on localhost:** make sure the server you open is on `http://localhost:3010`, stop any old server on another port, pull the latest code, then run `npm start` or `start-local.cmd`.
+- **Code changes do not show up:** `npm start` rebuilds the game when source files are newer than `dist/`. If you start the server directly with `tsx`, run `npm run build` first.
+- **Black boxes appear when rockets or missiles hit:** update to the latest build and reload with `Ctrl+F5`. High-quality ambient occlusion now skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show bright explosions.
 - **Developer Mode stays locked:** check that the running server has `DEVELOPER_MODE_KEY` set or that `.env.local` contains `DEVELOPER_MODE_KEY=your-private-key`, then restart the server. Enter the same key in **Settings → Developer** with no extra spaces. The Freebuff preview stays locked until the project owner sets a key on its server.
 - **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.

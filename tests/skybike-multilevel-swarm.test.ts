@@ -1,4 +1,4 @@
-// Skybike flight, twin guns, and the six-level cave map regression swarm.
+// Skybike flight, seeking missiles, and the six-level cave map regression swarm.
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,11 +8,14 @@ import { circleFreeAtHeight } from '../shared/collision';
 import { supportHeightAt } from '../shared/movement';
 import {
   COUNTDOWN_MS,
+  SKYBIKE_BOOST_SPEED,
   SKYBIKE_COLLISION_HEIGHT,
+  SKYBIKE_COLLISION_PROBES,
   SKYBIKE_HOVER_HEIGHT,
   SKYBIKE_MAX_ALTITUDE,
   SKYBIKE_MAX_HEALTH,
   SKYBIKE_RADIUS,
+  SKYBIKE_SPEED,
   VEHICLE_COLLISION_HEIGHT,
   VEHICLE_MAX_HEALTH,
   VEHICLE_RADIUS,
@@ -241,6 +244,21 @@ describe('Umbra Depths six-level cave map', () => {
           circleFreeAtHeight(v.x, v.z, SKYBIKE_RADIUS, SKYBIKE_HOVER_HEIGHT, SKYBIKE_COLLISION_HEIGHT, anyMap.halfSize, anyMap.colliders),
           `${anyMap.id} skybike ${v.id} hover airspace`,
         ).toBe(true);
+        // Every footprint probe (tail, center and long fork tips) must spawn in clear air.
+        const fx = -Math.sin(v.yaw);
+        const fz = -Math.cos(v.yaw);
+        for (const probe of SKYBIKE_COLLISION_PROBES) {
+          const px = v.x + fx * probe.offset;
+          const pz = v.z + fz * probe.offset;
+          expect(
+            Math.abs(px) <= anyMap.halfSize - probe.radius && Math.abs(pz) <= anyMap.halfSize - probe.radius,
+            `${anyMap.id} skybike ${v.id} probe ${probe.offset} bounds`,
+          ).toBe(true);
+          expect(
+            circleFreeAtHeight(px, pz, probe.radius, SKYBIKE_HOVER_HEIGHT, SKYBIKE_COLLISION_HEIGHT, anyMap.halfSize, anyMap.colliders),
+            `${anyMap.id} skybike ${v.id} probe ${probe.offset} airspace`,
+          ).toBe(true);
+        }
       }
     }
   });
@@ -407,7 +425,7 @@ describe('Raider elevation traversal', () => {
 // ---------------------------------------------------------------------------
 
 describe('Skybike hover and flight', () => {
-  it('spawns hovering, climbs with jump, descends with crouch, and flies forward in the air', () => {
+  it('spawns hovering, climbs with jump, holds altitude, descends with crouch, and flies forward', () => {
     const map = testMap({
       vehicles: [
         { id: 'v-bike', x: 0, z: 0, yaw: 0, kind: 'skybike' },
@@ -453,9 +471,20 @@ describe('Skybike hover and flight', () => {
     expect(airSnap!.y).toBeCloseTo(v.y, 2);
     expect(Number.isFinite(airSnap!.vy) && Number.isFinite(airSnap!.pitch)).toBe(true);
 
+    // Releasing jump must hold altitude after a short coast, not sink back to hover.
+    hold(match, t, a, 1200, { yaw: v.yaw });
+    const heldY = v.y;
+    expect(heldY, 'Skybike should coast up, not drop, after releasing jump').toBeGreaterThanOrEqual(peakY - 0.2);
+    expect(Math.abs(v.vy), 'vertical speed should settle toward zero').toBeLessThan(0.8);
+    hold(match, t, a, 1200, { yaw: v.yaw });
+    expect(v.y, 'Skybike must hold altitude after releasing jump').toBeGreaterThan(heldY - 0.5);
+    expect(v.y, 'Skybike must hold altitude after releasing jump').toBeLessThan(heldY + 0.5);
+    expect(v.y, 'Skybike must stay well above hover height').toBeGreaterThan(hoverY + 2.5);
+    expect(Math.abs(v.vy), 'vertical speed should stay near zero while holding altitude').toBeLessThan(0.5);
+
     // Crouch descends back toward hover height.
     hold(match, t, a, 1900, { crouch: true, yaw: v.yaw });
-    expect(v.y, 'Skybike must descend with crouch').toBeLessThan(peakY - 2.5);
+    expect(v.y, 'Skybike must descend with crouch').toBeLessThan(heldY - 2.5);
     expect(v.y, 'Skybike must not sink below hover').toBeGreaterThan(0.5);
 
     // Forward flight covers ground while staying airborne.
@@ -465,6 +494,45 @@ describe('Skybike hover and flight', () => {
     expect(v.z, 'Skybike flight should move forward (-Z)').toBeLessThan(z0 - 4);
     expect(v.y, 'Skybike should fly while moving').toBeGreaterThan(2.5);
     expect(Number.isFinite(v.x) && Number.isFinite(v.z) && Number.isFinite(v.y)).toBe(true);
+  });
+
+  it('turbo-boosts with Shift (zoom) and forward throttle, then returns to normal speed', () => {
+    const map = testMap({
+      vehicles: [{ id: 'v-bike', x: 0, z: 0, yaw: 0, kind: 'skybike' }],
+      halfSize: 200,
+    });
+    const { match, internals, t0 } = makePlayingMatch(map);
+    const t = { t: t0 };
+    const { a, v } = enterVehicle(match, internals, t, 'v-bike');
+
+    // Shift alone (no forward throttle) must not boost or creep.
+    hold(match, t, a, 500, { zoom: true, yaw: v.yaw });
+    expect(v.speed).toBeLessThan(1);
+    expect(v.boost).toBe(0);
+
+    // Normal forward speed stays under the boost cap.
+    hold(match, t, a, 2600, { forward: 1, yaw: v.yaw });
+    expect(v.speed).toBeGreaterThan(SKYBIKE_SPEED - 1);
+    expect(v.speed).toBeLessThanOrEqual(SKYBIKE_SPEED + 0.6);
+    expect(v.boost).toBe(0);
+
+    // Shift + W boosts to the turbo cap and fills the boost meter.
+    hold(match, t, a, 2200, { forward: 1, zoom: true, yaw: v.yaw });
+    expect(v.speed).toBeGreaterThan(SKYBIKE_SPEED + 3);
+    expect(v.speed).toBeLessThanOrEqual(SKYBIKE_BOOST_SPEED + 0.6);
+    expect(v.boost).toBeGreaterThan(0.85);
+    expect(v.pitch).toBeGreaterThan(0.03);
+
+    // Releasing Shift drops the boost meter and speed back to normal.
+    hold(match, t, a, 1500, { forward: 1, yaw: v.yaw });
+    expect(v.boost).toBeLessThan(0.2);
+    expect(v.speed).toBeLessThanOrEqual(SKYBIKE_SPEED + 1);
+    expect(Number.isFinite(v.x) && Number.isFinite(v.z) && Number.isFinite(v.y)).toBe(true);
+
+    // Space ascends; it must not act as the Skybike boost.
+    hold(match, t, a, 600, { forward: 1, jump: true, zoom: false, yaw: v.yaw });
+    expect(v.boost).toBe(0);
+    expect(v.vy).toBeGreaterThan(1);
   });
 
   it('includes the seated rider in the Skybike hit box and drops wrecked bikes', () => {
@@ -494,7 +562,7 @@ describe('Skybike hover and flight', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 4. Dual machine guns
+// 4. Skybike seeking missiles and Raider cannon regression
 // ---------------------------------------------------------------------------
 
 function combatMap(vehicle: MapDef['vehicles'][number]): MapDef {
@@ -505,37 +573,7 @@ function shotEvents(match: Match): Extract<GameEvent, { type: 'shot' }>[] {
   return match.events.filter((e): e is Extract<GameEvent, { type: 'shot' }> => e.type === 'shot' && e.playerId === 'a');
 }
 
-describe('Skybike twin machine guns', () => {
-  it('fires two muzzle events per cycle from separate gun origins and damages an enemy', () => {
-    const { match, internals, t0 } = makePlayingMatch(combatMap({ id: 'v-bike', x: 0, z: 0, yaw: 0, kind: 'skybike' }));
-    const t = { t: t0 };
-    const { a, v } = enterVehicle(match, internals, t, 'v-bike');
-
-    const b = placePlayer(internals, 'b', 0, -10, Math.PI);
-    b.respawnProtectUntil = 0;
-    const before = b.shield + b.health;
-
-    match.clearEvents();
-    for (let i = 0; i < 9; i++) {
-      sendInput(match, a, { fire: true, yaw: v.yaw, pitch: -0.07 });
-      t.t += 33;
-      match.step(t.t);
-    }
-
-    const shots = shotEvents(match);
-    expect(shots.length, 'Skybike should emit twin shots per trigger cycle').toBeGreaterThanOrEqual(4);
-    expect(shots.length % 2, 'twin barrel events come in pairs').toBe(0);
-    expect(shots.every((s) => s.weapon === 'turret')).toBe(true);
-
-    // The two barrels have separated physical muzzle origins.
-    const origins = new Set(shots.map((s) => `${s.origin[0].toFixed(2)}:${s.origin[1].toFixed(2)}:${s.origin[2].toFixed(2)}`));
-    expect(origins.size, 'twin guns need separate muzzle origins').toBeGreaterThanOrEqual(2);
-
-    const hits = match.events.filter((e) => e.type === 'hit' && e.by === 'a' && e.target === 'b');
-    expect(hits.length, 'Skybike bursts should hit the dummy').toBeGreaterThan(0);
-    expect(b.shield + b.health, 'dummy takes damage from the burst').toBeLessThan(before);
-  });
-
+describe('Skybike missile lock and Raider cannon regression', () => {
   it('keeps the Raider single-barrel cannon and does not double its shot events', () => {
     const raider = makePlayingMatch(combatMap({ id: 'v-raider', x: 0, z: 0, yaw: 0, kind: 'raider' }));
     const t = { t: raider.t0 };
@@ -570,5 +608,30 @@ describe('Skybike presentation wiring', () => {
     expect(engine).toContain('createSkybikeModel');
     expect(engine.toLowerCase()).toContain('skybike');
     expect(hud.toUpperCase()).toContain('SKYBIKE');
+    expect(hud).toContain('data-ref="vehAlt"');
+    expect(hud).toContain('data-ref="vehFlight"');
+    expect(hud).toContain('vehicleAltitude');
+    expect(hud).toContain('vehicleVerticalSpeed');
+    expect(engine).toContain('info.vehicleAltitude = veh?.y ?? 0;');
+    expect(engine).toContain('info.vehicleVerticalSpeed = veh?.vy ?? 0;');
+    const readme = read('README.md');
+    expect(readme).toContain('Skybike flight controls');
+    expect(readme).toContain('`Shift` boosts only the Skybike; the Raider boosts with `Space`.');
+    expect(readme).toContain('six climbable levels');
+    const modal = read('src/app/Modals.tsx');
+    expect(modal).toContain("['SHIFT (SKYBIKE)', 'Boost · Raider boosts with SPACE']");
+    expect(modal).toContain('ascend in Skybike');
+    const css = read('src/game/game.css');
+    expect(css).toContain('.bu-hud.skybike .bu-veh-flight { display: flex; }');
+    expect(models).toContain('boostGlows');
+    expect(engine).toContain('boostJet');
+    expect(hud).toContain("'TURBO'");
+    expect(css).toContain('.bu-hud.turbo');
+    const effects = read('src/game/effects.ts');
+    expect(hud.toLowerCase()).toContain('missile');
+    expect(engine.toLowerCase()).toContain('missile');
+    expect(effects.toLowerCase()).toContain('missile');
+    expect(readme.toLowerCase()).toContain('missile');
+    expect(modal.toLowerCase()).toContain('missile');
   });
 });

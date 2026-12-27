@@ -133,6 +133,7 @@ interface VehicleRunner {
   wheelSpin: number;
   driverId: string | null;
   smokeTimer: number;
+  boostTimer: number;
   current: VehicleSnapshot;
 }
 
@@ -278,7 +279,10 @@ export class GameEngine {
     nearVehicle: false,
     nearVehicleKind: null,
     vehicleKind: 'raider',
+    vehicleLockName: null,
     vehicleSpeed: 0,
+    vehicleAltitude: 0,
+    vehicleVerticalSpeed: 0,
     vehicleBoost: 0,
     vehicleHealth: 0,
     vehicleMaxHealth: 280,
@@ -941,6 +945,7 @@ export class GameEngine {
           wheelSpin: v.wheelSpin,
           driverId: v.driverId,
           smokeTimer: 0,
+          boostTimer: 0,
           current: v,
         };
         this.vehicles.set(v.id, r);
@@ -1189,6 +1194,24 @@ export class GameEngine {
         // Spatial audio: occlusion, distance attenuation and supersonic whiz live in SoundSystem.
         this.audio.shotAt(ev.weapon, local, ev.origin, nowPerf);
         this.audio.bulletWhiz(ev.origin, ev.dir, ev.weapon, local, nowPerf);
+        if (ev.playerId !== youId) {
+          this.revealed.set(ev.playerId, now + 1500);
+        }
+        break;
+      }
+      case 'missile': {
+        const local = ev.playerId === youId;
+        const nowPerf = performance.now();
+        if (local) {
+          this.lastLocalShotPerf = nowPerf;
+          this.muzzleUntil = nowPerf + 80;
+          this.rig.addShot('rocket', !this.local?.vehicleId);
+          this.shake = Math.min(1, this.shake + 0.14);
+        } else {
+          const r = this.runners.get(ev.playerId);
+          if (r) r.firingUntil = nowPerf + 160;
+        }
+        this.audio.shotAt('rocket', local, ev.origin, nowPerf);
         if (ev.playerId !== youId) {
           this.revealed.set(ev.playerId, now + 1500);
         }
@@ -2270,10 +2293,29 @@ export class GameEngine {
       const targetPitch = destroyed ? -0.1 : pitch;
       group.rotation.x += (targetPitch - group.rotation.x) * Math.min(1, dt * (r.kind === 'skybike' ? 8 : 10));
       for (const w of r.model.wheels) w.rotation.x = wheelSpin;
-      r.model.boostGlow.visible = !destroyed && boost > 0.15;
-      if (r.model.boostGlow.visible) {
-        const s = 0.8 + boost * 0.5 + Math.sin(nowPerf * 0.03) * 0.08;
-        r.model.boostGlow.scale.set(0.32 * s, 1.15 * s, 0.32 * s);
+      const boostingNow = !destroyed && boost > 0.15;
+      const glowS = 0.8 + boost * 0.5 + Math.sin(nowPerf * 0.03) * 0.08;
+      const glowX = r.kind === 'skybike' ? 0.3 : 0.32;
+      const glowY = r.kind === 'skybike' ? 1.3 : 1.15;
+      for (const glow of r.model.boostGlows) {
+        glow.visible = boostingNow;
+        if (boostingNow) glow.scale.set(glowX * glowS, glowY * glowS, glowX * glowS);
+      }
+      // Twin turbo exhaust jets for a boosting Skybike.
+      if (r.kind === 'skybike') {
+        r.boostTimer -= dt;
+        if (boostingNow && this.fx && r.boostTimer <= 0) {
+          r.boostTimer = 0.04;
+          const rearX = Math.sin(yaw);
+          const rearZ = Math.cos(yaw);
+          const rightX = Math.cos(yaw);
+          const rightZ = -Math.sin(yaw);
+          for (const side of [-1, 1]) {
+            const nx = x + rightX * side * 0.18 + rearX * 1.62;
+            const nz = z + rightZ * side * 0.18 + rearZ * 1.62;
+            this.fx.boostJet(nx, y + 0.7, nz, rearX, rearZ);
+          }
+        }
       }
       // Damage smoke / wreck sparks.
       r.smokeTimer -= dt;
@@ -2407,7 +2449,8 @@ export class GameEngine {
       const targetRoll = -this.boostSteerVisual(veh) * (isBike ? 0.085 : 0.03);
       this.vehicleRoll += (targetRoll - this.vehicleRoll) * (1 - Math.exp(-7 * dt));
       camera.rotation.z += this.vehicleRoll + (Math.random() - 0.5) * this.shake * 0.02;
-      const targetFov = Math.max(72, this.baseFov() * 0.92) + (veh.boost > 0.15 ? 5 : 0) + Math.min(5, Math.abs(veh.speed) * 0.18);
+      const boostFov = veh.boost > 0.15 ? (isBike ? 7.5 : 5) : 0;
+      const targetFov = Math.max(72, this.baseFov() * 0.92) + boostFov + Math.min(5, Math.abs(veh.speed) * 0.18);
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
       camera.updateProjectionMatrix();
       this.viewGroup.visible = false;
@@ -2688,6 +2731,20 @@ export class GameEngine {
     info.nearVehicleKind = nearVehicleKind;
     info.vehicleKind = veh ? veh.kind : 'raider';
     info.vehicleSpeed = veh?.speed ?? 0;
+    info.vehicleAltitude = veh?.y ?? 0;
+    info.vehicleVerticalSpeed = veh?.vy ?? 0;
+    if (veh?.current?.lockTargetId) {
+      const lockId = veh.current.lockTargetId;
+      let lockName: string | null = null;
+      if (this.snapshot) {
+        for (const p of this.snapshot.players) {
+          if (p.id === lockId) { lockName = p.name; break; }
+        }
+      }
+      info.vehicleLockName = lockName;
+    } else {
+      info.vehicleLockName = null;
+    }
     info.vehicleBoost = veh?.boost ?? 0;
     info.vehicleHealth = veh?.health ?? 0;
     info.vehicleMaxHealth = veh?.maxHealth ?? 280;
