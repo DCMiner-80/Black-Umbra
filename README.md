@@ -6,7 +6,7 @@ BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more 
 
 - Original modern tactical style: tactical sprint with a weapon-lowered carry pose, compass HUD, restrained military color grade, and modern weapon models.
 - Modern weapon names: MK-4 Carbine, P9 Sidearm, M12 Breacher, SR-7 Longshot, LAW Launcher, Tactical Knife and Raider Twin Cannon.
-- Drivable Raider ground vehicle with mouse and keyboard steering, boost, cannon fire and hull damage, plus the flying Skybike with twin machine guns, hover flight and boost.
+- Drivable Raider ground vehicle with mouse and keyboard steering, boost, cannon fire and hull damage, plus the flying Skybike with unlimited seeking dual missiles, automatic target lock, altitude hold and boost.
 - 5 game modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
 - 4 arenas (Umbra Basin, Citadel Nine, Frostline and Umbra Depths) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles.
@@ -84,14 +84,14 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 
 - `W A S D` — move. Hold forward on the ground while not aiming, firing, or reloading to build into a tactical sprint.
 - Mouse — aim. While driving the Raider or Skybike, mouse X steers the vehicle and mouse Y keeps the camera pitch.
-- `Left click` — fire weapon. In the Raider, fires the twin cannon. In the Skybike, fires the twin machine guns.
+- `Left click` — fire weapon. In the Raider, fires the twin cannon. In the Skybike, fires unlimited seeking dual missiles that lock on automatically and launch one after another.
 - `Right click` — throw a frag grenade. You start with 5 frags, and each throw has a 650 ms cooldown.
 - `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights on foot. `Shift` boosts the Skybike. `Shift` does not boost the Raider; the Raider boosts with `Space`.
 - `Q` — alternate frag grenade key.
 - `G` — throw a plasma grenade.
 - `R` — reload.
-- `Space` — jump on foot, ascend in the Skybike, or boost in the Raider.
-- `C` — crouch. Press it while moving to slide. Hold it in the Skybike to descend.
+- `Space` — jump on foot, rise in the Skybike, or boost in the Raider. Release it in the Skybike to hold your current altitude.
+- `C` — crouch. Press it while moving to slide. Hold it in the Skybike to descend, then release it to hold your altitude.
 - `F` — melee strike.
 - `E` — enter or exit the Raider or Skybike vehicle.
 - `X` — deploy bubble shield.
@@ -101,11 +101,11 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 - `M` — mute or unmute audio.
 - `Tab` — scoreboard.
 - `Esc` — pause or release the mouse.
-- Skybike HUD — shows an altitude readout in meters and a flight state: `HOVER`, `CLIMB`, or `DESCEND`.
+- Skybike HUD — shows an altitude readout in meters, a flight state (`HOVER`, `CLIMB`, or `DESCEND`), and the current missile lock target (`SCANNING` when no enemy is locked).
 
 Raider driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the cannon, and `E` exits.
 
-Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires the twin machine guns, and `E` exits. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`.
+Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires unlimited seeking dual missiles that lock on automatically and launch one after another from alternating pods, and `E` exits. Once the Skybike takes off, releasing `Space` or `C` holds its current altitude so it stays in the air. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`.
 
 ## Developer Mode
 

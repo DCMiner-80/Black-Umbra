@@ -16,7 +16,7 @@ const HUD_TEAM_COLORS: Record<Team, string> = { alpha: '#8db4c4', bravo: '#d9915
 const HUD_INFECTION_COLORS: Record<Team, string> = { alpha: '#c9b486', bravo: '#b47b93' };
 const HUD_WEAPON_ACCENT = '#d6b37a';
 const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
-const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> TWIN GUNS <kbd>E</kbd> EXIT';
+const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>E</kbd> EXIT';
 const COMPASS_CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 const COMPASS_PX_PER_DEG = 4;
 const COMPASS_CENTER_PX = 190;
@@ -70,6 +70,8 @@ export interface HudLiveInfo {
   nearVehicleKind?: VehicleKind | null;
   /** Type of the vehicle the local player is driving. */
   vehicleKind?: VehicleKind;
+  /** Name of the enemy currently locked by the Skybike missile seeker, or null. */
+  vehicleLockName?: string | null;
   vehicleSpeed: number;
   /** Vehicle chassis height above the arena base in meters. */
   vehicleAltitude: number;
@@ -192,6 +194,10 @@ const HUD_HTML = /* html */ `
         <span class="bu-veh-flight-unit">M</span>
         <span class="bu-veh-flight-state" data-ref="vehFlight">HOVER</span>
       </div>
+      <div class="bu-veh-lock">
+        <span class="bu-veh-lock-label">LOCK</span>
+        <b data-ref="vehLock">SCANNING</b>
+      </div>
       <div class="bu-veh-row"><span>HULL</span><div class="bu-veh-bar hull"><i data-ref="vehHullFill"></i></div><b data-ref="vehHullNum">280</b></div>
       <div class="bu-veh-row"><span>BOOST</span><div class="bu-veh-bar boost"><i data-ref="vehBoostFill"></i></div><b data-ref="vehBoostKey">SPACE</b></div>
       <div class="bu-veh-hint"><span data-ref="vehHintText"><kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT</span></div>
@@ -243,10 +249,10 @@ const HUD_HTML = /* html */ `
         <div class="bu-brief-controls-title">FIELD CONTROLS</div>
         <div class="bu-ctl"><kbd>W A S D</kbd><span>Move · hold forward to tactical sprint</span></div>
         <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim · steer vehicle while driving</span></div>
-        <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon · vehicle guns</span></div>
+        <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon · vehicle weapons</span></div>
         <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade</span></div>
         <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim · Shift boosts Skybike only</span></div>
-        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike / boost Raider</span></div>
+        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike (hold altitude) / boost Raider</span></div>
         <div class="bu-ctl"><kbd>C</kbd><span>Crouch / slide · descend Skybike</span></div>
         <div class="bu-ctl"><kbd>R</kbd><span>Reload</span></div>
         <div class="bu-ctl"><kbd>G / Q</kbd><span>Plasma / frag grenade</span></div>
@@ -300,6 +306,7 @@ function weaponKillLabel(weapon: string): string {
     case 'fall': return 'MISADVENTURE';
     case 'infection': return 'INFECTION';
     case 'vehicle': return 'RAIDER';
+    case 'missile': return 'SKYBIKE MISSILE';
     case 'bubble': return 'BUBBLE';
     default: return weapon.toUpperCase();
   }
@@ -379,6 +386,7 @@ export class Hud {
     vehSpeed: -1,
     vehAlt: -1,
     vehFlight: '',
+    vehLock: '',
     vehHullPct: -1,
     vehHullNum: -1,
     vehHullLow: false,
@@ -478,7 +486,7 @@ export class Hud {
       'medals', 'popups', 'crosshair', 'damageLayer', 'lockMsg', 'emblem', 'playerName', 'ping',
       'shieldFill', 'shieldNum', 'healthFill', 'healthNum', 'fragCount', 'plasmaCount', 'bubbleCount',
       'radar', 'lockedNote', 'weaponRole', 'weaponName', 'ammoCur', 'ammoMax', 'reloadFill', 'reloadLabel',
-      'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehAlt', 'vehFlight', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
+      'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehAlt', 'vehFlight', 'vehLock', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
       'respawn', 'respawnKicker', 'respawnCount', 'respawnSub', 'scoreboard', 'controlsHint', 'fps', 'mutedTag',
       'fatalMsg', 'briefCode', 'briefMode', 'briefTitle', 'briefDesc', 'briefObjective', 'briefRoster',
       'compassTrack', 'compassBearing', 'devBadge', 'vehiclePrompt',
@@ -1447,6 +1455,13 @@ export class Hud {
           this.refs.vehFlight.textContent = flight;
           this.refs.vehFlight.dataset.state = flight.toLowerCase();
         }
+        const rawLock = info.vehicleLockName ?? '';
+        if (rawLock !== c.vehLock) {
+          c.vehLock = rawLock;
+          const locked = rawLock.length > 0;
+          this.refs.vehLock.textContent = locked ? rawLock.toUpperCase() : 'SCANNING';
+          this.refs.vehLock.dataset.locked = locked ? 'true' : 'false';
+        }
         const hp = Math.max(0, Math.min(1, info.vehicleHealth / Math.max(1, info.vehicleMaxHealth)));
         const hpTenths = Math.round(hp * 1000) / 10;
         if (hpTenths !== c.vehHullPct) {
@@ -1473,7 +1488,7 @@ export class Hud {
           c.vehicleKind = vKind;
           const isBike = vKind === 'skybike';
           this.refs.vehName.textContent = isBike ? 'SKYBIKE' : 'RAIDER';
-          this.refs.vehClass.textContent = isBike ? 'GRAVITY FLIGHT INTERCEPTOR' : 'ALL-TERRAIN ASSAULT VEHICLE';
+          this.refs.vehClass.textContent = isBike ? 'GRAVITY MISSILE INTERCEPTOR' : 'ALL-TERRAIN ASSAULT VEHICLE';
           this.refs.vehHintText.innerHTML = isBike ? SKYBIKE_HINT_HTML : RAIDER_HINT_HTML;
           this.refs.vehBoostKey.textContent = isBike ? 'SHIFT' : 'SPACE';
           root.classList.toggle('skybike', isBike);

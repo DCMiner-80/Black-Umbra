@@ -278,6 +278,7 @@ export class GameEngine {
     nearVehicle: false,
     nearVehicleKind: null,
     vehicleKind: 'raider',
+    vehicleLockName: null,
     vehicleSpeed: 0,
     vehicleAltitude: 0,
     vehicleVerticalSpeed: 0,
@@ -1191,6 +1192,24 @@ export class GameEngine {
         // Spatial audio: occlusion, distance attenuation and supersonic whiz live in SoundSystem.
         this.audio.shotAt(ev.weapon, local, ev.origin, nowPerf);
         this.audio.bulletWhiz(ev.origin, ev.dir, ev.weapon, local, nowPerf);
+        if (ev.playerId !== youId) {
+          this.revealed.set(ev.playerId, now + 1500);
+        }
+        break;
+      }
+      case 'missile': {
+        const local = ev.playerId === youId;
+        const nowPerf = performance.now();
+        if (local) {
+          this.lastLocalShotPerf = nowPerf;
+          this.muzzleUntil = nowPerf + 80;
+          this.rig.addShot('rocket', !this.local?.vehicleId);
+          this.shake = Math.min(1, this.shake + 0.14);
+        } else {
+          const r = this.runners.get(ev.playerId);
+          if (r) r.firingUntil = nowPerf + 160;
+        }
+        this.audio.shotAt('rocket', local, ev.origin, nowPerf);
         if (ev.playerId !== youId) {
           this.revealed.set(ev.playerId, now + 1500);
         }
@@ -2692,6 +2711,18 @@ export class GameEngine {
     info.vehicleSpeed = veh?.speed ?? 0;
     info.vehicleAltitude = veh?.y ?? 0;
     info.vehicleVerticalSpeed = veh?.vy ?? 0;
+    if (veh?.current?.lockTargetId) {
+      const lockId = veh.current.lockTargetId;
+      let lockName: string | null = null;
+      if (this.snapshot) {
+        for (const p of this.snapshot.players) {
+          if (p.id === lockId) { lockName = p.name; break; }
+        }
+      }
+      info.vehicleLockName = lockName;
+    } else {
+      info.vehicleLockName = null;
+    }
     info.vehicleBoost = veh?.boost ?? 0;
     info.vehicleHealth = veh?.health ?? 0;
     info.vehicleMaxHealth = veh?.maxHealth ?? 280;

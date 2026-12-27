@@ -330,10 +330,12 @@ export interface HillState {
 
 export interface ProjectileSnapshot {
   id: string;
-  /** 'bolt' is a high-velocity physical sniper round. */
-  kind: 'rocket' | 'frag' | 'plasma' | 'bolt';
+  /** 'bolt' is a high-velocity physical sniper round; 'missile' is a Skybike seeking missile. */
+  kind: 'rocket' | 'frag' | 'plasma' | 'bolt' | 'missile';
   /** Weapon that fired a 'bolt' projectile. */
   weapon?: WeaponId;
+  /** Locked enemy player id for a seeking missile; null when flying straight. */
+  targetId?: string | null;
   ownerId: string;
   team: Team;
   x: number;
@@ -381,6 +383,8 @@ export interface VehicleSnapshot {
   boost: number;
   wheelSpin: number;
   destroyedAt: number | null;
+  /** Enemy player id currently auto-locked by a Skybike's seeking missiles. */
+  lockTargetId?: string | null;
 }
 
 export interface BubbleSnapshot {
@@ -406,6 +410,7 @@ export interface ChatMessage {
 
 export type GameEvent =
   | { id: number; type: 'shot'; playerId: string; weapon: WeaponId; origin: Vec3; dir: Vec3; hit: boolean; targetId?: string }
+  | { id: number; type: 'missile'; playerId: string; origin: Vec3; targetId: string | null }
   | { id: number; type: 'hit'; by: string; target: string; damage: number; shieldBroken: boolean; headshot: boolean; killed: boolean }
   | {
       id: number;
@@ -416,12 +421,12 @@ export type GameEvent =
       victimId: string;
       victimName: string;
       victimTeam: Team;
-      weapon: WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble';
+      weapon: WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble' | 'missile';
       headshot: boolean;
       teamKill: boolean;
       infected: boolean;
     }
-  | { id: number; type: 'explosion'; kind: 'rocket' | 'frag' | 'plasma'; x: number; y: number; z: number; radius: number; ownerId: string; team: Team }
+  | { id: number; type: 'explosion'; kind: 'rocket' | 'frag' | 'plasma' | 'missile'; x: number; y: number; z: number; radius: number; ownerId: string; team: Team }
   | { id: number; type: 'pickup'; playerId: string; item: string; x: number; y: number; z: number }
   | { id: number; type: 'flag'; action: 'taken' | 'dropped' | 'returned' | 'captured'; team: Team; playerId?: string; playerName?: string; x?: number; z?: number }
   | { id: number; type: 'ball'; action: 'taken' | 'dropped' | 'returned' | 'scored'; playerId?: string; playerName?: string }

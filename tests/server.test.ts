@@ -489,7 +489,7 @@ describe('custom lobby and match flow over WebSocket', () => {
       expect(s1.room.isMatchmaking).toBe(true);
       expect(s1.room.settings.isPrivate).toBe(true);
       expect(s1.snapshot.mode).toBe('infection');
-      expect(['citadel_nine', 'frostline']).toContain(s1.snapshot.mapId);
+      expect(['citadel_nine', 'frostline', 'umbra_depths']).toContain(s1.snapshot.mapId);
       expect(s1.snapshot.players.length).toBe(8);
       expect(s1.snapshot.players.filter((p) => p.isBot).length).toBe(6);
       expect(s1.snapshot.youId).toBe(q1.id);

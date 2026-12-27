@@ -1259,6 +1259,31 @@
   border-color: rgba(214, 179, 122, 0.62);
 }
 
+.bu-veh-lock {
+  display: none;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 5px;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(201, 194, 180, 0.82);
+}
+.bu-hud.skybike .bu-veh-lock { display: flex; }
+.bu-veh-lock-label { width: 42px; text-align: left; flex: 0 0 auto; }
+.bu-veh-lock b {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  font-size: 10px;
+  color: #ece6d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bu-veh-lock b[data-locked="true"] { color: #ffd08a; }
+
 /* ---------- Countdown / respawn ---------- */
 .bu-countdown {
   position: absolute;
