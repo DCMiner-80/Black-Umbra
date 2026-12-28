@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BLACK UMBRA — Main Screen Design History</title>
+  <style>
+    :root {
+      --bg: #090b0d;
+      --panel: #11151a;
+      --panel-2: #161b21;
+      --line: #2a3037;
+      --line-strong: #3b434c;
+      --text: #ece6d8;
+      --muted: #a7a99f;
+      --gold: #d8b16b;
+      --gold-dim: #8f7749;
+      --cyan: #57c9d6;
+      --green: #8fd690;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top, #151c22 0%, var(--bg) 48%);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+      line-height: 1.5;
+      padding: 0 0 56px;
+    }
+    a { color: var(--gold); }
+    .wrap { width: min(1180px, calc(100% - 40px)); margin: 0 auto; }
+    header.page-head {
+      padding: 40px 0 26px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 30px;
+    }
+    .eyebrow {
+      color: var(--gold);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: clamp(32px, 5vw, 54px);
+      line-height: 1.05;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      font-weight: 800;
+    }
+    header.page-head p {
+      margin: 0 0 16px;
+      max-width: 820px;
+      color: var(--muted);
+      font-size: 16px;
+    }
+    .notice {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      padding: 14px 16px;
+      border: 1px solid rgba(216, 177, 107, 0.4);
+      border-radius: 8px;
+      background: rgba(216, 177, 107, 0.07);
+      max-width: 900px;
+      font-size: 14px;
+      color: #d9d2c2;
+    }
+    .notice strong { color: var(--gold); }
+    .jump-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 18px;
+    }
+    .jump-links a {
+      display: inline-block;
+      padding: 7px 12px;
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      background: var(--panel);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .jump-links a:hover { border-color: var(--gold); color: var(--gold); }
+    .versions { display: grid; gap: 26px; }
+    .version-card {
+      background: linear-gradient(180deg, var(--panel-2), var(--panel));
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 22px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
+    }
+    .version-card.current { border-color: rgba(216, 177, 107, 0.55); }
+    .card-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 9px;
+      border-radius: 4px;
+      border: 1px solid var(--gold-dim);
+      background: rgba(216, 177, 107, 0.1);
+      color: var(--gold);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+    .version-card h2 {
+      margin: 0 0 6px;
+      font-size: 26px;
+      letter-spacing: 0.02em;
+    }
+    .version-card .summary {
+      margin: 0 0 16px;
+      color: var(--muted);
+      font-size: 15px;
+      max-width: 900px;
+    }
+    .meta-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin: 0 0 18px;
+    }
+    .meta-box {
+      background: rgba(0, 0, 0, 0.24);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px 12px;
+      min-width: 0;
+    }
+    .meta-box .label {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      margin-bottom: 3px;
+    }
+    .meta-box .value {
+      display: block;
+      font-size: 14px;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+    .meta-box .value.small { font-weight: 500; font-size: 13px; color: #d6d1c5; }
+    .shots {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    figure {
+      margin: 0;
+      border: 1px solid var(--line-strong);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #050607;
+    }
+    figure a { display: block; }
+    figure img {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 10;
+      object-fit: cover;
+      object-position: top center;
+    }
+    figcaption {
+      padding: 8px 11px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    figcaption strong { color: var(--text); font-weight: 600; }
+    .timeline {
+      margin-top: 36px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 22px;
+    }
+    .timeline h2 { margin: 0 0 6px; font-size: 24px; }
+    .timeline p { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      color: var(--gold);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      white-space: nowrap;
+    }
+    td.nowrap { white-space: nowrap; }
+    code {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 12px;
+      color: #d6e5ee;
+      background: #0a0e12;
+      border: 1px solid #232b32;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .tag {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .tag.initial { color: #b9e8ee; background: rgba(87, 201, 214, 0.14); border: 1px solid rgba(87, 201, 214, 0.4); }
+    .tag.modern { color: #ead1a4; background: rgba(216, 177, 107, 0.12); border: 1px solid rgba(216, 177, 107, 0.4); }
+    .tag.current { color: #bfe8bf; background: rgba(143, 214, 144, 0.12); border: 1px solid rgba(143, 214, 144, 0.4); }
+    tr.current-row td { background: rgba(216, 177, 107, 0.05); }
+    footer {
+      margin-top: 28px;
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+    }
+    @media (max-width: 820px) {
+      .shots { grid-template-columns: 1fr; }
+      .meta-row { grid-template-columns: 1fr; }
+      .wrap { width: min(100% - 24px, 1180px); }
+      .version-card { padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="page-head">
+      <div class="eyebrow">BLACK UMBRA // MAIN SCREEN DESIGN ARCHIVE</div>
+      <h1>Main Screen Designs From The Start</h1>
+      <p>All main menu designs from the first build to now, with the date and time each version was posted. Dates use Eastern Standard Time (EST, UTC-5) and come from the git commit time.</p>
+      <div class="notice">
+        <span><strong>Why the recent rollbacks looked the same:</strong> only two main screen designs were ever committed. The initial sci-fi design ran from 12:26 AM to 7:28 AM. The modern tactical design ran from 7:28 AM to 2:47 PM and was used by every commit you rolled back through. The current local version adds the credit bar to the modern design.</span>
+      </div>
+      <nav class="jump-links" aria-label="Jump to design">
+        <a href="#initial">1. Initial design (12:26 AM)</a>
+        <a href="#modern">2. Modern tactical design (7:28 AM)</a>
+        <a href="#current">3. Current design with credit (4:45 PM)</a>
+        <a href="#timeline">All posted versions</a>
+      </nav>
+    </header>
+
+    <main class="versions">
+      <article class="version-card" id="initial">
+        <div class="card-top">
+          <span class="badge">Design 1 of 3 · Initial build</span>
+        </div>
+        <h2>Initial sci-fi design</h2>
+        <p class="summary">The first BLACK UMBRA main screen. Cyan-blue accents, the original tagline, and the old sci-fi menu layout. Footer says <strong>UPLINK ONLINE · BLACK UMBRA // V1.0 // ORIGINAL BUILD</strong>.</p>
+        <div class="meta-row">
+          <div class="meta-box">
+            <span class="label">First posted</span>
+            <span class="value">Dec 26, 2026 · 12:26 AM EST</span>
+          </div>
+          <div class="meta-box">
+            <span class="label">First commit</span>
+            <span class="value"><code>29d56ce</code></span>
+          </div>
+          <div class="meta-box">
+            <span class="label">Used by commits</span>
+            <span class="value small">29d56ce (12:26 AM), 92f3905 (12:28 AM), 11a8f60 (5:05 AM)</span>
+          </div>
+        </div>
+        <div class="shots">
+          <figure>
+            <a href="shots/initial-play.png" target="_blank" rel="noopener"><img src="shots/initial-play.png" alt="Initial main screen, Play tab" /></a>
+            <figcaption><strong>Play tab</strong><span>Click image to enlarge</span></figcaption>
+          </figure>
+          <figure>
+            <a href="shots/initial-custom.png" target="_blank" rel="noopener"><img src="shots/initial-custom.png" alt="Initial main screen, Custom Games tab" /></a>
+            <figcaption><strong>Custom Games tab</strong><span>Click image to enlarge</span></figcaption>
+          </figure>
+        </div>
+      </article>
+
+      <article class="version-card" id="modern">
+        <div class="card-top">
+          <span class="badge">Design 2 of 3 · Modern tactical redesign</span>
+        </div>
+        <h2>Modern tactical design</h2>
+        <p class="summary">The gold and tan tactical layout with the modern operator art, <strong>TACTICAL OPERATIONS // SEASON 01</strong> heading, and <strong>LIVE OPERATIONS</strong> side panel. Footer says <strong>NETWORK ONLINE · BLACK UMBRA // V1.0 // ORIGINAL BUILD</strong>. This design did not change in any later commit through <code>f7a6d5a</code>.</p>
+        <div class="meta-row">
+          <div class="meta-box">
+            <span class="label">First posted</span>
+            <span class="value">Dec 26, 2026 · 7:28 AM EST</span>
+          </div>
+          <div class="meta-box">
+            <span class="label">First commit</span>
+            <span class="value"><code>d7d02b9</code></span>
+          </div>
+          <div class="meta-box">
+            <span class="label">Used by commits</span>
+            <span class="value small">d7d02b9 (7:28 AM) through f7a6d5a (2:47 PM). Includes 7dfb4d5, 6b19dd3, 455e88b, 4b149dc, 3d237a1, 16789f0, 1c78ce3, c8f181b.</span>
+          </div>
+        </div>
+        <div class="shots">
+          <figure>
+            <a href="shots/modern-play.png" target="_blank" rel="noopener"><img src="shots/modern-play.png" alt="Modern tactical main screen, Play tab" /></a>
+            <figcaption><strong>Play tab</strong><span>Click image to enlarge</span></figcaption>
+          </figure>
+          <figure>
+            <a href="shots/modern-custom.png" target="_blank" rel="noopener"><img src="shots/modern-custom.png" alt="Modern tactical main screen, Custom Games tab" /></a>
+            <figcaption><strong>Custom Games tab</strong><span>Click image to enlarge</span></figcaption>
+          </figure>
+        </div>
+      </article>
+
+      <article class="version-card current" id="current">
+        <div class="card-top">
+          <span class="badge">Design 3 of 3 · Current local build</span>
+        </div>
+        <h2>Modern tactical design + credit bar</h2>
+        <p class="summary">The same modern tactical main screen as design 2, with the developer credit added at the bottom: centered name, gold alias, and the GitHub icon inside the link box. This is the current local version in the preview. It is not committed yet.</p>
+        <div class="meta-row">
+          <div class="meta-box">
+            <span class="label">Posted / built</span>
+            <span class="value">Dec 26, 2026 · 4:45 PM EST</span>
+          </div>
+          <div class="meta-box">
+            <span class="label">Based on commit</span>
+            <span class="value"><code>f7a6d5a</code> + local credit change</span>
+          </div>
+          <div class="meta-box">
+            <span class="label">Changes</span>
+            <span class="value small">Modified files: src/app/MainMenu.tsx, src/app/ui.tsx, src/styles/app.css (uncommitted)</span>
+          </div>
+        </div>
+        <div class="shots">
+          <figure>
+            <a href="shots/current-credit-play.png" target="_blank" rel="noopener"><img src="shots/current-credit-play.png" alt="Current main screen with credit, Play tab" /></a>
+            <figcaption><strong>Play tab + credit</strong><span>Click image to enlarge</span></figcaption>
+          </figure>
+          <figure>
+            <a href="shots/current-credit-custom.png" target="_blank" rel="noopener"><img src="shots/current-credit-custom.png" alt="Current main screen with credit, Custom Games tab" /></a>
+            <figcaption><strong>Custom Games tab + credit</strong><span>Click image to enlarge</span></figcaption>
+          </figure>
+        </div>
+      </article>
+    </main>
+
+    <section class="timeline" id="timeline">
+      <h2>All posted versions</h2>
+      <p>Every commit from the start of the build, in order, with the time it was posted and the main screen design it used. All times are EST.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Posted (EST)</th>
+              <th>Commit</th>
+              <th>Description</th>
+              <th>Main screen design</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td class="nowrap">Dec 26 · 12:26 AM</td>
+              <td><code>29d56ce</code></td>
+              <td>Initial commit: BLACK UMBRA multiplayer arena shooter</td>
+              <td><span class="tag initial">Initial sci-fi design</span></td>
+            </tr>
+            <tr>
+              <td>2</td>
+              <td class="nowrap">Dec 26 · 12:28 AM</td>
+              <td><code>92f3905</code></td>
+              <td>Add README with install, run and test steps</td>
+              <td><span class="tag initial">Initial sci-fi design</span></td>
+            </tr>
+            <tr>
+              <td>3</td>
+              <td class="nowrap">Dec 26 · 5:05 AM</td>
+              <td><code>11a8f60</code></td>
+              <td>Add modern operator models, RMB frag grenades and browser tests</td>
+              <td><span class="tag initial">Initial sci-fi design</span></td>
+            </tr>
+            <tr>
+              <td>4</td>
+              <td class="nowrap">Dec 26 · 7:28 AM</td>
+              <td><code>d7d02b9</code></td>
+              <td>Add modern tactical style, Developer Mode and review fixes</td>
+              <td><span class="tag modern">Modern tactical design</span></td>
+            </tr>
+            <tr>
+              <td>5</td>
+              <td class="nowrap">Dec 26 · 7:41 AM</td>
+              <td><code>7dfb4d5</code></td>
+              <td>Update README with the new build link and current local URLs</td>
+              <td><span class="tag modern">Modern tactical design</span></td>
+            </tr>
+            <tr>
+              <td>6</td>
+              <td class="nowrap">Dec 26 · 7:43 AM</td>
+              <td><code>6b19dd3</code></td>
+              <td>Remove localhost links from README so they cannot open an old local game</td>
+              <td><span class="tag modern">Modern tactical design</span></td>
+            </tr>
+            <tr>
+              <td>7</td>
+              <td class="nowrap">Dec 26 · 7:47 AM</td>
+              <td><code>455e88b</code></td>
+              <td>Move the local game server to port 3010 and update the README</td>
+              <td><span class="tag modern">Modern tactical design</span></td>
+            </tr>
+            <tr>
+              <td>8</td>
+              <td class="nowrap">Dec 26 · 7:50 AM</td>
+              <td><code>4b149dc</code></td>
+              <td>Document Windows PowerShell setup and the project-folder requirement</td>
+              <td><span class="tag modern">Modern tactical design</span></td>
+            </tr>
+            <tr>
+              <td>9</td>
+              <td class="nowrap">Dec 26 · 8:09 AM</td>
+              <td><code>3d237a1</code></td>
+              <td>Add Windows local launcher that always uses port 3010</td>
+              <td><span class="tag modern">Modern tactical design</span></td>
+            </tr>
+            <tr>
+              <td>10</td>
+              <td class="nowrap">Dec 26 · 11:01 AM</td>
+              <td><code>16789f0</code></td>
+              <td>Expand maps with tunnels, decks, ramps and vehicles, and add height-aware bot routes. Fix sound start and resume, add vehicle prompts and radar markers, and cover the changes with tests.</td>
+              <td><span class="tag modern">Modern tactical design</span></td>
+            </tr>
+            <tr>
+              <td>11</td>
+              <td class="nowrap">Dec 26 · 12:22 PM</td>
+              <td><code>1c78ce3</code></td>
+              <td>Add mouse steering and stable handling for the Raider vehicle. Smooth steering, braking, wall slides, chase camera and snapshot interpolation, and cover them with steering tests and browser checks.</td>
+              <td><span class="tag modern">Modern tactical design</span></td>
+            </tr>
+            <tr>
+              <td>12</td>
+              <td class="nowrap">Dec 26 · 12:34 PM</td>
+              <td><code>c8f181b</code></td>
+              <td>Load the Developer Mode key from a gitignored local .env.local file so restarts keep it, and save it once from the Windows launcher. Add tests and update the developer setup docs.</td>
+              <td><span class="tag modern">Modern tactical design</span></td>
+            </tr>
+            <tr>
+              <td>13</td>
+              <td class="nowrap">Dec 26 · 2:47 PM</td>
+              <td><code>f7a6d5a</code></td>
+              <td>Speed up rendering and CPU work, rename developer mode to Developer Mode, update README</td>
+              <td><span class="tag modern">Modern tactical design</span></td>
+            </tr>
+            <tr class="current-row">
+              <td>Local</td>
+              <td class="nowrap">Dec 26 · 4:45 PM</td>
+              <td><code>f7a6d5a</code> + local changes</td>
+              <td>Current local build: modern tactical design with the developer credit bar added</td>
+              <td><span class="tag current">Modern tactical + credit</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      Local design archive for BLACK UMBRA · screenshots captured from the real builds at 1280×800 · all times shown in EST (UTC-5)
+    </footer>
+  </div>
+</body>
+</html>

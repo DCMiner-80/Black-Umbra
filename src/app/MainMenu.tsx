@@ -15,7 +15,7 @@ import type { SocketStatus } from './socket';
 import type { MenuTab } from './types';
 import { CustomGamesTab } from './CustomGamesTab';
 import { PlayTab } from './PlayTab';
-import { EmblemBadge, LogoMark } from './ui';
+import { DeveloperCredit, EmblemBadge, LogoMark } from './ui';
 
 interface MainMenuProps {
   tab: MenuTab;
@@ -165,6 +165,8 @@ export function MainMenu(props: MainMenuProps) {
           />
         )}
       </main>
+
+      <DeveloperCredit />
 
       <footer className="menu-footer">
         <div className="footer-left">

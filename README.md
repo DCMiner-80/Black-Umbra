@@ -1,5 +1,7 @@
 # BLACK UMBRA
 
+Created by Doug Cimini (a.k.a. ~Z3r0~Divisi0n~3rr0r~). GitHub: https://github.com/DCMiner-80/Black-Umbra
+
 BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more players. You play as a modern Special Forces operator on 3D maps and fight with rifles, snipers, grenades, Raider, Skybike, Goliath and Prowler vehicles, and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
 
 ## Features
