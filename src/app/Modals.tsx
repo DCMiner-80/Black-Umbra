@@ -408,6 +408,7 @@ export function SettingsModal({
 const CONTROLS: [string, string][] = [
   ['W A S D', 'Move (hold forward to tactical sprint)'],
   ['MOUSE', 'Aim · steer a vehicle while driving'],
+  ['MOUSE (STOPPED)', 'Aim the turret (or Skybike missiles) with the mouse while the vehicle is not moving'],
   ['LEFT CLICK', 'Fire weapon · vehicle guns or seeking missiles'],
   ['RIGHT CLICK', 'Throw frag grenade'],
   ['SHIFT / MIDDLE CLICK', 'Zoom / scope'],
@@ -435,6 +436,7 @@ const TIPS = [
   'The Skybike fires seeking dual missiles with unlimited ammo and automatic target lock; they launch one after another from alternating pods (left click). It holds altitude after takeoff: SPACE rises, C sinks, SHIFT boosts.',
   'The Goliath is a heavy siege tank. Its slow cannon hits hard and its thick hull soaks damage. SPACE boosts.',
   'The Prowler is a fast attack buggy with light armor and rapid pulse repeaters. Use its speed to flank. SPACE boosts.',
+  'Stop a vehicle, then move the mouse to swing its turret around the hull. The Skybike aims its missile launch direction the same way. Drive again to bring the aim back to forward.',
   'Oddball carriers cannot fire. Protect your carrier and drop the skull with Z when in trouble.',
   'In CTF, your own flag must be home before you can score a capture.',
   'King of the Hill moves every 40 seconds. Control the marked zone to earn one point per second.',

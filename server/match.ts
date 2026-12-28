@@ -76,6 +76,7 @@ import {
   SKYBIKE_VERTICAL_ACCEL,
   VEHICLE_ENTER_RANGE,
   VEHICLE_SPECS,
+  VEHICLE_TURRET_AIM_MAX_SPEED,
   WEAPONS,
   normalizeVehicleKind,
 } from '../shared/weapons';
@@ -238,6 +239,10 @@ interface VehicleInternal {
   ram: Map<string, number>;
   nextMissileSide: -1 | 1;
   lockTargetId: string | null;
+  /** Parked turret aim offset from hull forward (radians). */
+  turretYaw: number;
+  /** Turret elevation (radians, positive up). */
+  turretPitch: number;
 }
 
 interface ProjectileInternal {
@@ -604,6 +609,8 @@ export class Match {
         ram: new Map(),
         nextMissileSide: -1,
         lockTargetId: null,
+        turretYaw: 0,
+        turretPitch: 0,
       });
     }
   }
@@ -1716,6 +1723,8 @@ export class Match {
       v.steer = 0;
       v.yawVel = 0;
       v.boost = 0;
+      v.turretYaw = 0;
+      v.turretPitch = 0;
       const spot = this.vehicleExitSpot(v);
       p.x = spot.x;
       p.z = spot.z;
@@ -1802,10 +1811,10 @@ export class Match {
     }
   }
 
-  /** Nearest enemy pilot target for the Skybike's automatic missile lock. */
-  private findSkybikeLockTarget(v: VehicleInternal, owner: InternalPlayer): InternalPlayer | null {
-    const fx = -Math.sin(v.yaw);
-    const fz = -Math.cos(v.yaw);
+  /** Nearest enemy pilot target for the Skybike's automatic missile lock along the current aim yaw. */
+  private findSkybikeLockTarget(v: VehicleInternal, owner: InternalPlayer, aimYaw = v.yaw): InternalPlayer | null {
+    const fx = -Math.sin(aimYaw);
+    const fz = -Math.cos(aimYaw);
     let front: InternalPlayer | null = null;
     let frontDist = Infinity;
     let close: InternalPlayer | null = null;
@@ -1860,6 +1869,8 @@ export class Match {
         v.steer = 0;
         v.yawVel = 0;
         v.boost = 0;
+        v.turretYaw = 0;
+        v.turretPitch = 0;
         this.settleUnmannedVehicle(v, sky, radius, dt);
         continue;
       }
@@ -1876,12 +1887,15 @@ export class Match {
         v.steer = 0;
         v.yawVel = 0;
         v.boost = 0;
+        v.turretYaw = 0;
+        v.turretPitch = 0;
         this.settleUnmannedVehicle(v, sky, radius, dt);
         continue;
       }
-      v.lockTargetId = sky ? (this.findSkybikeLockTarget(v, driver)?.id ?? null) : null;
       const inp = driver.input;
       const throttle = Number.isFinite(inp.forward) ? clamp(inp.forward, -1, 1) : 0;
+      const lockAimYaw = Number.isFinite(inp.yaw) ? normalizeAngle(inp.yaw) : v.yaw;
+      v.lockTargetId = sky ? (this.findSkybikeLockTarget(v, driver, lockAimYaw)?.id ?? null) : null;
       const rawSteer = inp.steer ?? inp.strafe;
       const steerTarget = Number.isFinite(rawSteer) ? clamp(rawSteer, -1, 1) : 0;
       const wantsBoost = (sky ? Boolean(inp.zoom) : Boolean(inp.jump)) && throttle > 0;
@@ -2129,6 +2143,15 @@ export class Match {
       // so cannon shots match the crosshair while the camera settles behind a turn.
       driver.yaw = normalizeAngle(inp.yaw);
       driver.pitch = Number.isFinite(inp.pitch) ? clamp(inp.pitch, -1.25, 1.25) : 0;
+      // Parked vehicles may swing their aim with the mouse like a turret. Shots already
+      // follow the driver yaw/pitch, so the snapshot only mirrors the turret pose.
+      if (Math.abs(v.speed) < VEHICLE_TURRET_AIM_MAX_SPEED && Math.abs(throttle) < 0.01) {
+        const rawAim = normalizeAngle(driver.yaw - v.yaw);
+        v.turretYaw = Math.abs(rawAim) < 0.02 ? 0 : clamp(rawAim, -spec.turretTraverse, spec.turretTraverse);
+      } else {
+        v.turretYaw = 0;
+      }
+      v.turretPitch = clamp(driver.pitch, -0.6, 0.6);
 
       if (Math.abs(v.speed) > 6) {
         for (const victim of this.players.values()) {
@@ -2155,7 +2178,7 @@ export class Match {
       if (now - p.lastShotAt < SKYBIKE_MISSILE_FIRE_INTERVAL * 1000) return;
       if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
       p.lastShotAt = now;
-      const target = this.findSkybikeLockTarget(v, p);
+      const target = this.findSkybikeLockTarget(v, p, p.yaw);
       const targetId = target?.id ?? null;
       v.lockTargetId = targetId;
       const side = v.nextMissileSide;
@@ -2224,6 +2247,8 @@ export class Match {
     v.yawVel = 0;
     v.boost = 0;
     v.vy = 0;
+    v.turretYaw = 0;
+    v.turretPitch = 0;
     const driver = v.driverId ? this.players.get(v.driverId) : null;
     v.driverId = null;
     if (driver && driver.vehicleId === v.id) {
@@ -3535,6 +3560,8 @@ export class Match {
         boost: n2(v.boost),
         wheelSpin: n2(v.wheelSpin),
         lockTargetId: v.lockTargetId,
+        turretYaw: n3(v.turretYaw),
+        turretPitch: n3(v.turretPitch),
         destroyedAt: v.destroyedAt,
       })),
       bubbles: this.bubbles.map((b) => ({ ...b })),

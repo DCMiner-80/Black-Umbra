@@ -431,7 +431,12 @@ export interface VehicleSpec {
   camera: VehicleCameraSpec;
   /** Forward cannon for ground vehicles. Flying missile craft leave this null. */
   cannon: VehicleCannonSpec | null;
+  /** Max turret aim offset from hull forward while parked (radians). */
+  turretTraverse: number;
 }
+
+/** Parked vehicles at or below this horizontal speed (m/s) may aim with the mouse like a turret. */
+export const VEHICLE_TURRET_AIM_MAX_SPEED = 0.5;
 
 export const VEHICLE_SPECS: Record<VehicleKind, VehicleSpec> = {
   raider: {
@@ -462,6 +467,7 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleSpec> = {
     collisionScrub: VEHICLE_COLLISION_SCRUB,
     ramMultiplier: 1,
     boostJets: false,
+    turretTraverse: Math.PI * 0.75,
     camera: { distance: 6.4, height: 3.15, minPitch: -0.28, maxPitch: 0.42, bank: 0, bob: 0.02 },
     cannon: {
       fireRate: WEAPONS.turret.fireRate,
@@ -500,6 +506,7 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleSpec> = {
     collisionScrub: SKYBIKE_COLLISION_SCRUB,
     ramMultiplier: 1,
     boostJets: true,
+    turretTraverse: Math.PI,
     camera: { distance: 7.2, height: 2.6, minPitch: -0.85, maxPitch: 0.65, bank: 0.52, bob: 0.035 },
     cannon: null,
   },
@@ -531,6 +538,7 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleSpec> = {
     collisionScrub: GOLIATH_COLLISION_SCRUB,
     ramMultiplier: GOLIATH_RAM_MULTIPLIER,
     boostJets: false,
+    turretTraverse: Math.PI,
     camera: { distance: 8.8, height: 4.3, minPitch: -0.34, maxPitch: 0.38, bank: 0, bob: 0.02 },
     cannon: {
       fireRate: GOLIATH_CANNON_FIRE_RATE,
@@ -569,6 +577,7 @@ export const VEHICLE_SPECS: Record<VehicleKind, VehicleSpec> = {
     collisionScrub: PROWLER_COLLISION_SCRUB,
     ramMultiplier: PROWLER_RAM_MULTIPLIER,
     boostJets: true,
+    turretTraverse: Math.PI / 2,
     camera: { distance: 5.6, height: 2.4, minPitch: -0.3, maxPitch: 0.4, bank: 0.14, bob: 0.025 },
     cannon: {
       fireRate: PROWLER_CANNON_FIRE_RATE,

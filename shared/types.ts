@@ -385,6 +385,10 @@ export interface VehicleSnapshot {
   destroyedAt: number | null;
   /** Enemy player id currently auto-locked by a Skybike's seeking missiles. */
   lockTargetId?: string | null;
+  /** Parked aim yaw offset from hull forward in radians (optional; old servers omit it). */
+  turretYaw?: number;
+  /** Barrel elevation in radians, positive up (optional; old servers omit it). */
+  turretPitch?: number;
 }
 
 export interface BubbleSnapshot {

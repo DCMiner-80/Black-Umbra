@@ -15,10 +15,10 @@ import { MODES, WEAPONS, HILL_RADIUS, VEHICLE_SPECS, normalizeVehicleKind } from
 const HUD_TEAM_COLORS: Record<Team, string> = { alpha: '#8db4c4', bravo: '#d9915c' };
 const HUD_INFECTION_COLORS: Record<Team, string> = { alpha: '#c9b486', bravo: '#b47b93' };
 const HUD_WEAPON_ACCENT = '#d6b37a';
-const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
-const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>E</kbd> EXIT';
-const GOLIATH_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> HEAVY CANNON <kbd>E</kbd> EXIT';
-const PROWLER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> PULSE REPEATERS <kbd>E</kbd> EXIT';
+const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
+const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STILL</kbd>+<kbd>MOUSE</kbd> AIM MISSILES <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>E</kbd> EXIT';
+const GOLIATH_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> HEAVY CANNON <kbd>E</kbd> EXIT';
+const PROWLER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> PULSE REPEATERS <kbd>E</kbd> EXIT';
 
 /** Per-vehicle control hint shown in the vehicle panel. */
 function vehicleHintHtml(kind: VehicleKind): string {
@@ -218,7 +218,7 @@ const HUD_HTML = /* html */ `
       </div>
       <div class="bu-veh-row"><span>HULL</span><div class="bu-veh-bar hull"><i data-ref="vehHullFill"></i></div><b data-ref="vehHullNum">280</b></div>
       <div class="bu-veh-row"><span>BOOST</span><div class="bu-veh-bar boost"><i data-ref="vehBoostFill"></i></div><b data-ref="vehBoostKey">SPACE</b></div>
-      <div class="bu-veh-hint"><span data-ref="vehHintText"><kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT</span></div>
+      <div class="bu-veh-hint"><span data-ref="vehHintText"><kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT</span></div>
     </div>
   </div>
 
@@ -266,7 +266,7 @@ const HUD_HTML = /* html */ `
       <div class="bu-brief-controls">
         <div class="bu-brief-controls-title">FIELD CONTROLS</div>
         <div class="bu-ctl"><kbd>W A S D</kbd><span>Move · hold forward to tactical sprint</span></div>
-        <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim · steer vehicle while driving</span></div>
+        <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim · steer vehicle while driving · aim turret when stopped</span></div>
         <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon · vehicle weapons</span></div>
         <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade</span></div>
         <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim · Shift boosts Skybike only</span></div>
