@@ -11,7 +11,7 @@ const modals = read('src/app/Modals.tsx');
 const appCss = read('src/styles/app.css');
 
 describe('lighter main-menu trailer loop', () => {
-  it('ships a small silent MP4 loop with faststart', () => {
+  it('ships a small MP4 loop with an audio track and faststart', () => {
     const loopPath = path.join(ROOT, 'public/video/menu-loop.mp4');
     expect(fs.existsSync(loopPath), 'public/video/menu-loop.mp4 must exist').toBe(true);
     const stat = fs.statSync(loopPath);
@@ -24,6 +24,9 @@ describe('lighter main-menu trailer loop', () => {
     const mdat = bytes.indexOf('mdat');
     expect(moov).toBeGreaterThan(0);
     expect(mdat).toBeGreaterThan(moov);
+    // The menu loop must carry sound so the TRAILER SOUND toggle hears audio.
+    expect(bytes.includes(Buffer.from('soun')), 'menu-loop.mp4 must have an audio track').toBe(true);
+    expect(bytes.includes(Buffer.from('mp4a')), 'menu-loop.mp4 must contain AAC audio').toBe(true);
   });
 
   it('plays the small loop behind the menu and keeps the full trailer for the modal', () => {

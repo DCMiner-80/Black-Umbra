@@ -321,6 +321,16 @@ async function main() {
     }, 3500);
     const hintAfter = await page.locator('.trailer-sound-hint').first().isVisible().catch(() => false);
     check('Trailer sound toggle starts off (muted) and turns sound on', /SOUND OFF/i.test(labelBefore) && mutedBefore === true && soundOn.ok, `${labelBefore} muted=${mutedBefore} hint=${hintBefore}->${hintAfter}`);
+    // webkitAudioDecodedByteCount is Chromium-only; this CI runs Playwright Chromium.
+    const audioDecoded = await waitFor(async () => {
+      const audio = await menuVideo.evaluate((v) => ({
+        decoded: typeof v.webkitAudioDecodedByteCount === 'number' ? v.webkitAudioDecodedByteCount : -1,
+        muted: v.muted,
+        paused: v.paused,
+      })).catch(() => null);
+      return audio && audio.decoded > 0 && audio.muted === false && audio.paused === false ? audio : null;
+    }, 4000);
+    check('Menu loop has an audio track and decodes sound after unmute', audioDecoded.ok, audioDecoded.ok ? `decoded=${audioDecoded.value.decoded} muted=${audioDecoded.value.muted} paused=${audioDecoded.value.paused}` : 'no unmuted audio decoded');
     if (hintCount > 0) {
       check('Sound hint is shown while muted and hides once sound is on', hintBefore && !hintAfter, `before=${hintBefore} after=${hintAfter}`);
     } else {
