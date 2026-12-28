@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
   ArrowRight,
@@ -25,6 +25,7 @@ import { MODES, PLAYLISTS, RANKS } from '../../shared/weapons';
 import type { CareerData, Progress } from './progression';
 import { kdRatio, winRate } from './progression';
 import type { SocketStatus } from './socket';
+import { TrailerModal } from './Modals';
 import { ModeGlyph, formatClock } from './ui';
 
 const PLAYLIST_ICONS: Record<PlaylistId, typeof Zap> = {
@@ -59,6 +60,7 @@ interface PlayTabProps {
   onOpenForge: () => void;
   onOpenTheater: () => void;
   onOpenHowTo: () => void;
+  onTrailerOpenChange?: (open: boolean) => void;
 }
 
 export function PlayTab({
@@ -76,8 +78,14 @@ export function PlayTab({
   onOpenForge,
   onOpenTheater,
   onOpenHowTo,
+  onTrailerOpenChange,
 }: PlayTabProps) {
   const playlistsRef = useRef<HTMLDivElement | null>(null);
+  const [trailerOpen, setTrailerOpen] = useState(false);
+  const setTrailerVisible = (open: boolean) => {
+    setTrailerOpen(open);
+    onTrailerOpenChange?.(open);
+  };
   const nextRank = RANKS.find((r) => r.minXp > career.xp);
   const rankXpLeft = nextRank ? Math.max(0, nextRank.minXp - career.xp) : 0;
   const statusLabel = connectedReady ? 'ONLINE' : socketStatus === 'reconnecting' ? 'RECONNECTING' : 'CONNECTING';
@@ -129,6 +137,9 @@ export function PlayTab({
               disabled={!connectedReady}
             >
               <Swords size={19} /> FIND MATCH <ArrowRight size={17} />
+            </button>
+            <button type="button" className="btn btn-ghost btn-hero hero-trailer-btn" onClick={() => setTrailerVisible(true)}>
+              <Clapperboard size={18} /> WATCH TRAILER
             </button>
             <button type="button" className="btn btn-ghost btn-hero" onClick={onGoCustom}>
               <Users size={18} /> CUSTOM GAME
@@ -382,6 +393,7 @@ export function PlayTab({
           </aside>
         </div>
       </div>
+      {trailerOpen ? <TrailerModal onClose={() => setTrailerVisible(false)} /> : null}
     </div>
   );
 }

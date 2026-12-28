@@ -121,6 +121,7 @@ import {
   SKYBIKE_TAIL_EXTENT,
   SKYBIKE_VERTICAL_ACCEL,
   VEHICLE_ENTER_RANGE,
+  VEHICLE_RESPAWN_MS,
   VEHICLE_SPECS,
   VEHICLE_TURRET_AIM_MAX_SPEED,
   WEAPONS,
@@ -296,6 +297,11 @@ interface VehicleInternal {
   boost: number;
   wheelSpin: number;
   destroyedAt: number | null;
+  /** Spawn pad pose, used to rebuild the vehicle after it is destroyed. */
+  spawnX: number;
+  spawnY: number;
+  spawnZ: number;
+  spawnYaw: number;
   ram: Map<string, number>;
   nextMissileSide: -1 | 1;
   lastRocketAt: number;
@@ -674,6 +680,10 @@ export class Match {
         boost: 0,
         wheelSpin: 0,
         destroyedAt: null,
+        spawnX: def.x,
+        spawnY,
+        spawnZ: def.z,
+        spawnYaw: def.yaw,
         ram: new Map(),
         nextMissileSide: -1,
         lastRocketAt: 0,
@@ -1757,6 +1767,10 @@ export class Match {
     const sky = v.kind === 'skybike';
     const air = sky || v.kind === 'gunship';
     const vehRadius = spec.radius;
+    const airSupport = air
+      ? supportHeightAt(v.x, v.z, vehRadius, this.map.colliders, v.y + 0.5, this.map.ramps)
+      : 0;
+    const landedAir = air && v.y <= airSupport + 0.06;
     const fx = -Math.sin(v.yaw);
     const fz = -Math.cos(v.yaw);
     const rx = Math.cos(v.yaw);
@@ -1812,6 +1826,8 @@ export class Match {
       if (air) {
         // Step down to the nearest surface below the hovering craft, never up through a deck.
         if (sy > v.y + 0.05) continue;
+        // A landed flyer keeps its pilot on the same deck or surface instead of dropping off an edge.
+        if (landedAir && v.y - sy > 1.25) continue;
       } else if (v.y <= 0.2) {
         // Preserve ground-level exit behavior: never teleport onto a crate or ramp wedge.
         if (Math.abs(sy - v.y) > 0.15) continue;
@@ -1897,12 +1913,12 @@ export class Match {
       const vertAccel = gunship ? GUNSHIP_VERTICAL_ACCEL : SKYBIKE_VERTICAL_ACCEL;
       const maxAirAlt = gunship ? GUNSHIP_MAX_ALTITUDE : SKYBIKE_MAX_ALTITUDE;
       const hoverY = support + hoverH;
-      // Parked aircraft hold their current altitude; only the hover floor lifts them.
+      // Parked aircraft hold their current altitude; a landed craft stays on the ground.
       v.vy = approach(v.vy, 0, vertAccel * dt);
       const ceil = sky
         ? skybikeCeilingLimit(v.x, v.z, v.yaw, v.y, SKYBIKE_RIDER_HEIGHT, this.map.colliders)
         : vehicleCeilingLimit(v.x, v.z, radius, v.y, GUNSHIP_COLLISION_HEIGHT, this.map.colliders);
-      const floor = Math.max(0, Math.min(hoverY, ceil));
+      const floor = Math.max(0, Math.min(support, ceil));
       let ny = v.y + v.vy * dt;
       if (ny > ceil) {
         ny = Math.max(0, ceil);
@@ -2011,16 +2027,20 @@ export class Match {
       const supportRadius = air ? radius : radius * 1.6;
 
       if (v.destroyedAt !== null) {
-        v.speed = 0;
-        v.vx = 0;
-        v.vz = 0;
-        v.steer = 0;
-        v.yawVel = 0;
-        v.boost = 0;
-        v.turretYaw = 0;
-        v.turretPitch = 0;
-        this.settleUnmannedVehicle(v, sky, radius, dt);
-        continue;
+        if (now - v.destroyedAt >= VEHICLE_RESPAWN_MS && !this.vehicleSpawnBlocked(v)) {
+          this.respawnVehicle(v);
+        } else {
+          v.speed = 0;
+          v.vx = 0;
+          v.vz = 0;
+          v.steer = 0;
+          v.yawVel = 0;
+          v.boost = 0;
+          v.turretYaw = 0;
+          v.turretPitch = 0;
+          this.settleUnmannedVehicle(v, sky, radius, dt);
+          continue;
+        }
       }
       let driver = v.driverId ? this.players.get(v.driverId) : null;
       if (driver && (!driver.alive || driver.vehicleId !== v.id)) {
@@ -2106,9 +2126,11 @@ export class Match {
       let collided = false;
       let curY = v.y;
       let curVy = v.vy;
+      let airGrounded = false;
 
       if (air) {
         // Vertical flight: Space rises, C descends, and releasing both holds current altitude.
+        // C can descend all the way to the surface to land; the craft stays landed until Space.
         const support = supportHeightAt(v.x, v.z, radius, this.map.colliders, v.y + 0.6, this.map.ramps);
         const hoverH = gunship ? GUNSHIP_HOVER_HEIGHT : SKYBIKE_HOVER_HEIGHT;
         const ascSpeed = gunship ? GUNSHIP_ASCEND_SPEED : SKYBIKE_ASCEND_SPEED;
@@ -2127,7 +2149,7 @@ export class Match {
         const ceil = sky
           ? skybikeCeilingLimit(v.x, v.z, v.yaw, v.y, bodyHeight, this.map.colliders)
           : vehicleCeilingLimit(v.x, v.z, radius, v.y, bodyHeight, this.map.colliders);
-        const hoverFloor = Math.max(0, Math.min(hoverY, ceil));
+        const groundFloor = Math.max(0, Math.min(support, ceil));
         if (ny > ceil) {
           ny = Math.max(0, ceil);
           if (curVy > 0) curVy = 0;
@@ -2137,8 +2159,8 @@ export class Match {
           ny = maxAlt;
           if (curVy > 0) curVy = 0;
         }
-        if (ny < hoverFloor) {
-          ny = hoverFloor;
+        if (ny < groundFloor) {
+          ny = groundFloor;
           if (curVy < 0) curVy = 0;
         }
         curY = ny;
@@ -2169,6 +2191,14 @@ export class Match {
             collided = true;
           }
         }
+        // Rising ground, ramps and decks under the new position carry the craft up so it
+        // cannot sink into terrain while flying or rolling along the ground.
+        const movedSupport = supportHeightAt(nx, nz, radius, this.map.colliders, curY + 0.6, this.map.ramps);
+        if (curY < movedSupport) {
+          curY = movedSupport;
+          if (curVy < 0) curVy = 0;
+        }
+        airGrounded = curY <= movedSupport + 0.06;
       } else if (moveDist > 1e-6) {
         // Raider & Tank: sub-stepped ramp/deck tracking with step-up, snap-down, airborne gravity
         // and height-aware collision so walls block while the deck it stands on does not.
@@ -2270,8 +2300,9 @@ export class Match {
       v.wheelSpin += (v.speed * dt) / (sky ? 0.4 : 0.45);
 
       if (air) {
-        const forwardTilt = gunship ? clamp(-v.speed * 0.011, -0.24, 0.24) : 0;
-        const targetPitch = clamp(curVy * 0.025 + forwardTilt + (boosting ? (gunship ? -0.06 : 0.07) : 0), -0.35, 0.35);
+        const forwardTilt = gunship && !airGrounded ? clamp(-v.speed * 0.011, -0.24, 0.24) : 0;
+        const liftTilt = boosting && !airGrounded ? (gunship ? -0.06 : 0.07) : 0;
+        const targetPitch = airGrounded ? 0 : clamp(curVy * 0.025 + forwardTilt + liftTilt, -0.35, 0.35);
         v.pitch = approach(v.pitch, targetPitch, 5 * dt);
       } else {
         const groundProbe = supportHeightAt(v.x, v.z, supportRadius, this.map.colliders, curY + 0.2, this.map.ramps);
@@ -2537,6 +2568,47 @@ export class Match {
     if (driver && hasActiveDeveloperMode(driver)) return;
     v.health = Math.max(0, v.health - amount);
     if (v.health <= 0) this.destroyVehicle(v, attacker, now);
+  }
+
+  /** True while a living player stands on the pad where this vehicle would rebuild. */
+  private vehicleSpawnBlocked(v: VehicleInternal): boolean {
+    const spec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
+    const reach = spec.radius + PLAYER_RADIUS + 0.05;
+    for (const p of this.players.values()) {
+      if (!p.alive || p.vehicleId) continue;
+      if (dist2D(p.x, p.z, v.spawnX, v.spawnZ) > reach) continue;
+      if (p.y > v.spawnY + spec.collisionHeight || p.y + PLAYER_HEIGHT < v.spawnY - 0.5) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /** Rebuilds a destroyed vehicle at its spawn pad with full health. */
+  private respawnVehicle(v: VehicleInternal): void {
+    const spec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
+    v.x = v.spawnX;
+    v.y = v.spawnY;
+    v.z = v.spawnZ;
+    v.yaw = v.spawnYaw;
+    v.vx = 0;
+    v.vy = 0;
+    v.vz = 0;
+    v.pitch = 0;
+    v.speed = 0;
+    v.steer = 0;
+    v.yawVel = 0;
+    v.health = spec.maxHealth;
+    v.maxHealth = spec.maxHealth;
+    v.driverId = null;
+    v.boost = 0;
+    v.wheelSpin = 0;
+    v.destroyedAt = null;
+    v.ram.clear();
+    v.nextMissileSide = -1;
+    v.lastRocketAt = 0;
+    v.lockTargetId = null;
+    v.turretYaw = 0;
+    v.turretPitch = 0;
   }
 
   private destroyVehicle(v: VehicleInternal, attacker: InternalPlayer | null, now: number): void {

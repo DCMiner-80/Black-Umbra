@@ -128,6 +128,8 @@ const MIME_TYPES: Record<string, string> = {
   '.mp3': 'audio/mpeg',
   '.ogg': 'audio/ogg',
   '.wav': 'audio/wav',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
   '.wasm': 'application/wasm',
   '.map': 'application/json',
 };
@@ -157,15 +159,39 @@ function serveFile(req: http.IncomingMessage, res: http.ServerResponse, filePath
   const ext = path.extname(filePath).toLowerCase();
   const headers: http.OutgoingHttpHeaders = {
     'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
-    'Content-Length': stat.size,
     'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+    'Accept-Ranges': 'bytes',
   };
-  res.writeHead(200, headers);
-  if (req.method === 'HEAD') {
+  // Byte ranges let browsers seek inside the trailer video on the game screen.
+  let start = 0;
+  let end = stat.size - 1;
+  let status = 200;
+  const range = req.headers.range;
+  if (range && stat.size > 0) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (match && (match[1] !== '' || match[2] !== '')) {
+      if (match[1] === '') {
+        start = Math.max(0, stat.size - Number(match[2]));
+      } else {
+        start = Number(match[1]);
+        if (match[2] !== '') end = Math.min(Number(match[2]), stat.size - 1);
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= stat.size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+        res.end();
+        return;
+      }
+      status = 206;
+      headers['Content-Range'] = `bytes ${start}-${end}/${stat.size}`;
+    }
+  }
+  headers['Content-Length'] = stat.size === 0 ? 0 : end - start + 1;
+  res.writeHead(status, headers);
+  if (req.method === 'HEAD' || stat.size === 0) {
     res.end();
     return;
   }
-  const stream = fs.createReadStream(filePath);
+  const stream = fs.createReadStream(filePath, { start, end });
   stream.on('error', () => {
     if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'Read error' });
     else res.end();

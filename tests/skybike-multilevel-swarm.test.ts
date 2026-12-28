@@ -482,10 +482,12 @@ describe('Skybike hover and flight', () => {
     expect(v.y, 'Skybike must stay well above hover height').toBeGreaterThan(hoverY + 2.5);
     expect(Math.abs(v.vy), 'vertical speed should stay near zero while holding altitude').toBeLessThan(0.5);
 
-    // Crouch descends back toward hover height.
+    // Holding crouch descends all the way to the ground and lands.
     hold(match, t, a, 1900, { crouch: true, yaw: v.yaw });
     expect(v.y, 'Skybike must descend with crouch').toBeLessThan(heldY - 2.5);
-    expect(v.y, 'Skybike must not sink below hover').toBeGreaterThan(0.5);
+    expect(v.y, 'Holding crouch must bring the Skybike down to the ground').toBeGreaterThanOrEqual(-0.01);
+    expect(v.y, 'Skybike must land on the ground instead of stopping at hover height').toBeLessThanOrEqual(0.05);
+    expect(Math.abs(v.vy), 'Landed Skybike vertical speed must be zero').toBeLessThan(0.2);
 
     // Forward flight covers ground while staying airborne.
     const z0 = v.z;

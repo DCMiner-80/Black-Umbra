@@ -67,6 +67,8 @@ export const VEHICLE_YAW_RESPONSE = 10;
 export const VEHICLE_YAW_RETURN = 8;
 export const VEHICLE_COLLISION_SCRUB = 30;
 export const VEHICLE_SEAT_HEIGHT = 0.55;
+/** Delay after a vehicle is destroyed before it is rebuilt at its spawn pad, in milliseconds. */
+export const VEHICLE_RESPAWN_MS = 15_000;
 
 /** Gravity Skybike: hovering flight bike with seeking dual missiles. */
 export const SKYBIKE_MAX_HEALTH = 190;

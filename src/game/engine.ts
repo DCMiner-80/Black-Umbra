@@ -35,6 +35,7 @@ import {
   resetMoveEvents,
   resetMoveState,
   stepMovement,
+  supportHeightAt,
   type MoveCommand,
   type MoveContext,
   type MoveEvents,
@@ -1317,6 +1318,11 @@ export class GameEngine {
       }
       const last = r.samples[r.samples.length - 1];
       if (!last || last.t !== snapshot.serverTime) {
+        // A destroyed vehicle that respawns, or any large server teleport, must snap to
+        // the new pose instead of gliding through the map between old and new samples.
+        const justRespawned = r.current.health <= 0 && v.health > 0;
+        const jumped = Math.hypot(v.x - r.x, v.z - r.z) > 6;
+        if (justRespawned || jumped) r.samples.length = 0;
         r.samples.push({
           t: snapshot.serverTime,
           kind,
@@ -3710,6 +3716,16 @@ export class GameEngine {
     info.vehicleSpeed = veh?.speed ?? 0;
     info.vehicleAltitude = veh?.y ?? 0;
     info.vehicleVerticalSpeed = veh?.vy ?? 0;
+    let vehicleLanded = false;
+    if (veh && this.map) {
+      const spec = vehicleViewSpec(veh.kind);
+      if (spec.flying) {
+        const radius = VEHICLE_SPECS[normalizeVehicleKind(veh.kind)].radius;
+        const support = supportHeightAt(veh.x, veh.z, radius, this.map.colliders, veh.y + 0.6, this.map.ramps);
+        vehicleLanded = veh.y <= support + 0.06 && Math.abs(veh.vy) < 0.6;
+      }
+    }
+    info.vehicleLanded = vehicleLanded;
     if (veh?.current?.lockTargetId) {
       const lockId = veh.current.lockTargetId;
       let lockName: string | null = null;

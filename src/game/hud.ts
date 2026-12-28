@@ -69,11 +69,11 @@ function vehicleHintHtml(kind: VehicleKind, labels: HudKeyLabels = DEFAULT_KEY_L
   const exit = `${keyKbd(labels.interact)} EXIT`;
   switch (kind) {
     case 'skybike':
-      return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STILL</kbd>+<kbd>MOUSE</kbd> AIM MISSILES ${keyKbd(labels.jump)} ASCEND ${keyKbd(labels.crouch)} DESCEND ${keyKbd(labels.sprint)} BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>RMB</kbd> M.O.A.B. ∞ ${exit}`;
+      return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STILL</kbd>+<kbd>MOUSE</kbd> AIM MISSILES ${keyKbd(labels.jump)} ASCEND / LIFT OFF ${keyKbd(labels.crouch)} DESCEND / LAND ${keyKbd(labels.sprint)} BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>RMB</kbd> M.O.A.B. ∞ ${exit}`;
     case 'tank':
       return `${ws} DRIVE ${ad} TURN HULL <kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> 120MM CANNON ${keyKbd(labels.jump)} OVERDRIVE ${exit}`;
     case 'gunship':
-      return `${ws} THRUST ${ad} / <kbd>MOUSE</kbd> YAW ${keyKbd(labels.jump)} ASCEND ${keyKbd(labels.crouch)} DESCEND ${keyKbd(labels.sprint)} BOOST <kbd>LMB</kbd> 30MM + ROCKETS ${exit}`;
+      return `${ws} THRUST ${ad} / <kbd>MOUSE</kbd> YAW ${keyKbd(labels.jump)} ASCEND / LIFT OFF ${keyKbd(labels.crouch)} DESCEND / LAND ${keyKbd(labels.sprint)} BOOST <kbd>LMB</kbd> 30MM + ROCKETS ${exit}`;
     case 'goliath':
       return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET ${keyKbd(labels.jump)} BOOST <kbd>LMB</kbd> HEAVY CANNON ${exit}`;
     case 'prowler':
@@ -182,6 +182,8 @@ export interface HudLiveInfo {
   vehicleAltitude: number;
   /** Vehicle vertical speed in m/s; positive is rising. */
   vehicleVerticalSpeed: number;
+  /** True when a flying vehicle rests on the ground, deck or ramp. */
+  vehicleLanded?: boolean;
   vehicleBoost: number;
   vehicleHealth: number;
   vehicleMaxHealth: number;
@@ -358,8 +360,8 @@ const HUD_HTML = /* html */ `
         <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon · vehicle weapons</span></div>
         <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade · Skybike launches M.O.A.B.</span></div>
         <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim · Shift boosts Skybike only</span></div>
-        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike (hold altitude) / boost Raider, Goliath or Prowler</span></div>
-        <div class="bu-ctl"><kbd>C</kbd><span>Crouch / slide · descend Skybike</span></div>
+        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike or Gunship or lift off after landing / boost Raider, Goliath or Prowler</span></div>
+        <div class="bu-ctl"><kbd>C</kbd><span>Crouch / slide · descend and land Skybike or Gunship</span></div>
         <div class="bu-ctl"><kbd>R</kbd><span>Reload</span></div>
         <div class="bu-ctl"><kbd>G / Q</kbd><span>Plasma / frag grenade</span></div>
         <div class="bu-ctl"><kbd>F</kbd><span>Melee strike</span></div>
@@ -1663,7 +1665,9 @@ export class Hud {
           c.vehAlt = alt;
           this.refs.vehAlt.textContent = alt.toFixed(1);
         }
-        const flight = info.vehicleVerticalSpeed > 0.6 ? 'CLIMB' : info.vehicleVerticalSpeed < -0.6 ? 'DESCEND' : 'HOVER';
+        const flight = info.vehicleLanded
+          ? 'LANDED'
+          : info.vehicleVerticalSpeed > 0.6 ? 'CLIMB' : info.vehicleVerticalSpeed < -0.6 ? 'DESCEND' : 'HOVER';
         if (flight !== c.vehFlight) {
           c.vehFlight = flight;
           this.refs.vehFlight.textContent = flight;

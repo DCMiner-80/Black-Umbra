@@ -151,10 +151,11 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 - `Q` — alternate frag grenade key.
 - `G` — throw a plasma grenade.
 - `R` — reload.
-- `Space` — jump on foot, rise in the Skybike, or boost in the Raider, Goliath or Prowler. Release it in the Skybike to hold your current altitude.
-- `C` — crouch. Press it while moving to slide. Hold it in the Skybike to descend, then release it to hold your altitude.
+- `Space` — jump on foot, rise or lift off in the Skybike and Kestrel gunship, or boost in the Raider, Goliath or Prowler. Release it in the air to hold your current altitude.
+- `C` — crouch. Press it while moving to slide. Hold it in the Skybike or Kestrel gunship to descend; keep holding to land on the ground, a deck or a ramp. A landed flyer stays down until you press `Space`.
 - `F` — melee strike.
 - `E` — enter or exit the Raider, Skybike, Goliath, Prowler, Vanguard tank or Kestrel gunship. Bots can enter vehicles too.
+- Vehicles — destroyed vehicles (Raider, Skybike, Goliath, Prowler, Vanguard tank and Kestrel gunship) respawn at their spawn pad after 15 seconds with full hull.
 - `X` — deploy bubble shield.
 - `1` / `2` / mouse wheel — swap weapons.
 - `Z` — drop the flag or skull.
@@ -168,7 +169,9 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 
 Raider driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the cannon, and `E` exits. Stop the Raider, then move the mouse to aim its twin cannon turret around the hull; the camera orbits behind the aim and shots follow it. Drive again to return the turret forward.
 
-Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires unlimited seeking dual missiles that lock on automatically and launch one after another from alternating pods, right click releases the unlimited M.O.A.B. secondary, and `E` exits. Once the Skybike takes off, releasing `Space` or `C` holds its current altitude so it stays in the air. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`. The Goliath and Prowler also boost with `Space`. Hold `W` + `Shift` for the Skybike turbo boost: top speed rises from 18 m/s to 27 m/s, twin rear boost cones and exhaust jets light up, the camera widens, and the HUD boost row turns orange and shows `TURBO`. When the Skybike is hovering still, move the mouse to aim the missile launch direction around the bike; moving again returns the aim forward.
+Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` descends, `Shift` boosts, left click fires unlimited seeking dual missiles that lock on automatically and launch one after another from alternating pods, right click releases the unlimited M.O.A.B. secondary, and `E` exits. Once the Skybike takes off, releasing `Space` or `C` in the air holds its current altitude. Hold `C` to sink all the way down and land on the ground, a deck or a ramp; a landed Skybike stays down, and `Space` lifts off again. `Shift` boosts only the Skybike; the Raider boosts with `Space`. The Goliath and Prowler also boost with `Space`. Hold `W` + `Shift` for the Skybike turbo boost: top speed rises from 18 m/s to 27 m/s, twin rear boost cones and exhaust jets light up, the camera widens, and the HUD boost row turns orange and shows `TURBO`. When the Skybike is hovering still, move the mouse to aim the missile launch direction around the bike; moving again returns the aim forward.
+
+Kestrel Gunship flight controls: `W` / `S` control thrust, `A` / `D` or mouse X yaw, `Space` rises or lifts off after landing, `C` descends and lands, `Shift` boosts, left click fires the 30 mm chain gun and wing-pod rockets, and `E` exits. Releasing `Space` or `C` in the air holds its current altitude. Hold `C` to descend onto the ground, a deck or a ramp; a landed Gunship stays down, and `Space` lifts off again.
 
 Skybike M.O.A.B. secondary: press right click in the Skybike to drop an unlimited M.O.A.B. (Mother Of All Bombs). Each release has a 2.5 second cooldown and uses no ammo. The bomb falls from under the bike and detonates on impact with a huge nuclear-style mushroom cloud. The blast radius is 80% of the map half-size (minimum 55 m), a circle that covers about half the map area. It ignores bubble shields, kills or destroys enemy players and vehicles inside the blast, and does not hurt the pilot or teammates. On foot, right click still throws a frag grenade.
 

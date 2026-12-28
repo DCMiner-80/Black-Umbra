@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import {
   ChevronDown,
@@ -8,6 +9,8 @@ import {
   Play,
   Settings,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { PlaylistId, PlayerProfile, QueueUpdate, RoomSettings, RoomSummary } from '../../shared/types';
 import type { CareerData, Progress } from './progression';
@@ -70,6 +73,39 @@ export function MainMenu(props: MainMenuProps) {
     onOpenHowTo,
   } = props;
 
+  const trailerVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [trailerSoundOn, setTrailerSoundOn] = useState(false);
+  const [trailerCinema, setTrailerCinema] = useState(false);
+
+  useEffect(() => {
+    if (tab !== 'play') setTrailerCinema(false);
+  }, [tab]);
+
+  // Browsers block sound before the first click or key press. Start muted, then turn
+  // the trailer sound on at the first interaction, or with the sound button.
+  useEffect(() => {
+    if (tab !== 'play' || trailerSoundOn) return;
+    const enableSound = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('.trailer-sound-toggle')) return;
+      setTrailerSoundOn(true);
+    };
+    window.addEventListener('pointerdown', enableSound, { once: true });
+    window.addEventListener('keydown', enableSound, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', enableSound);
+      window.removeEventListener('keydown', enableSound);
+    };
+  }, [tab, trailerSoundOn]);
+
+  // If a browser blocks sound for this play call, fall back to muted playback.
+  useEffect(() => {
+    if (tab !== 'play') return;
+    const video = trailerVideoRef.current;
+    if (!video || !video.paused) return;
+    void video.play().catch(() => setTrailerSoundOn(false));
+  }, [tab, trailerSoundOn, trailerCinema]);
+
   const connectionText = connectedReady
     ? 'ONLINE'
     : socketStatus === 'reconnecting'
@@ -80,7 +116,23 @@ export function MainMenu(props: MainMenuProps) {
 
   return (
     <div className={`menu-shell menu-shell--${tab}`}>
-      <div className="menu-bg" style={{ backgroundImage: `url(${tab === 'play' ? '/images/hero.jpg' : '/images/map-hero.jpg'})` }} />
+      <div className={`menu-bg${tab === 'play' ? ' menu-bg--trailer' : ''}`} style={{ backgroundImage: `url(${tab === 'play' ? '/images/hero.jpg' : '/images/map-hero.jpg'})` }}>
+        {tab === 'play' ? (
+          <video
+            ref={trailerVideoRef}
+            className="menu-trailer-video"
+            src="/video/black-umbra-trailer.mp4"
+            poster="/images/trailer-poster.jpg"
+            autoPlay
+            muted={!trailerSoundOn || trailerCinema}
+            loop
+            playsInline
+            preload="auto"
+            aria-hidden="true"
+            tabIndex={-1}
+          />
+        ) : null}
+      </div>
       <div className="menu-bg-overlay" />
       <div className="menu-grid-overlay" />
       <div className="menu-scanline" />
@@ -155,6 +207,7 @@ export function MainMenu(props: MainMenuProps) {
             onOpenForge={onOpenForge}
             onOpenTheater={onOpenTheater}
             onOpenHowTo={onOpenHowTo}
+            onTrailerOpenChange={setTrailerCinema}
           />
         ) : (
           <CustomGamesTab
@@ -168,6 +221,19 @@ export function MainMenu(props: MainMenuProps) {
           />
         )}
       </main>
+
+      {tab === 'play' ? (
+        <button
+          type="button"
+          className={`trailer-sound-toggle${trailerSoundOn && !trailerCinema ? ' is-on' : ''}`}
+          onClick={() => setTrailerSoundOn((on) => !on)}
+          aria-pressed={trailerSoundOn}
+          aria-label={trailerSoundOn ? 'Turn trailer sound off' : 'Turn trailer sound on'}
+        >
+          {trailerSoundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          {trailerSoundOn ? 'TRAILER SOUND ON' : 'TRAILER SOUND OFF'}
+        </button>
+      ) : null}
 
       <DeveloperCredit />
 

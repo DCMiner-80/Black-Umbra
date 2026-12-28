@@ -848,8 +848,8 @@ const CONTROLS: [string, string][] = [
   ['SHIFT / MIDDLE CLICK', 'Zoom / scope'],
   ['SHIFT (SKYBIKE)', 'Boost · ground vehicles boost with SPACE'],
   ['R', 'Reload'],
-  ['SPACE', 'Jump / ascend in Skybike & Gunship (release to hold in Skybike) / boost in Raider, Tank, Goliath or Prowler'],
-  ['C', 'Crouch / slide / descend in Skybike & Gunship'],
+  ['SPACE', 'Jump / ascend in Skybike & Gunship or lift off after landing (release in the air to hold altitude) / boost in Raider, Tank, Goliath or Prowler'],
+  ['C', 'Crouch / slide / descend and land in Skybike & Gunship'],
   ['G', 'Throw plasma grenade'],
   ['Q', 'Throw frag grenade (alternate)'],
   ['F', 'Melee strike'],
@@ -869,10 +869,11 @@ const TIPS = [
   'Headshots deal bonus damage to health. Strip the shield first, then aim high.',
   'Customize your Operator Class (Vanguard, Spectre, Juggernaut, Ghost) and starting primary weapon in your Operator Profile.',
   'The M1A-V Vanguard Tank features an independent 360° turret (aim with Mouse, drive hull with WASD) firing high-explosive 120mm shells.',
-  'The AH-9 Kestrel Attack Gunship combines VTOL flight (SPACE rise, C descend, SHIFT boost) with a 30mm chin cannon and seeking missiles.',
-  'The Skybike fires seeking dual missiles with unlimited ammo and automatic target lock; they launch one after another from alternating pods (left click). It holds altitude after takeoff: SPACE rises, C sinks, SHIFT boosts.',
+  'The AH-9 Kestrel Attack Gunship combines VTOL flight (SPACE rise and lift off, C descend and land, SHIFT boost) with a 30mm chin cannon and seeking missiles.',
+  'The Skybike fires seeking dual missiles with unlimited ammo and automatic target lock; they launch one after another from alternating pods (left click). It holds altitude in the air: SPACE rises and lifts off after landing, C descends and lands, SHIFT boosts.',
   'Power weapons — including the M249-S Sawtooth LMG, M32-X 40mm Grenade Launcher, SR-7 Longshot, and LAW — spawn on tactical pads.',
   'Power weapons respawn on glowing pads. The Raider carries a twin cannon and can ram enemies. SPACE boosts.',
+  'Destroyed vehicles respawn at their spawn pad after 15 seconds with full hull.',
   'The Goliath is a heavy siege tank. Its slow cannon hits hard and its thick hull soaks damage. SPACE boosts.',
   'The Prowler is a fast attack buggy with light armor and rapid pulse repeaters. Use its speed to flank. SPACE boosts.',
   'Stop a vehicle, then move the mouse to swing its turret around the hull. The Skybike aims its missile launch direction the same way. Drive again to bring the aim back to forward.',
@@ -980,6 +981,30 @@ export function QueueOverlay({ queue, onCancel }: { queue: QueueUpdate; onCancel
         </button>
       </div>
     </div>
+  );
+}
+
+// ---------- Official trailer ----------
+
+export function TrailerModal({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="BLACK UMBRA — Official Trailer" eyebrow="LIVE IN-GAME FOOTAGE // 40 SECONDS" onClose={onClose} size="xl">
+      <div className="trailer-player">
+        <video
+          className="trailer-video"
+          src="/video/black-umbra-trailer.mp4"
+          poster="/images/trailer-poster.jpg"
+          controls
+          autoPlay
+          playsInline
+          preload="metadata"
+          aria-label="BLACK UMBRA official gameplay trailer"
+        />
+      </div>
+      <p className="trailer-caption">
+        Real in-game footage from live matches, ending with the M.O.A.B. detonation. Turn your sound on.
+      </p>
+    </Modal>
   );
 }
 

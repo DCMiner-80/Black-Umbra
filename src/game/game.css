@@ -1272,6 +1272,10 @@
   color: #f0dcb4;
   border-color: rgba(214, 179, 122, 0.62);
 }
+.bu-veh-flight-state[data-state="landed"] {
+  color: #d9efd4;
+  border-color: rgba(159, 191, 154, 0.55);
+}
 
 .bu-veh-lock {
   display: none;
