@@ -30,8 +30,11 @@ interface StoredAccount {
   career: AccountCareer;
 }
 
+const ACCOUNT_FILE_VERSION = 2;
+const LEGACY_BACKUP_SUFFIX = '.pre-server-verified.bak';
+
 interface AccountFile {
-  version: 1;
+  version: typeof ACCOUNT_FILE_VERSION;
   accounts: Record<string, StoredAccount>;
 }
 
@@ -167,6 +170,7 @@ export class AccountStore {
   private readonly maxAccounts: number;
   private readonly accounts = new Map<string, StoredAccount>();
   private readonly tokens = new Map<string, { key: string; createdAt: number }>();
+  private legacyBackupPending = false;
 
   constructor(options: AccountStoreOptions = {}) {
     this.filePath = options.filePath ? path.resolve(options.filePath) : defaultFilePath();
@@ -388,23 +392,80 @@ export class AccountStore {
       return;
     }
     try {
-      const parsed = JSON.parse(raw) as Partial<AccountFile>;
-      if (!parsed || parsed.version !== 1 || !parsed.accounts || typeof parsed.accounts !== 'object') return;
-      for (const [key, value] of Object.entries(parsed.accounts)) {
+      const parsed = JSON.parse(raw) as { version?: unknown; accounts?: unknown } | null;
+      if (!parsed || typeof parsed !== 'object') return;
+      const version = parsed.version;
+      if (version !== 1 && version !== ACCOUNT_FILE_VERSION) return;
+      if (!parsed.accounts || typeof parsed.accounts !== 'object' || Array.isArray(parsed.accounts)) return;
+      for (const [key, value] of Object.entries(parsed.accounts as Record<string, unknown>)) {
         const account = validStoredAccount(value);
         if (!account) continue;
         if (accountNameKey(account.name) !== key) continue;
         if (this.accounts.size >= this.maxAccounts) break;
         this.accounts.set(key, account);
       }
+      if (version === 1) this.migrateLegacyCareers();
     } catch {
       // Corrupt files are ignored. The next save replaces them with a clean file.
     }
   }
 
+  /**
+   * One-time migration from the old file format (version 1), which stored
+   * career numbers sent by the client. Back up the original file first, reset
+   * every career to zero so it matches the server-verified rule, and save as
+   * version 2 so the reset runs once. Server-credited stats saved later stay.
+   * If the backup fails, the reset is active in memory and no save is allowed
+   * until a backup succeeds, so old stats never reach a version 2 file.
+   */
+  private migrateLegacyCareers(): void {
+    const backupPath = `${this.filePath}${LEGACY_BACKUP_SUFFIX}`;
+    const backedUp = this.backupLegacyFile();
+    const resetCount = this.accounts.size;
+    for (const account of this.accounts.values()) {
+      account.career = sanitizeAccountCareer({});
+    }
+    if (!backedUp) {
+      this.legacyBackupPending = true;
+      console.error(`[accounts] Legacy accounts migration could not write backup ${backupPath}. The reset is active in memory; saving waits for a backup.`);
+      return;
+    }
+    if (!this.persist()) {
+      console.error(`[accounts] Legacy accounts migration could not save ${this.filePath}. The reset is active in memory and will retry on the next start.`);
+      return;
+    }
+    console.log(`[accounts] One-time migration reset ${resetCount} career record(s) to zero. Backup: ${backupPath}`);
+  }
+
+  /** Copy the old accounts file beside itself. Returns false when the backup cannot be written. */
+  private backupLegacyFile(): boolean {
+    const backupPath = `${this.filePath}${LEGACY_BACKUP_SUFFIX}`;
+    const tmp = `${backupPath}.${process.pid}.${randomInt(0, 1_000_000)}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+      fs.copyFileSync(this.filePath, tmp);
+      fs.renameSync(tmp, backupPath);
+      return true;
+    } catch (err) {
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        // ignore cleanup failure
+      }
+      console.error(`[accounts] Could not back up legacy accounts file to ${backupPath}.`, err);
+      return false;
+    }
+  }
+
   private persist(): boolean {
+    // A failed backup blocks saving: the original version 1 file stays on disk
+    // until a backup exists, so old client-synced stats cannot become version 2.
+    if (this.legacyBackupPending) {
+      if (!this.backupLegacyFile()) return false;
+      this.legacyBackupPending = false;
+    }
     const payload: AccountFile = {
-      version: 1,
+      version: ACCOUNT_FILE_VERSION,
       accounts: Object.fromEntries(this.accounts),
     };
     const tmp = `${this.filePath}.${process.pid}.${randomInt(0, 1_000_000)}.tmp`;

@@ -1634,6 +1634,12 @@ export class Hud {
         row.id = '';
         row.kind = '';
         row.secs = -1;
+        delete row.el.dataset.vehicleId;
+        delete row.el.dataset.vehicleKind;
+        delete row.el.dataset.seconds;
+        row.el.classList.remove('is-ready');
+        row.name.textContent = '';
+        row.timer.textContent = '';
       }
     }
     const any = count > 0;

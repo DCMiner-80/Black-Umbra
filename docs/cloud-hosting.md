@@ -20,7 +20,7 @@ The Render-hosted page serves both the game and `wss://<service-host>/ws` on the
 
 - Region `oregon`, Node 22, plan `starter` (paid; stays awake). The free plan sleeps after idle time, which drops rooms. The build uses `npm ci --include=dev` so Vite and TypeScript are available even with `NODE_ENV=production`.
 - Persistent disk `black-umbra-data` (1 GB) mounted at `/var/data`.
-- `CLOUD_SAVE_FILE=/var/data/cloud-saves.json` and `ACCOUNT_FILE=/var/data/accounts.json`, so cloud saves, backup codes, player accounts and leaderboard scores survive redeploys.
+- `CLOUD_SAVE_FILE=/var/data/cloud-saves.json` and `ACCOUNT_FILE=/var/data/accounts.json`, so cloud saves, backup codes, player accounts and leaderboard scores survive redeploys. An older version 1 accounts file is migrated once on start: the server backs it up to `accounts.json.pre-server-verified.bak` beside the accounts file, resets old client-synced careers to zero, and saves version 2. Server-credited stats after that are kept. If the backup cannot be written, the reset stays active in memory and account saves wait until the backup succeeds.
 - `HOST=0.0.0.0`, health check `/api/health`, auto deploy on pushes to `main`.
 
 ## Point the static Freebuff community page at the cloud server

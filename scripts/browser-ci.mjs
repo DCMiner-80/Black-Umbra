@@ -138,7 +138,9 @@ const initScript = () => {
       if (!o || msg.type !== 'snapshot' || !msg.snapshot) return msg;
       const snap = msg.snapshot;
       if (o.wreck !== undefined) {
-        snap.vehicles = (snap.vehicles || []).filter((v) => v.id !== 'ci-wreck');
+        // Test-only: drop real wrecks (for example bots destroying a tank) so the
+        // synthetic tracker row is the only wreck the HUD can show.
+        snap.vehicles = (snap.vehicles || []).filter((v) => v.id !== 'ci-wreck' && v.destroyedAt === null);
         if (o.wreck) {
           if (!o.wreckDestroyedAt) o.wreckDestroyedAt = snap.serverTime;
           snap.vehicles.push({
@@ -499,26 +501,35 @@ async function main() {
   // ---------- Respawn tracker and landed flight HUD (snapshot-driven) ----------
   try {
     await page.evaluate(() => { window.__ciSnap = { wreck: true, wreckDestroyedAt: 0 }; });
-    const wreck = page.locator('.bu-wreck-row[data-vehicle-id="ci-wreck"]').first();
-    const wreckShown = await waitFor(async () => (await wreck.count()) === 1 && (await wreck.isVisible().catch(() => false)), 6000, 150);
-    const wreckInfo = wreckShown.ok
-      ? await wreck.evaluate((el) => ({
-          kind: el.dataset.vehicleKind || '',
-          seconds: Number(el.dataset.seconds || 0),
-          text: (el.textContent || '').replace(/\s+/g, ' ').trim(),
-        })).catch(() => null)
-      : null;
+    // Read the row in one page task so pooled row reuse cannot mix the selector
+    // result with data from a different vehicle.
+    const readWreck = () => page.evaluate(() => {
+      const el = [...document.querySelectorAll('.bu-wreck-row[data-vehicle-id="ci-wreck"]')]
+        .find((row) => !row.hidden && row.getClientRects().length > 0);
+      if (!el) return null;
+      return {
+        id: el.dataset.vehicleId || '',
+        kind: el.dataset.vehicleKind || '',
+        seconds: Number(el.dataset.seconds || 0),
+        text: (el.textContent || '').replace(/\s+/g, ' ').trim(),
+      };
+    });
+    const wreckShown = await waitFor(async () => {
+      const info = await readWreck();
+      return info && info.kind === 'skybike' && info.seconds > 0 && info.seconds <= 15 && /SKYBIKE RESPAWN \d+s/.test(info.text) ? info : null;
+    }, 8000, 150);
+    const wreckInfo = wreckShown.ok ? wreckShown.value : await readWreck().catch(() => null);
     check(
       'Destroyed vehicle shows the respawn tracker row with countdown',
-      wreckShown.ok && wreckInfo?.kind === 'skybike' && wreckInfo.seconds > 0 && wreckInfo.seconds <= 15 && /SKYBIKE RESPAWN \d+s/.test(wreckInfo.text),
+      wreckShown.ok && wreckInfo?.id === 'ci-wreck' && wreckInfo.kind === 'skybike' && wreckInfo.seconds > 0 && wreckInfo.seconds <= 15 && /SKYBIKE RESPAWN \d+s/.test(wreckInfo.text),
       JSON.stringify(wreckInfo),
     );
     let countedDown = false;
-    if (wreckShown.ok && wreckInfo) {
+    if (wreckShown.ok) {
       const firstSecs = wreckInfo.seconds;
       const down = await waitFor(async () => {
-        const secs = Number(await wreck.getAttribute('data-seconds').catch(() => '0'));
-        return secs > 0 && secs < firstSecs;
+        const info = await readWreck();
+        return info && info.id === 'ci-wreck' && info.kind === 'skybike' && info.seconds > 0 && info.seconds < firstSecs;
       }, 5000, 200);
       countedDown = down.ok;
     }
@@ -562,9 +573,14 @@ async function main() {
   }
 
   // ---------- Embedded iframe voice prompt ----------
+  let embedContext = null;
   let embedPage = null;
   try {
-    embedPage = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    // Same low-quality init script as the main context so software WebGL keeps
+    // enough frame rate for the in-frame briefing button to settle.
+    embedContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    await embedContext.addInitScript(initScript);
+    embedPage = await embedContext.newPage();
     watch(embedPage);
     await embedPage.route(`${BASE}/__embed-check`, (route) =>
       route.fulfill({
@@ -601,7 +617,11 @@ async function main() {
       await startBtn.click();
       const enterBtn = f.locator('button[data-action="enter"]').first();
       await enterBtn.waitFor({ state: 'visible', timeout: 45000 });
-      await enterBtn.click();
+      await enterBtn.click({ timeout: 8000 }).catch(async () => {
+        // Under slow software WebGL the button never reports stable for a mouse
+        // click; dispatch the DOM click so the briefing flow can still be checked.
+        await enterBtn.evaluate((el) => el.click());
+      });
       const pill = f.locator('.voice-panel--compact .voice-pill-tab').first();
       const pillShown = await waitFor(async () => {
         if (!(await pill.count()) || !(await pill.isVisible().catch(() => false))) return false;
@@ -614,6 +634,7 @@ async function main() {
     check('Embedded frame voice prompt flow completes', false, String(err?.message || err).slice(0, 200));
   } finally {
     if (embedPage) await embedPage.close().catch(() => {});
+    if (embedContext) await embedContext.close().catch(() => {});
   }
 
   // ---------- Mobile onboarding fits the viewport ----------

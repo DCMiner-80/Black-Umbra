@@ -55,6 +55,13 @@ describe('vehicle respawn feedback', () => {
     expect(tracker).toContain('row.timer.textContent = vehicleRespawnLabel(secs);');
     expect(tracker).toContain('row.el.classList.toggle(\'is-ready\', secs <= 0);');
     expect(tracker).toContain('if (row.el.hidden) row.el.hidden = false;');
+    // Hidden pooled rows must drop their old ids and labels so selectors cannot match stale data.
+    expect(tracker).toContain('delete row.el.dataset.vehicleId;');
+    expect(tracker).toContain('delete row.el.dataset.vehicleKind;');
+    expect(tracker).toContain('delete row.el.dataset.seconds;');
+    expect(tracker).toContain("row.el.classList.remove('is-ready');");
+    expect(tracker).toContain("row.name.textContent = '';");
+    expect(tracker).toContain("row.timer.textContent = '';");
     expect(tracker).toContain('container.hidden = !any;');
     // Tracker rows are created lazily once and reused; the per-frame path stays allocation free.
     expect(tracker.indexOf('document.createElement')).toBeLessThan(tracker.indexOf('rows.push(row);'));

@@ -273,6 +273,122 @@ describe('AccountStore', () => {
     }
   });
 
+  it('migrates a legacy version 1 accounts file once: backs it up, resets careers to zero and keeps later server stats', () => {
+    const dir = makeTempDir();
+    const file = path.join(dir, 'accounts.json');
+    const legacyHashA = 'ab'.repeat(16);
+    const legacyHashB = 'cd'.repeat(16);
+    const legacy = {
+      version: 1,
+      accounts: {
+        'legacy pro': {
+          name: 'Legacy Pro',
+          salt: legacyHashA,
+          hash: '12'.repeat(64),
+          createdAt: 1700000000000,
+          updatedAt: 1700000005000,
+          cloudCode: 'BU-AAAA-BBBB-CCCC',
+          career: { matches: 42, wins: 30, kills: 500, deaths: 120, assists: 80, captures: 12, medals: 25, xp: 99999, winStreak: 7 },
+        },
+        rook: {
+          name: 'Rook',
+          salt: legacyHashB,
+          hash: '34'.repeat(64),
+          createdAt: 1700000000000,
+          updatedAt: 1700000000000,
+          career: { matches: 2, wins: 1, kills: 5, deaths: 3, assists: 1, captures: 0, medals: 1, xp: 400, winStreak: 1 },
+        },
+      },
+    };
+    const raw = JSON.stringify(legacy);
+    fs.writeFileSync(file, raw, 'utf8');
+
+    const store = new AccountStore({ filePath: file });
+    const backup = `${file}.pre-server-verified.bak`;
+    // The original file is copied byte for byte before the reset.
+    expect(fs.readFileSync(backup, 'utf8')).toBe(raw);
+    // Old client-synced career numbers are reset to zero, in rank order by name.
+    expect(store.leaderboard().map((e) => e.name)).toEqual(['Legacy Pro', 'Rook']);
+    for (const entry of store.leaderboard()) {
+      expect(entry).toMatchObject({ xp: 0, wins: 0, kills: 0, matches: 0, level: 1, rankName: 'Recruit' });
+    }
+    // The rewritten file is version 2, keeps sign-in data and linked cloud code, and zeroes careers.
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      version: number;
+      accounts: Record<string, { career: AccountCareer; salt: string; hash: string; cloudCode?: string; createdAt: number; updatedAt: number }>;
+    };
+    expect(saved.version).toBe(2);
+    expect(saved.accounts['legacy pro'].career).toEqual(career());
+    expect(saved.accounts['legacy pro']).toMatchObject({
+      salt: legacyHashA,
+      hash: '12'.repeat(64),
+      cloudCode: 'BU-AAAA-BBBB-CCCC',
+      createdAt: 1700000000000,
+      updatedAt: 1700000005000,
+    });
+    expect(saved.accounts.rook.career).toEqual(career());
+
+    // Stats credited by the server after the migration survive a restart: the migration runs only once.
+    const fresh = store.register('Fresh Blood', 'fresh-pass-1');
+    expect(fresh.ok).toBe(true);
+    if (!fresh.ok) return;
+    expect(store.creditMatch(fresh.session.token, { won: true, kills: 4, xp: 750 }).ok).toBe(true);
+    const reopened = new AccountStore({ filePath: file });
+    expect(reopened.leaderboard()[0]).toMatchObject({ rank: 1, name: 'Fresh Blood', xp: 750, wins: 1, kills: 4, matches: 1 });
+    expect(reopened.leaderboard().find((e) => e.name === 'Legacy Pro')).toMatchObject({ xp: 0, wins: 0, kills: 0, matches: 0 });
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith('.bak'))).toHaveLength(1);
+    expect(fs.readFileSync(backup, 'utf8')).toBe(raw);
+    expect((JSON.parse(fs.readFileSync(file, 'utf8')) as { version: number }).version).toBe(2);
+  });
+
+  it('waits for a backup before saving when the backup step fails, and keeps old stats out of version 2', () => {
+    const dir = makeTempDir();
+    const file = path.join(dir, 'accounts.json');
+    const legacy = {
+      version: 1,
+      accounts: {
+        'old pro': {
+          name: 'Old Pro',
+          salt: 'ab'.repeat(16),
+          hash: '56'.repeat(64),
+          createdAt: 1700000000000,
+          updatedAt: 1700000000000,
+          career: { matches: 20, wins: 15, kills: 200, deaths: 80, assists: 20, captures: 5, medals: 9, xp: 4200, winStreak: 4 },
+        },
+      },
+    };
+    const raw = JSON.stringify(legacy);
+    fs.writeFileSync(file, raw, 'utf8');
+    // A directory at the backup path makes the backup step fail.
+    const backup = `${file}.pre-server-verified.bak`;
+    fs.mkdirSync(backup);
+
+    const store = new AccountStore({ filePath: file });
+    // The reset is active in memory even without a backup.
+    expect(store.leaderboard()).toEqual([expect.objectContaining({ name: 'Old Pro', xp: 0, wins: 0, kills: 0, matches: 0 })]);
+    // The original version 1 file is untouched, and no save can promote old stats to version 2.
+    expect((JSON.parse(fs.readFileSync(file, 'utf8')) as { version: number }).version).toBe(1);
+    const blocked = store.register('New Blood', 'new-blood-pass');
+    expect(blocked.ok).toBe(false);
+    expect((JSON.parse(fs.readFileSync(file, 'utf8')) as { version: number }).version).toBe(1);
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toHaveLength(0);
+
+    // Once the backup can be written, the next save backs up first and stores zeroed careers as version 2.
+    fs.rmSync(backup, { recursive: true, force: true });
+    const saved = store.register('New Blood', 'new-blood-pass');
+    expect(saved.ok).toBe(true);
+    expect(fs.readFileSync(backup, 'utf8')).toBe(raw);
+    const fileAfter = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      version: number;
+      accounts: Record<string, { career: AccountCareer }>;
+    };
+    expect(fileAfter.version).toBe(2);
+    expect(fileAfter.accounts['old pro'].career).toEqual(career());
+    expect(fileAfter.accounts['new blood'].career).toEqual(career());
+    expect(store.leaderboard()).toHaveLength(2);
+    expect(store.leaderboard().every((e) => e.xp === 0 && e.wins === 0 && e.kills === 0 && e.matches === 0)).toBe(true);
+  });
+
   it('ranks the leaderboard by xp, wins, kills and name and survives a corrupt file', () => {
     const dir = makeTempDir();
     const file = path.join(dir, 'accounts.json');
@@ -305,6 +421,83 @@ describe('AccountStore', () => {
     expect(board[0]).toMatchObject({ name: 'Delta', xp: 5000, wins: 1, kills: 2, level: 4, rankName: 'Lieutenant' });
     expect(store.leaderboard(2)).toHaveLength(2);
   });
+});
+
+describe('legacy accounts migration on the server data path', () => {
+  it('migrates a version 1 ACCOUNT_FILE at server start, backs it up beside it and serves zeroed entries on /api/leaderboard', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bu-accounts-live-'));
+    const dataDir = path.join(dir, 'data');
+    const accountFile = path.join(dataDir, 'accounts.json');
+    const cloudFile = path.join(dataDir, 'cloud-saves.json');
+    fs.mkdirSync(dataDir, { recursive: true });
+
+    // Build a legacy version 1 file from a real account so sign-in can be checked after the reset.
+    const seedFile = path.join(dir, 'seed-accounts.json');
+    const seed = new AccountStore({ filePath: seedFile });
+    const created = seed.register('Path Pilot', 'path-pass-1', career());
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const seedSaved = JSON.parse(fs.readFileSync(seedFile, 'utf8')) as {
+      accounts: Record<string, { name: string; salt: string; hash: string; createdAt: number; updatedAt: number }>;
+    };
+    const raw = JSON.stringify({
+      version: 1,
+      accounts: {
+        'path pilot': {
+          ...seedSaved.accounts['path pilot'],
+          career: career({ matches: 9, wins: 8, kills: 99, deaths: 1, assists: 2, captures: 3, medals: 4, xp: 12345, winStreak: 5 }),
+        },
+      },
+    });
+    fs.writeFileSync(accountFile, raw, 'utf8');
+
+    const previousAccountEnv = process.env.ACCOUNT_FILE;
+    const previousCloudEnv = process.env.CLOUD_SAVE_FILE;
+    process.env.ACCOUNT_FILE = accountFile;
+    process.env.CLOUD_SAVE_FILE = cloudFile;
+    let server: ServerHandle | undefined;
+    try {
+      server = await startServer(0, '127.0.0.1');
+      const backup = `${accountFile}.pre-server-verified.bak`;
+      expect(fs.readFileSync(backup, 'utf8')).toBe(raw);
+
+      // The public leaderboard endpoint serves the migrated, zeroed career.
+      const res = await fetch(`http://127.0.0.1:${server.port}/api/leaderboard`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        ok: boolean;
+        entries: { rank: number; name: string; level: number; rankName: string; xp: number; wins: number; kills: number; matches: number }[];
+      };
+      expect(body.ok).toBe(true);
+      expect(body.entries).toHaveLength(1);
+      expect(body.entries[0]).toMatchObject({ rank: 1, name: 'Path Pilot', level: 1, rankName: 'Recruit', xp: 0, wins: 0, kills: 0, matches: 0 });
+
+      const saved = JSON.parse(fs.readFileSync(accountFile, 'utf8')) as {
+        version: number;
+        accounts: Record<string, { career: AccountCareer }>;
+      };
+      expect(saved.version).toBe(2);
+      expect(saved.accounts['path pilot'].career).toEqual(career());
+
+      // The old passphrase still signs in and shows the zeroed career.
+      const client = await TestClient.connect(`ws://127.0.0.1:${server.port}/ws`, 'Path Pilot 2');
+      try {
+        client.send({ type: 'accountLogin', requestId: 'path-login', name: 'Path Pilot', passphrase: 'path-pass-1' });
+        const login = await client.account('path-login');
+        expect(login.ok).toBe(true);
+        expect(login.account?.career).toMatchObject({ xp: 0, wins: 0, kills: 0, matches: 0, winStreak: 0 });
+      } finally {
+        await client.close();
+      }
+    } finally {
+      if (server) await server.close();
+      if (previousAccountEnv === undefined) delete process.env.ACCOUNT_FILE;
+      else process.env.ACCOUNT_FILE = previousAccountEnv;
+      if (previousCloudEnv === undefined) delete process.env.CLOUD_SAVE_FILE;
+      else process.env.CLOUD_SAVE_FILE = previousCloudEnv;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });
 
 describe('accounts and leaderboard over WebSocket and HTTP', () => {
