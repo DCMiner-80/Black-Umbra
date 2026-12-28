@@ -10,7 +10,7 @@ import {
   Volume2,
   WifiOff,
 } from 'lucide-react';
-import type { GameSettings, Team, VoicePresence } from '../../shared/types';
+import { DEFAULT_KEYBINDS, type GameSettings, type Team, type VoicePresence } from '../../shared/types';
 import { VoiceClient, type PeerStatus, type VoiceState } from './VoiceClient';
 import type { VoiceSignalBus } from './signalBus';
 import '../styles/voice.css';
@@ -28,6 +28,8 @@ export interface VoicePanelProps {
   selfId: string;
   members: VoicePanelMember[];
   settings: GameSettings;
+  /** Player ids muted locally by this user. Their remote audio gain is set to zero. */
+  mutedIds?: string[];
   remotePresence: Record<string, VoicePresence>;
   sendSignal: (to: string, data: unknown) => void;
   sendPresence: (muted: boolean, speaking: boolean) => void;
@@ -52,6 +54,7 @@ interface MemberStatus {
 }
 
 const FALLBACK_COLOR = '#62e8ff';
+const EMPTY_MUTED_IDS: string[] = [];
 
 function isEmbeddedFrame(): boolean {
   try {
@@ -75,6 +78,17 @@ function initialOf(name: string): string {
   return trimmed.charAt(0).toUpperCase();
 }
 
+function pttKeyLabel(code: string): string {
+  if (code.startsWith('Key')) return code.slice(3).toUpperCase();
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'SHIFT';
+  if (code === 'Space') return 'SPACE';
+  if (code === 'Tab') return 'TAB';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'CTRL';
+  if (code === 'AltLeft' || code === 'AltRight') return 'ALT';
+  return code.replace(/(Left|Right)$/, '').toUpperCase();
+}
+
 function peerKeyOf(members: VoicePanelMember[], selfId: string): string {
   const ids = new Set<string>();
   for (const member of members) {
@@ -89,6 +103,7 @@ export function VoicePanel({
   selfId,
   members,
   settings,
+  mutedIds = EMPTY_MUTED_IDS,
   remotePresence,
   sendSignal,
   sendPresence,
@@ -115,10 +130,12 @@ export function VoicePanel({
   const sendPresenceRef = useRef(sendPresence);
   const settingsRef = useRef(settings);
   const membersRef = useRef(members);
+  const mutedIdsRef = useRef(mutedIds);
   sendSignalRef.current = sendSignal;
   sendPresenceRef.current = sendPresence;
   settingsRef.current = settings;
   membersRef.current = members;
+  mutedIdsRef.current = mutedIds;
 
   // Build the authoritative client for this connection id / signal bus.
   useEffect(() => {
@@ -142,6 +159,8 @@ export function VoicePanel({
     autoTriedRef.current = false;
     client.setSettingEnabled(settingsRef.current.voiceEnabled);
     client.setPushToTalk(settingsRef.current.pushToTalk);
+    client.setPushToTalkKey(settingsRef.current.keybinds?.voice ?? DEFAULT_KEYBINDS.voice);
+    client.setMutedPeers(mutedIdsRef.current);
     client.setGain(settingsRef.current.micGain);
     client.setOutputVolume(settingsRef.current.voiceVolume);
 
@@ -176,18 +195,25 @@ export function VoicePanel({
   }, [peerKey]);
 
   // Live audio settings and voice enable/disable switch.
+  const pttKey = settings.keybinds?.voice ?? DEFAULT_KEYBINDS.voice;
   useEffect(() => {
     const client = clientRef.current;
     if (!client) return;
     client.setSettingEnabled(settings.voiceEnabled);
     client.setPushToTalk(settings.pushToTalk);
+    client.setPushToTalkKey(pttKey);
     client.setGain(settings.micGain);
     client.setOutputVolume(settings.voiceVolume);
     if (!settings.voiceEnabled) {
       setMuted(false);
       setSpeaking(false);
     }
-  }, [settings.voiceEnabled, settings.pushToTalk, settings.micGain, settings.voiceVolume]);
+  }, [settings.voiceEnabled, settings.pushToTalk, settings.micGain, settings.voiceVolume, pttKey]);
+
+  // Apply local per-player mute changes to remote audio gains live.
+  useEffect(() => {
+    clientRef.current?.setMutedPeers(mutedIds);
+  }, [mutedIds]);
 
   // Keep voice on when the panel remounts (lobby to match, match to lobby).
   useEffect(() => {
@@ -216,6 +242,7 @@ export function VoicePanel({
 
   const voiceOff = !settings.voiceEnabled || state === 'disabled';
   const voiceLive = state === 'active' && settings.voiceEnabled;
+  const pttLabel = pttKeyLabel(pttKey);
 
   const statusFor = (member: VoicePanelMember): MemberStatus => {
     const isSelf = member.id === selfId;
@@ -239,7 +266,7 @@ export function VoicePanel({
         return { label: 'Muted', kind: 'muted', speaking: false, muted: true, offline: false, error: false };
       }
       return {
-        label: settings.pushToTalk ? 'Hold V to talk' : 'Listening',
+        label: settings.pushToTalk ? `Hold ${pttLabel} to talk` : 'Listening',
         kind: 'listening',
         speaking: false,
         muted: false,
@@ -250,6 +277,9 @@ export function VoicePanel({
 
     if (member.connected === false) {
       return { label: 'Offline', kind: 'offline', speaking: false, muted: false, offline: true, error: false };
+    }
+    if (mutedIds.includes(member.id)) {
+      return { label: 'Muted by you', kind: 'muted', speaking: false, muted: true, offline: false, error: false };
     }
 
     const presence = remotePresence[member.id];
@@ -460,7 +490,7 @@ export function VoicePanel({
 
           {voiceLive && settings.pushToTalk ? (
             <span className={`voice-ptt-mini${speaking && !muted ? ' is-on' : ''}`}>
-              <kbd>V</kbd>
+              <kbd>{pttLabel}</kbd>
               {speaking && !muted ? 'TALKING' : 'TALK'}
             </span>
           ) : null}
@@ -629,7 +659,7 @@ export function VoicePanel({
         <div className="voice-foot">
           {settings.pushToTalk ? (
             <span className={`voice-ptt${speaking && !muted ? ' is-on' : ''}`}>
-              <kbd>V</kbd>
+              <kbd>{pttLabel}</kbd>
               <span>{speaking && !muted ? 'ON AIR' : 'HOLD TO TALK'}</span>
             </span>
           ) : (

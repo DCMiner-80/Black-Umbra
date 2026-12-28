@@ -16,24 +16,82 @@ import { emblemSvg } from '../app/emblemArt';
 const HUD_TEAM_COLORS: Record<Team, string> = { alpha: '#8db4c4', bravo: '#d9915c' };
 const HUD_INFECTION_COLORS: Record<Team, string> = { alpha: '#c9b486', bravo: '#b47b93' };
 const HUD_WEAPON_ACCENT = '#d6b37a';
-const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
-const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STILL</kbd>+<kbd>MOUSE</kbd> AIM MISSILES <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>RMB</kbd> M.O.A.B. ∞ <kbd>E</kbd> EXIT';
-const TANK_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> DRIVE <kbd>A</kbd><kbd>D</kbd> TURN HULL <kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> 120MM CANNON <kbd>SPACE</kbd> OVERDRIVE <kbd>E</kbd> EXIT';
-const GUNSHIP_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THRUST <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> YAW <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> 30MM + ROCKETS <kbd>E</kbd> EXIT';
-const GOLIATH_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> HEAVY CANNON <kbd>E</kbd> EXIT';
-const PROWLER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> PULSE REPEATERS <kbd>E</kbd> EXIT';
-const VEHICLE_HINT_HTML: Record<VehicleKind, string> = {
-  raider: RAIDER_HINT_HTML,
-  skybike: SKYBIKE_HINT_HTML,
-  goliath: GOLIATH_HINT_HTML,
-  prowler: PROWLER_HINT_HTML,
-  tank: TANK_HINT_HTML,
-  gunship: GUNSHIP_HINT_HTML,
+export interface HudKeyLabels {
+  forward: string;
+  backward: string;
+  left: string;
+  right: string;
+  jump: string;
+  crouch: string;
+  sprint: string;
+  reload: string;
+  melee: string;
+  interact: string;
+  shield: string;
+  drop: string;
+  frag: string;
+  plasma: string;
+  scoreboard: string;
+}
+
+const DEFAULT_KEY_LABELS: HudKeyLabels = {
+  forward: 'W',
+  backward: 'S',
+  left: 'A',
+  right: 'D',
+  jump: 'SPACE',
+  crouch: 'C',
+  sprint: 'SHIFT',
+  reload: 'R',
+  melee: 'F',
+  interact: 'E',
+  shield: 'X',
+  drop: 'Z',
+  frag: 'Q',
+  plasma: 'G',
+  scoreboard: 'TAB',
 };
 
-/** Per-vehicle control hint shown in the vehicle panel. */
-function vehicleHintHtml(kind: VehicleKind): string {
-  return VEHICLE_HINT_HTML[kind] ?? RAIDER_HINT_HTML;
+const KEY_HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+function escKey(value: string): string {
+  return String(value).replace(/[&<>"']/g, (c) => KEY_HTML_ESCAPES[c] ?? c);
+}
+
+function keyKbd(value: string): string {
+  return `<kbd>${escKey(value)}</kbd>`;
+}
+
+/** Per-vehicle control hint shown in the vehicle panel, built from current keybinds. */
+function vehicleHintHtml(kind: VehicleKind, labels: HudKeyLabels = DEFAULT_KEY_LABELS): string {
+  const ws = `${keyKbd(labels.forward)}${keyKbd(labels.backward)}`;
+  const ad = `${keyKbd(labels.left)}${keyKbd(labels.right)}`;
+  const exit = `${keyKbd(labels.interact)} EXIT`;
+  switch (kind) {
+    case 'skybike':
+      return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STILL</kbd>+<kbd>MOUSE</kbd> AIM MISSILES ${keyKbd(labels.jump)} ASCEND ${keyKbd(labels.crouch)} DESCEND ${keyKbd(labels.sprint)} BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>RMB</kbd> M.O.A.B. ∞ ${exit}`;
+    case 'tank':
+      return `${ws} DRIVE ${ad} TURN HULL <kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> 120MM CANNON ${keyKbd(labels.jump)} OVERDRIVE ${exit}`;
+    case 'gunship':
+      return `${ws} THRUST ${ad} / <kbd>MOUSE</kbd> YAW ${keyKbd(labels.jump)} ASCEND ${keyKbd(labels.crouch)} DESCEND ${keyKbd(labels.sprint)} BOOST <kbd>LMB</kbd> 30MM + ROCKETS ${exit}`;
+    case 'goliath':
+      return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET ${keyKbd(labels.jump)} BOOST <kbd>LMB</kbd> HEAVY CANNON ${exit}`;
+    case 'prowler':
+      return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET ${keyKbd(labels.jump)} BOOST <kbd>LMB</kbd> PULSE REPEATERS ${exit}`;
+    case 'raider':
+    default:
+      return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> CANNON ${exit}`;
+  }
+}
+
+function pauseControlsHtml(labels: HudKeyLabels): string {
+  const move = `${escKey(labels.forward)}${escKey(labels.left)}${escKey(labels.backward)}${escKey(labels.right)}`;
+  return `<span><kbd>${move}</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG / SKYBIKE M.O.A.B.</span><span><kbd>${escKey(labels.sprint)}</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>${escKey(labels.reload)}</kbd> RELOAD</span>\n      <span><kbd>${escKey(labels.frag)}</kbd> FRAG</span><span><kbd>${escKey(labels.plasma)}</kbd> PLASMA</span><span><kbd>${escKey(labels.melee)}</kbd> MELEE</span><span><kbd>${escKey(labels.interact)}</kbd> VEHICLE</span>\n      <span><kbd>${escKey(labels.shield)}</kbd> BUBBLE</span><span><kbd>1</kbd>/<kbd>2</kbd> SWAP</span><span><kbd>${escKey(labels.drop)}</kbd> DROP</span><span><kbd>M</kbd> MUTE</span>`;
+}
+
+function controlsHintHtml(labels: HudKeyLabels): string {
+  const move = `${escKey(labels.forward)}${escKey(labels.left)}${escKey(labels.backward)}${escKey(labels.right)}`;
+  return `<span><kbd>${move}</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG / SKYBIKE M.O.A.B.</span><span><kbd>${escKey(labels.sprint)}</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>${escKey(labels.reload)}</kbd> RELOAD</span><span><kbd>${escKey(labels.plasma)}</kbd> PLASMA</span><span><kbd>${escKey(labels.melee)}</kbd> MELEE</span><span><kbd>${escKey(labels.interact)}</kbd> VEHICLE</span><span><kbd>${escKey(labels.shield)}</kbd> BUBBLE</span><span><kbd>${escKey(labels.scoreboard)}</kbd> SCORES</span>`;
 }
 
 /** Precomputed enter prompts so the live HUD path allocates no strings. */
@@ -81,10 +139,29 @@ interface TimedItem {
   faded?: boolean;
 }
 
+export interface HudSafetyMember {
+  id: string;
+  name: string;
+  team: 'alpha' | 'bravo';
+  color: string;
+  emblem: string;
+  isBot: boolean;
+}
+
+export interface HudSafetyState {
+  selfId?: string;
+  hostId?: string;
+  members: HudSafetyMember[];
+  mutedIds: string[];
+}
+
 export interface HudCallbacks {
   onEnterBattle: () => void;
   onResume: () => void;
   onLeave: () => void;
+  onToggleMute?: (id: string) => void;
+  onReportPlayer?: (id: string) => void;
+  onKickPlayer?: (id: string) => void;
 }
 
 export interface HudLiveInfo {
@@ -312,10 +389,31 @@ const HUD_HTML = /* html */ `
       <span><kbd>Q</kbd> FRAG</span><span><kbd>G</kbd> PLASMA</span><span><kbd>F</kbd> MELEE</span><span><kbd>E</kbd> VEHICLE</span>
       <span><kbd>X</kbd> BUBBLE</span><span><kbd>1</kbd>/<kbd>2</kbd> SWAP</span><span><kbd>Z</kbd> DROP</span><span><kbd>M</kbd> MUTE</span>
     </div>
+    <div class="bu-pause-roster" data-ref="pauseRoster"></div>
     <div class="bu-pause-actions">
       <button class="bu-btn primary" data-action="resume">RESUME BATTLE <span>▸</span></button>
       <button class="bu-btn danger" data-action="leave">LEAVE MATCH</button>
     </div>
+  </div>
+</div>
+
+<div class="bu-touch" data-ref="touch" role="group" aria-label="Touch controls">
+  <div class="bu-touch-look" data-touch-look></div>
+  <div class="bu-touch-stick" data-touch-stick><span class="bu-touch-knob"></span></div>
+  <div class="bu-touch-buttons">
+    <button type="button" data-touch="pause" class="bu-touch-pause">PAUSE</button>
+    <button type="button" data-touch="swap">SWAP</button>
+    <button type="button" data-touch="drop">DROP</button>
+    <button type="button" data-touch="melee">MELEE</button>
+    <button type="button" data-touch="zoom">AIM</button>
+    <button type="button" data-touch="fire">FIRE</button>
+    <button type="button" data-touch="jump">JUMP</button>
+    <button type="button" data-touch="crouch">CROUCH</button>
+    <button type="button" data-touch="reload">RELOAD</button>
+    <button type="button" data-touch="interact">USE</button>
+    <button type="button" data-touch="shield">SHIELD</button>
+    <button type="button" data-touch="frag">FRAG</button>
+    <button type="button" data-touch="moab">M.O.A.B.</button>
   </div>
 </div>
 `;
@@ -506,6 +604,8 @@ export class Hud {
   private scoreboardVisible = false;
   private resultsActive = false;
   private reducedMotion = false;
+  private safetyState: HudSafetyState = { members: [], mutedIds: [] };
+  private keyLabels: HudKeyLabels = { ...DEFAULT_KEY_LABELS };
 
   constructor(private container: HTMLElement, callbacks: HudCallbacks) {
     this.callbacks = callbacks;
@@ -525,6 +625,7 @@ export class Hud {
       'fatalMsg', 'briefCode', 'briefMode', 'briefTitle', 'briefDesc', 'briefObjective', 'briefRoster',
       'compassTrack', 'compassBearing', 'devBadge', 'vehiclePrompt',
       'enterVehicleText', 'vehName', 'vehClass', 'vehHintText', 'vehBoostKey',
+      'pauseRoster', 'touch',
     ];
     for (const n of names) this.refs[n] = this.q(n);
     this.teamLabelAlpha = this.root.querySelector('.bu-score.alpha .bu-team-label') as HTMLElement;
@@ -626,6 +727,85 @@ export class Hud {
 
   setPaused(visible: boolean): void {
     this.root.classList.toggle('paused', visible);
+    if (visible) this.renderPauseRoster();
+  }
+
+  /** Updates HUD control text and gear labels when saved keybinds are active. */
+  setKeybinds(labels: Partial<HudKeyLabels>): void {
+    this.keyLabels = { ...DEFAULT_KEY_LABELS, ...labels };
+    const pause = this.root.querySelector('.bu-pause-controls');
+    if (pause) pause.innerHTML = pauseControlsHtml(this.keyLabels);
+    if (this.refs.controlsHint) this.refs.controlsHint.innerHTML = controlsHintHtml(this.keyLabels);
+    const setGearKey = (countEl: HTMLElement | undefined, key: keyof HudKeyLabels): void => {
+      const kbd = countEl?.parentElement?.querySelector('kbd');
+      if (kbd) kbd.textContent = this.keyLabels[key];
+    };
+    setGearKey(this.refs.plasmaCount, 'plasma');
+    setGearKey(this.refs.bubbleCount, 'shield');
+    const vKind = this.topCache.vehicleKind;
+    if (vKind) this.refs.vehHintText.innerHTML = vehicleHintHtml(vKind, this.keyLabels);
+    this.topCache.vehBoostKeyText = '';
+  }
+
+  /** Visibility gate for the touch control layer (coarse pointer devices only). */
+  setTouchControls(visible: boolean): void {
+    this.root.classList.toggle('touch-on', visible);
+  }
+
+  getTouchRoot(): HTMLElement | null {
+    return this.refs.touch ?? null;
+  }
+
+  /** Stores the human roster shown in the pause menu for mute, report and host kick. */
+  setSafetyState(state: HudSafetyState): void {
+    this.safetyState = {
+      selfId: state.selfId,
+      hostId: state.hostId,
+      members: state.members ?? [],
+      mutedIds: state.mutedIds ?? [],
+    };
+    // The roster is only visible while paused. Avoid rebuilding hidden DOM on
+    // every room or mute update; setPaused(true) renders the latest state.
+    if (this.root.classList.contains('paused')) this.renderPauseRoster();
+  }
+
+  private renderPauseRoster(): void {
+    const host = this.refs.pauseRoster;
+    if (!host) return;
+    host.replaceChildren();
+    const selfId = this.safetyState.selfId;
+    const isHost = Boolean(selfId && this.safetyState.hostId && selfId === this.safetyState.hostId);
+    const others = this.safetyState.members.filter((m) => !m.isBot && m.id !== selfId);
+    if (others.length === 0) return;
+    const title = document.createElement('div');
+    title.className = 'bu-pause-roster-title';
+    title.textContent = 'SQUAD CONTROLS';
+    host.appendChild(title);
+    for (const member of others) {
+      const row = document.createElement('div');
+      row.className = 'bu-pause-member';
+      const name = document.createElement('span');
+      name.className = 'bu-pause-member-name';
+      name.textContent = member.name;
+      row.appendChild(name);
+      const addButton = (label: string, cls: string, action: () => void): void => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `bu-pause-member-btn ${cls}`.trim();
+        btn.textContent = label;
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          action();
+        });
+        row.appendChild(btn);
+      };
+      const muted = this.safetyState.mutedIds.includes(member.id);
+      addButton(muted ? 'UNMUTE' : 'MUTE', muted ? 'is-on' : '', () => this.callbacks.onToggleMute?.(member.id));
+      addButton('REPORT', '', () => this.callbacks.onReportPlayer?.(member.id));
+      if (isHost) addButton('KICK', 'danger', () => this.callbacks.onKickPlayer?.(member.id));
+      host.appendChild(row);
+    }
   }
 
   setLocked(locked: boolean): void {
@@ -1524,7 +1704,7 @@ export class Hud {
           c.vehicleKind = vKind;
           this.refs.vehName.textContent = vSpec.name;
           this.refs.vehClass.textContent = vSpec.className;
-          this.refs.vehHintText.innerHTML = vehicleHintHtml(vKind);
+          this.refs.vehHintText.innerHTML = vehicleHintHtml(vKind, this.keyLabels);
           root.classList.toggle('skybike', isAir);
         }
         const turbo = isAir && info.vehicleBoost > 0.15;
@@ -1532,7 +1712,7 @@ export class Hud {
           c.turbo = turbo;
           root.classList.toggle('turbo', turbo);
         }
-        const boostKey = isAir ? (turbo ? 'TURBO' : 'SHIFT') : 'SPACE';
+        const boostKey = isAir ? (turbo ? 'TURBO' : this.keyLabels.sprint) : this.keyLabels.jump;
         if (boostKey !== c.vehBoostKeyText) {
           c.vehBoostKeyText = boostKey;
           this.refs.vehBoostKey.textContent = boostKey;

@@ -253,6 +253,12 @@
   background: rgba(12, 17, 40, 0.72);
 }
 
+.fbtn.is-active {
+  border-color: var(--fg-amber);
+  color: #fff0c8;
+  background: rgba(255, 200, 87, 0.12);
+}
+
 .fbtn-amber {
   color: #1b1204;
   background: linear-gradient(180deg, #ffdc86 0%, #ffb454 58%, #f19a34 100%);
@@ -331,6 +337,92 @@
   width: 148px;
   flex: 0 1 148px;
   min-width: 96px;
+}
+
+/* ---------- Share / import code panel ---------- */
+
+.forge-share-panel {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 250px) minmax(0, 1fr);
+  gap: 12px 16px;
+  align-items: start;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 16px 13px;
+  background: linear-gradient(180deg, rgba(11, 15, 36, 0.98), rgba(7, 10, 25, 0.94));
+  border-bottom: 1px solid var(--fg-line);
+  z-index: 2;
+}
+
+.forge-share-panel-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.forge-share-panel-copy b {
+  font-family: var(--fg-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #f4f8ff;
+}
+
+.forge-share-panel-copy p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--fg-muted);
+}
+
+.forge-share-panel-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.forge-share-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 62px;
+  max-height: 150px;
+  padding: 8px 10px;
+  resize: vertical;
+  border: 1px solid var(--fg-line);
+  border-radius: 7px;
+  background: rgba(5, 8, 22, 0.9);
+  color: #e8f2ff;
+  font-family: 'Consolas', 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.4;
+  outline: none;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.forge-share-input:focus {
+  border-color: rgba(98, 232, 255, 0.6);
+  box-shadow: 0 0 0 3px rgba(98, 232, 255, 0.1);
+}
+
+.forge-share-input::placeholder {
+  color: var(--fg-dim);
+}
+
+.forge-share-error {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ff9d8c;
+}
+
+.forge-share-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
 }
 
 /* ---------- Body layout ---------- */
@@ -1350,10 +1442,17 @@
     flex-wrap: wrap;
     min-height: 0;
     padding: 9px 12px;
+    gap: 8px 10px;
+  }
+
+  .forge-topbar-left {
+    flex: 0 1 auto;
+    min-width: 0;
   }
 
   .forge-name-wrap {
     flex: 1 1 180px;
+    min-width: 0;
     max-width: none;
     order: 3;
     flex-direction: row;
@@ -1367,12 +1466,28 @@
 
   .forge-topbar-actions {
     flex: 1 1 100%;
+    min-width: 0;
     justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .forge-topbar-actions > * {
+    flex-shrink: 1;
   }
 
   .forge-body {
     grid-template-columns: 220px minmax(0, 1fr);
     overflow-y: auto;
+    overflow-x: hidden;
+    min-width: 0;
+  }
+
+  .forge-sidebar,
+  .forge-sidebar > *,
+  .forge-card,
+  .forge-canvas-card,
+  .forge-stage {
+    min-width: 0;
   }
 
   .forge-sidebar--right {
@@ -1385,6 +1500,61 @@
 
   .forge-stage {
     min-height: 540px;
+  }
+}
+
+/* At 1024px and below the three-pane workspace must never force horizontal
+   scrolling. Stack the stage and both panes in one column; the page scrolls
+   vertically only. */
+@media (max-width: 1060px) {
+  .forge-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+
+  .forge-stage {
+    order: -1;
+    flex: 0 0 auto;
+    min-height: 0;
+    width: 100%;
+  }
+
+  .forge-canvas-wrap {
+    flex: 0 0 auto;
+    width: min(100%, 64vh);
+    max-width: 100%;
+    margin: 0 auto;
+    aspect-ratio: 1 / 1;
+  }
+
+  .forge-canvas {
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  .forge-sidebar,
+  .forge-sidebar--left,
+  .forge-sidebar--right {
+    grid-column: auto;
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: 100%;
+    overflow: visible;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .forge-share-panel {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 12px 12px;
   }
 }
 
@@ -1423,6 +1593,10 @@
   }
 
   .forge-sidebar--right {
+    display: flex;
+  }
+
+  .forge-sidebar--left {
     display: flex;
   }
 

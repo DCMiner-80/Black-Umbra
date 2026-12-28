@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { DEFAULT_KEYBINDS } from '../../shared/types';
 import type {
   GameEvent,
   GameMode,
   GameSettings,
   GameSnapshot,
+  KeybindMap,
   MapCollider,
   MapDef,
   PlayerInput,
@@ -78,9 +80,176 @@ import { PostFX, createEnvironmentMap, type PostFXFrame } from './postfx';
 import { resolveRenderProfile } from './pbr/renderQuality';
 import { makeSoftSprite } from './textures';
 
+export interface EngineRoomMember {
+  id: string;
+  name: string;
+  team: 'alpha' | 'bravo';
+  color: string;
+  emblem: string;
+  isBot: boolean;
+}
+
+export interface EngineSafetyState {
+  selfId?: string;
+  hostId?: string;
+  members?: EngineRoomMember[];
+  mutedIds?: string[];
+}
+
 export interface EngineCallbacks {
   onInput: (input: PlayerInput) => void;
   onExit: () => void;
+  onToggleMute?: (id: string) => void;
+  onReportPlayer?: (id: string) => void;
+  onKickPlayer?: (id: string) => void;
+  initialSafety?: EngineSafetyState;
+}
+
+/** Merge saved keybinds with defaults, ignoring empty or oversized entries. */
+export function resolveKeybinds(custom?: Partial<KeybindMap> | null): KeybindMap {
+  const out: KeybindMap = { ...DEFAULT_KEYBINDS };
+  if (!custom || typeof custom !== 'object') return out;
+  for (const key of Object.keys(DEFAULT_KEYBINDS) as (keyof KeybindMap)[]) {
+    const value = custom[key];
+    if (typeof value === 'string' && value.trim().length > 0 && value.length <= 32) out[key] = value;
+  }
+  return out;
+}
+
+/** Builds a physical-code -> canonical-action lookup for the current keybinds. */
+export function buildKeybindLookup(binds: KeybindMap): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  const add = (code: string, canonical: string): void => {
+    if (!code) return;
+    let list = map.get(code);
+    if (!list) {
+      list = [];
+      map.set(code, list);
+    }
+    if (!list.includes(canonical)) list.push(canonical);
+  };
+  add(binds.forward, 'KeyW');
+  add(binds.backward, 'KeyS');
+  add(binds.left, 'KeyA');
+  add(binds.right, 'KeyD');
+  add(binds.jump, 'Space');
+  add(binds.crouch, 'KeyC');
+  add(binds.sprint, 'ShiftLeft');
+  add(binds.reload, 'KeyR');
+  add(binds.melee, 'KeyF');
+  add(binds.interact, 'KeyE');
+  add(binds.shield, 'KeyX');
+  add(binds.drop, 'KeyZ');
+  add(binds.frag, 'KeyQ');
+  add(binds.plasma, 'KeyG');
+  add(binds.scoreboard, 'Tab');
+  // Arrow movement stays as a fallback. Only add the right-Shift alias when
+  // Shift is still the bound zoom/boost key, so a custom bind never leaves
+  // an unintended extra zoom key behind.
+  add('ArrowUp', 'KeyW');
+  add('ArrowDown', 'KeyS');
+  add('ArrowLeft', 'KeyA');
+  add('ArrowRight', 'KeyD');
+  if (binds.sprint === 'ShiftLeft') add('ShiftRight', 'ShiftLeft');
+  return map;
+}
+
+/** Short display label for a physical KeyboardEvent.code value. */
+export function formatKeyLabel(code: string): string {
+  if (!code) return '?';
+  if (code.startsWith('Key') && code.length === 4) return code.slice(3);
+  if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
+  if (code.startsWith('Numpad') && code.length > 6) return code.slice(6).toUpperCase();
+  switch (code) {
+    case 'ShiftLeft':
+    case 'ShiftRight': return 'SHIFT';
+    case 'ControlLeft':
+    case 'ControlRight': return 'CTRL';
+    case 'AltLeft':
+    case 'AltRight': return 'ALT';
+    case 'Space': return 'SPACE';
+    case 'ArrowUp': return 'UP';
+    case 'ArrowDown': return 'DOWN';
+    case 'ArrowLeft': return 'LEFT';
+    case 'ArrowRight': return 'RIGHT';
+    case 'Tab': return 'TAB';
+    case 'Escape': return 'ESC';
+    case 'Enter': return 'ENTER';
+    case 'Backspace': return 'BKSP';
+    case 'Comma': return ',';
+    case 'Period': return '.';
+    case 'Slash': return '/';
+    case 'Semicolon': return ';';
+    case 'Quote': return "'";
+    case 'BracketLeft': return '[';
+    case 'BracketRight': return ']';
+    case 'Backslash': return '\\';
+    case 'Minus': return '-';
+    case 'Equal': return '=';
+    case 'Backquote': return '`';
+    default: return code.toUpperCase().slice(0, 6);
+  }
+}
+
+/** Radial deadzone: returns 0 inside the zone, then rescales the remaining range to 0..1. */
+export function padAxis(value: number, deadzone = 0.18): number {
+  const v = Number.isFinite(value) ? clamp(value, -1, 1) : 0;
+  const a = Math.abs(v);
+  if (a <= deadzone) return 0;
+  const scaled = (a - deadzone) / Math.max(0.0001, 1 - deadzone);
+  return v < 0 ? -scaled : scaled;
+}
+
+function padAxesValue(axes: readonly number[] | undefined | null, index: number): number {
+  return axes && index < axes.length ? axes[index] : 0;
+}
+
+/** Reads a gamepad button as pressed for both digital and analog triggers. */
+export function padButtonPressed(
+  buttons: ReadonlyArray<{ pressed?: boolean; value?: number }> | null | undefined,
+  index: number,
+): boolean {
+  const b = buttons?.[index];
+  if (!b) return false;
+  return Boolean(b.pressed) || (typeof b.value === 'number' && b.value > 0.5);
+}
+
+/**
+ * Pure touch-device gate used by the engine and unit tests.
+ * A coarse primary pointer is required when the browser exposes the media
+ * query. Only old browsers without matchMedia fall back to maxTouchPoints,
+ * so desktop touchscreen laptops do not get the overlay by default.
+ */
+export function resolveTouchEnabled(
+  setting: boolean | undefined,
+  coarse: boolean,
+  maxTouchPoints: number,
+  hasPointerMedia = true,
+): boolean {
+  if (setting === false) return false;
+  if (hasPointerMedia) return coarse;
+  return maxTouchPoints > 0;
+}
+
+export function shouldShowTouchControls(settings: GameSettings): boolean {
+  let coarse = false;
+  let points = 0;
+  let hasPointerMedia = false;
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      hasPointerMedia = true;
+      coarse = window.matchMedia('(pointer: coarse)').matches;
+    }
+  } catch {
+    hasPointerMedia = false;
+    coarse = false;
+  }
+  try {
+    if (typeof navigator !== 'undefined') points = Number(navigator.maxTouchPoints) || 0;
+  } catch {
+    points = 0;
+  }
+  return resolveTouchEnabled(settings.touchControls, coarse, points, hasPointerMedia);
 }
 
 interface PlayerSample {
@@ -407,9 +576,46 @@ export class GameEngine {
   private keys = new Set<string>();
   /** Physical keys currently held, so WASD/arrow aliases release independently. */
   private rawKeys = new Set<string>();
+  /** Resolved keybinds; physical codes map to canonical action codes kept in `keys`. */
+  private keybinds: KeybindMap = { ...DEFAULT_KEYBINDS };
+  private bindMap: Map<string, string[]> = new Map();
   private fireHeld = false;
   private zoomHeld = false;
   private edges: PendingEdges = ZERO_EDGES();
+
+  // Gamepad state (polled once per frame).
+  private pad = {
+    connected: false,
+    forward: 0,
+    strafe: 0,
+    lookX: 0,
+    lookY: 0,
+    fire: false,
+    zoom: false,
+    jump: false,
+    crouch: false,
+    reload: false,
+    prevInteract: false,
+    prevMelee: false,
+    prevEquipment: false,
+    prevGrenade: false,
+    prevScore: false,
+    prevPause: false,
+    prevSwap: false,
+    prevDrop: false,
+  };
+
+  // Touch controls (phones and tablets).
+  private touchRoot: HTMLElement | null = null;
+  private touchStickEl: HTMLElement | null = null;
+  private touchKnobEl: HTMLElement | null = null;
+  private touchStickId: number | null = null;
+  private touchLookId: number | null = null;
+  private touchLookX = 0;
+  private touchLookY = 0;
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private readonly touchButtons = new Map<number, string>();
   private locked = false;
   private fallbackActive = false;
   private hasLockedOnce = false;
@@ -508,6 +714,9 @@ export class GameEngine {
   private onPointerLockBound = () => this.onPointerLockChange();
   private onBlurBound = () => this.onWindowBlur();
   private onResizeBound = () => this.resize();
+  private onTouchDownBound = (e: PointerEvent) => this.onTouchPointerDown(e);
+  private onTouchMoveBound = (e: PointerEvent) => this.onTouchPointerMove(e);
+  private onTouchUpBound = (e: PointerEvent) => this.onTouchPointerUp(e);
 
   constructor(container: HTMLElement, settings: GameSettings, profile: PlayerProfile, callbacks: EngineCallbacks) {
     this.container = container;
@@ -516,6 +725,8 @@ export class GameEngine {
     this.settings = { ...settings, fov: baseFov };
     this.profile = { ...profile };
     this.callbacks = callbacks;
+    this.keybinds = resolveKeybinds(settings.keybinds);
+    this.buildKeybindMap();
     this.camera = new THREE.PerspectiveCamera(baseFov, 16 / 9, 0.07, 720);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
@@ -527,8 +738,31 @@ export class GameEngine {
       onEnterBattle: () => this.enterBattle(),
       onResume: () => this.resumeBattle(),
       onLeave: () => this.leaveMatch(),
+      onToggleMute: (id) => this.callbacks.onToggleMute?.(id),
+      onReportPlayer: (id) => this.callbacks.onReportPlayer?.(id),
+      onKickPlayer: (id) => this.callbacks.onKickPlayer?.(id),
     });
     this.hud.setFpsVisible(settings.showFps);
+    this.hud.setKeybinds({
+      forward: formatKeyLabel(this.keybinds.forward),
+      backward: formatKeyLabel(this.keybinds.backward),
+      left: formatKeyLabel(this.keybinds.left),
+      right: formatKeyLabel(this.keybinds.right),
+      jump: formatKeyLabel(this.keybinds.jump),
+      crouch: formatKeyLabel(this.keybinds.crouch),
+      sprint: formatKeyLabel(this.keybinds.sprint),
+      reload: formatKeyLabel(this.keybinds.reload),
+      melee: formatKeyLabel(this.keybinds.melee),
+      interact: formatKeyLabel(this.keybinds.interact),
+      shield: formatKeyLabel(this.keybinds.shield),
+      drop: formatKeyLabel(this.keybinds.drop),
+      frag: formatKeyLabel(this.keybinds.frag),
+      plasma: formatKeyLabel(this.keybinds.plasma),
+      scoreboard: formatKeyLabel(this.keybinds.scoreboard),
+    });
+    if (callbacks.initialSafety) this.setSafetyState(callbacks.initialSafety);
+    this.hud.setTouchControls(shouldShowTouchControls(settings));
+    this.setupTouchControls();
     this.shieldFx = new ShieldFeedback(container);
     this.fovSpring.snap(baseFov);
 
@@ -604,6 +838,13 @@ export class GameEngine {
     document.addEventListener('visibilitychange', this.onBlurBound);
     window.addEventListener('blur', this.onBlurBound);
     window.addEventListener('resize', this.onResizeBound);
+    if (this.touchRoot) {
+      this.touchRoot.addEventListener('pointerdown', this.onTouchDownBound);
+      this.touchRoot.addEventListener('pointermove', this.onTouchMoveBound);
+      this.touchRoot.addEventListener('pointerup', this.onTouchUpBound);
+      this.touchRoot.addEventListener('pointercancel', this.onTouchUpBound);
+      this.touchRoot.addEventListener('lostpointercapture', this.onTouchUpBound);
+    }
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObs = new ResizeObserver(() => this.resize());
       this.resizeObs.observe(container);
@@ -616,6 +857,16 @@ export class GameEngine {
   // =========================================================================
   // Public API
   // =========================================================================
+
+  /** Update the pause-menu roster used for mute, report and host kick controls. */
+  setSafetyState(state: EngineSafetyState): void {
+    this.hud.setSafetyState({
+      selfId: state.selfId,
+      hostId: state.hostId,
+      members: state.members ?? [],
+      mutedIds: state.mutedIds ?? [],
+    });
+  }
 
   pushSnapshot(snapshot: GameSnapshot): void {
     if (this.disposed || !this.renderer) return;
@@ -693,6 +944,16 @@ export class GameEngine {
     document.removeEventListener('visibilitychange', this.onBlurBound);
     window.removeEventListener('blur', this.onBlurBound);
     window.removeEventListener('resize', this.onResizeBound);
+    if (this.touchRoot) {
+      this.touchRoot.removeEventListener('pointerdown', this.onTouchDownBound);
+      this.touchRoot.removeEventListener('pointermove', this.onTouchMoveBound);
+      this.touchRoot.removeEventListener('pointerup', this.onTouchUpBound);
+      this.touchRoot.removeEventListener('pointercancel', this.onTouchUpBound);
+      this.touchRoot.removeEventListener('lostpointercapture', this.onTouchUpBound);
+      this.touchRoot = null;
+      this.touchStickEl = null;
+      this.touchKnobEl = null;
+    }
     this.resizeObs?.disconnect();
     this.resizeObs = null;
     if (this.renderer && document.pointerLockElement === this.renderer.domElement) {
@@ -1708,6 +1969,33 @@ export class GameEngine {
     this.hud.setPaused(this.paused);
   }
 
+  /** Touch PAUSE button: use the same pause state as Escape/free-cursor mode. */
+  private pauseFromTouch(): void {
+    if (this.ended || this.paused || this.briefingOpen) return;
+    this.suppressPause = false;
+    this.clearInputs();
+    this.sendNeutral();
+    if (this.scoreboardShown) {
+      this.scoreboardShown = false;
+      this.hud.setScoreboardVisible(false);
+    }
+    if (this.locked) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // The explicit paused state below still opens the menu.
+      }
+      this.paused = true;
+      this.hud.setPaused(true);
+      return;
+    }
+    this.fallbackActive = true;
+    this.hasLockedOnce = true;
+    this.paused = true;
+    this.hud.setLocked(true);
+    this.hud.setPaused(true);
+  }
+
   private leaveMatch(): void {
     this.suppressPause = true;
     this.clearInputs();
@@ -1788,6 +2076,8 @@ export class GameEngine {
       this.zoomHeld = false;
       this.vehicleMouseSteer = 0;
       this.edges = ZERO_EDGES();
+      this.clearPadHeld();
+      this.resetTouchState();
       if (this.scoreboardShown) {
         this.scoreboardShown = false;
         this.hud.setScoreboardVisible(false);
@@ -1803,6 +2093,34 @@ export class GameEngine {
     this.zoomHeld = false;
     this.vehicleMouseSteer = 0;
     this.edges = ZERO_EDGES();
+    this.clearPadHeld();
+    this.resetTouchState();
+  }
+
+  /** Drops held gamepad inputs while keeping the pad and its button edges tracked. */
+  private clearPadHeld(): void {
+    this.pad.forward = 0;
+    this.pad.strafe = 0;
+    this.pad.lookX = 0;
+    this.pad.lookY = 0;
+    this.pad.fire = false;
+    this.pad.zoom = false;
+    this.pad.jump = false;
+    this.pad.crouch = false;
+    this.pad.reload = false;
+  }
+
+  private resetPadState(): void {
+    this.pad.connected = false;
+    this.clearPadHeld();
+    this.pad.prevInteract = false;
+    this.pad.prevMelee = false;
+    this.pad.prevEquipment = false;
+    this.pad.prevGrenade = false;
+    this.pad.prevScore = false;
+    this.pad.prevPause = false;
+    this.pad.prevSwap = false;
+    this.pad.prevDrop = false;
   }
 
   private isTypingTarget(e: Event): boolean {
@@ -1821,9 +2139,20 @@ export class GameEngine {
     return code;
   }
 
+  /** Physical key -> canonical action codes (KeyW forward, KeyR reload, ...). */
+  private buildKeybindMap(): void {
+    this.bindMap = buildKeybindLookup(this.keybinds);
+  }
+
+  private canonicalCodes(raw: string): string[] | null {
+    const list = this.bindMap.get(raw);
+    return list && list.length > 0 ? list : null;
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
     if (this.disposed || this.isTypingTarget(e)) return;
-    const code = this.keyAlias(e.code);
+    const raw = e.code;
+    const code = this.keyAlias(raw);
     if (e.metaKey || e.ctrlKey) return;
     if (code === 'Escape') {
       if (this.fallbackActive) {
@@ -1844,7 +2173,9 @@ export class GameEngine {
     if (e.repeat) return;
     const playing = this.snapshot?.phase === 'playing';
     const alive = Boolean(this.local?.alive);
-    if (code === 'Tab') {
+    const canon = this.canonicalCodes(raw);
+    const isScoreboardKey = Boolean(canon && canon.includes('Tab'));
+    if (isScoreboardKey) {
       e.preventDefault();
       if (playing) {
         this.scoreboardShown = true;
@@ -1857,29 +2188,37 @@ export class GameEngine {
       this.hud.setMuted(m);
       return;
     }
-    const handled = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyQ', 'KeyG', 'KeyF', 'KeyE', 'KeyX', 'KeyZ', 'Digit1', 'Digit2', 'ShiftLeft', 'ShiftRight'];
-    if (!handled.includes(code)) return;
+    const handled = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyQ', 'KeyG', 'KeyF', 'KeyE', 'KeyX', 'KeyZ', 'Digit1', 'Digit2', 'ShiftLeft'];
+    const fixed = raw === 'Digit1' || raw === 'Digit2';
+    if (!fixed && !canon && !handled.includes(raw)) return;
     e.preventDefault();
-    this.rawKeys.add(e.code);
-    this.keys.add(code);
+    this.rawKeys.add(raw);
+    if (canon) {
+      for (let i = 0; i < canon.length; i++) this.keys.add(canon[i]);
+    }
     if (!playing || !alive) return;
-    switch (code) {
-      case 'KeyQ': this.edges.grenade = 'frag'; break;
-      case 'KeyG': this.edges.grenade = 'plasma'; break;
-      case 'KeyF': this.edges.melee = true; break;
-      case 'KeyE': this.edges.interact = true; break;
-      case 'KeyX': this.edges.equipment = true; break;
-      case 'KeyZ': this.edges.drop = true; break;
-      case 'Digit1':
-      case 'Digit2': this.edges.swap = true; break;
-      default: break;
+    if (fixed) {
+      this.edges.swap = true;
+      return;
+    }
+    if (!canon) return;
+    for (let i = 0; i < canon.length; i++) {
+      switch (canon[i]) {
+        case 'KeyQ': this.edges.grenade = 'frag'; break;
+        case 'KeyG': this.edges.grenade = 'plasma'; break;
+        case 'KeyF': this.edges.melee = true; break;
+        case 'KeyE': this.edges.interact = true; break;
+        case 'KeyX': this.edges.equipment = true; break;
+        case 'KeyZ': this.edges.drop = true; break;
+        default: break;
+      }
     }
   }
 
   private onKeyUp(e: KeyboardEvent): void {
     const raw = e.code;
-    const code = this.keyAlias(raw);
-    if (code === 'Tab') {
+    const canon = this.canonicalCodes(raw);
+    if (canon && canon.includes('Tab')) {
       if (this.scoreboardShown) {
         this.scoreboardShown = false;
         this.hud.setScoreboardVisible(false);
@@ -1887,14 +2226,19 @@ export class GameEngine {
       return;
     }
     this.rawKeys.delete(raw);
-    let heldByAlias = false;
-    for (const held of this.rawKeys) {
-      if (this.keyAlias(held) === code) {
-        heldByAlias = true;
-        break;
+    if (!canon) return;
+    for (let i = 0; i < canon.length; i++) {
+      const target = canon[i];
+      let stillHeld = false;
+      for (const held of this.rawKeys) {
+        const heldCanon = this.bindMap.get(held);
+        if (heldCanon && heldCanon.includes(target)) {
+          stillHeld = true;
+          break;
+        }
       }
+      if (!stillHeld) this.keys.delete(target);
     }
-    if (!heldByAlias) this.keys.delete(code);
   }
 
   /** True when the local vehicle is still and no throttle key is held, so mouse X aims the turret. */
@@ -1903,7 +2247,9 @@ export class GameEngine {
       veh &&
       Math.abs(veh.speed) < VEHICLE_TURRET_AIM_MAX_SPEED &&
       !this.keys.has('KeyW') &&
-      !this.keys.has('KeyS'),
+      !this.keys.has('KeyS') &&
+      Math.abs(this.touchMoveY) < 0.2 &&
+      Math.abs(this.pad.forward) < 0.2,
     );
   }
 
@@ -1912,9 +2258,16 @@ export class GameEngine {
     if (this.paused || this.briefingOpen) return;
     const canvas = this.renderer?.domElement;
     if (this.locked && (!canvas || document.pointerLockElement !== canvas)) return;
+    this.applyLookDelta(e.movementX || 0, e.movementY || 0);
+  }
+
+  /** Shared look path for mouse, right stick and touch drag. */
+  private applyLookDelta(rawDx: number, rawDy: number): void {
+    if (!this.snapshot || this.ended) return;
     const sens = TUNING_CONFIG.player.sensitivity * this.settings.sensitivity;
-    const dx = clamp(e.movementX || 0, -120, 120);
-    const dy = clamp(e.movementY || 0, -120, 120);
+    const dx = clamp(rawDx, -120, 120);
+    const dy = clamp(rawDy, -120, 120);
+    if (dx === 0 && dy === 0) return;
     const invert = this.settings.invertY ? -1 : 1;
     const driving = Boolean(this.local?.vehicleId);
     if (driving) {
@@ -1946,6 +2299,279 @@ export class GameEngine {
       if (this.localYaw < -Math.PI * 3) this.localYaw += Math.PI * 2;
       // Feed pointer motion into the procedural weapon rig springs.
       this.rig.addLook(dx, dy);
+    }
+  }
+
+  private inputForward(): number {
+    let value = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    value += this.touchMoveY;
+    if (this.pad.connected) value += this.pad.forward;
+    return clamp(value, -1, 1);
+  }
+
+  private inputStrafe(): number {
+    let value = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    value += this.touchMoveX;
+    if (this.pad.connected) value += this.pad.strafe;
+    return clamp(value, -1, 1);
+  }
+
+  /** Polls the first connected gamepad and applies stick look + edge actions. */
+  private pollGamepad(dt: number): void {
+    const enabled = this.settings.gamepadEnabled !== false;
+    if (!enabled || typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function' || this.ended) {
+      if (this.pad.connected) this.resetPadState();
+      return;
+    }
+    let pad: Gamepad | null = null;
+    try {
+      const list = navigator.getGamepads();
+      if (list) {
+        for (let i = 0; i < list.length; i++) {
+          const candidate = list[i];
+          if (candidate && candidate.connected !== false && candidate.buttons && candidate.buttons.length > 0) {
+            pad = candidate;
+            break;
+          }
+        }
+      }
+    } catch {
+      pad = null;
+    }
+    if (!pad) {
+      if (this.pad.connected) this.resetPadState();
+      return;
+    }
+    this.pad.connected = true;
+    const buttons = pad.buttons;
+    const pause = padButtonPressed(buttons, 9);
+    const live = this.inputLive() && !this.paused && !this.briefingOpen && Boolean(this.snapshot);
+    if (!live) {
+      this.clearPadHeld();
+      // Start/A enters from the briefing, resumes from pause, or pauses a live battle.
+      if (pause && !this.pad.prevPause) {
+        if (this.briefingOpen) this.enterBattle();
+        else if (this.paused) this.resumeBattle();
+      }
+      this.pad.prevInteract = padButtonPressed(buttons, 3);
+      this.pad.prevMelee = padButtonPressed(buttons, 5) || padButtonPressed(buttons, 11);
+      this.pad.prevEquipment = padButtonPressed(buttons, 4);
+      this.pad.prevGrenade = padButtonPressed(buttons, 10);
+      this.pad.prevScore = padButtonPressed(buttons, 8);
+      this.pad.prevPause = pause;
+      this.pad.prevSwap = padButtonPressed(buttons, 14);
+      this.pad.prevDrop = padButtonPressed(buttons, 13);
+      return;
+    }
+    const axes = pad.axes;
+    let forward = -padAxis(padAxesValue(axes, 1));
+    let strafe = padAxis(padAxesValue(axes, 0));
+    // D-pad adds digital movement.
+    if (padButtonPressed(buttons, 12)) forward += 1;
+    if (padButtonPressed(buttons, 13)) forward -= 1;
+    if (padButtonPressed(buttons, 14)) strafe -= 1;
+    if (padButtonPressed(buttons, 15)) strafe += 1;
+    this.pad.forward = clamp(forward, -1, 1);
+    this.pad.strafe = clamp(strafe, -1, 1);
+    const lookX = padAxis(padAxesValue(axes, 2));
+    const lookY = padAxis(padAxesValue(axes, 3));
+    this.pad.lookX = lookX;
+    this.pad.lookY = lookY;
+    if (lookX !== 0 || lookY !== 0) {
+      this.applyLookDelta(lookX * 760 * dt, lookY * 520 * dt);
+    }
+    this.pad.fire = padButtonPressed(buttons, 7);
+    this.pad.zoom = padButtonPressed(buttons, 6);
+    this.pad.jump = padButtonPressed(buttons, 0);
+    this.pad.crouch = padButtonPressed(buttons, 1);
+    this.pad.reload = padButtonPressed(buttons, 2);
+    const interact = padButtonPressed(buttons, 3);
+    // RB (5) or R3 (11) melee; D-pad left swaps weapons, D-pad down drops flag/skull.
+    const melee = padButtonPressed(buttons, 5) || padButtonPressed(buttons, 11);
+    const equipment = padButtonPressed(buttons, 4);
+    const grenade = padButtonPressed(buttons, 10);
+    const score = padButtonPressed(buttons, 8);
+    const swap = padButtonPressed(buttons, 14);
+    const drop = padButtonPressed(buttons, 13);
+    const canAct = this.snapshot?.phase === 'playing' && Boolean(this.local?.alive);
+    if (canAct) {
+      if (interact && !this.pad.prevInteract) this.edges.interact = true;
+      if (melee && !this.pad.prevMelee) this.edges.melee = true;
+      if (equipment && !this.pad.prevEquipment) this.edges.equipment = true;
+      if (grenade && !this.pad.prevGrenade) this.edges.grenade = 'frag';
+      if (swap && !this.pad.prevSwap) this.edges.swap = true;
+      if (drop && !this.pad.prevDrop) this.edges.drop = true;
+    }
+    if (score && !this.pad.prevScore) {
+      this.scoreboardShown = !this.scoreboardShown;
+      this.hud.setScoreboardVisible(this.scoreboardShown);
+    }
+    if (pause && !this.pad.prevPause) {
+      if (this.fallbackActive) this.toggleFallbackPause();
+      else if (this.locked) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // Ignore.
+        }
+      }
+    }
+    this.pad.prevInteract = interact;
+    this.pad.prevMelee = melee;
+    this.pad.prevEquipment = equipment;
+    this.pad.prevGrenade = grenade;
+    this.pad.prevScore = score;
+    this.pad.prevPause = pause;
+    this.pad.prevSwap = swap;
+    this.pad.prevDrop = drop;
+  }
+
+  // -------------------------------------------------------------------------
+  // Touch controls
+  // -------------------------------------------------------------------------
+
+  private setupTouchControls(): void {
+    const root = this.hud.getTouchRoot();
+    if (!root) return;
+    this.touchRoot = root;
+    this.touchStickEl = root.querySelector('[data-touch-stick]') as HTMLElement | null;
+    this.touchKnobEl = root.querySelector('.bu-touch-knob') as HTMLElement | null;
+  }
+
+  private resetTouchState(): void {
+    this.touchStickId = null;
+    this.touchLookId = null;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchButtons.clear();
+    if (this.touchKnobEl) this.touchKnobEl.style.transform = 'translate(-50%, -50%)';
+  }
+
+  private onTouchPointerDown(e: PointerEvent): void {
+    if (e.pointerType === 'mouse') return;
+    if (!this.snapshot || this.ended || this.paused || this.briefingOpen) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const actionEl = target.closest('[data-touch]') as HTMLElement | null;
+    if (actionEl) {
+      const action = actionEl.dataset.touch;
+      if (!action) return;
+      this.touchButtons.set(e.pointerId, action);
+      this.applyTouchButton(action, true);
+      try {
+        actionEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic events may not support capture.
+      }
+      return;
+    }
+    const stickEl = target.closest('[data-touch-stick]') as HTMLElement | null;
+    if (stickEl) {
+      this.touchStickId = e.pointerId;
+      this.updateTouchStick(e.clientX, e.clientY);
+      try {
+        stickEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore.
+      }
+      return;
+    }
+    const lookEl = target.closest('[data-touch-look]') as HTMLElement | null;
+    if (lookEl) {
+      this.touchLookId = e.pointerId;
+      this.touchLookX = e.clientX;
+      this.touchLookY = e.clientY;
+      try {
+        lookEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore.
+      }
+    }
+  }
+
+  private onTouchPointerMove(e: PointerEvent): void {
+    if (e.pointerType === 'mouse') return;
+    if (e.pointerId === this.touchStickId) {
+      e.preventDefault();
+      this.updateTouchStick(e.clientX, e.clientY);
+    } else if (e.pointerId === this.touchLookId) {
+      e.preventDefault();
+      const dx = e.clientX - this.touchLookX;
+      const dy = e.clientY - this.touchLookY;
+      this.touchLookX = e.clientX;
+      this.touchLookY = e.clientY;
+      if (!this.paused && !this.briefingOpen) this.applyLookDelta(dx * 1.25, dy * 1.25);
+    }
+  }
+
+  private onTouchPointerUp(e: PointerEvent): void {
+    if (e.pointerType === 'mouse') return;
+    if (e.pointerId === this.touchStickId) {
+      this.touchStickId = null;
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      if (this.touchKnobEl) this.touchKnobEl.style.transform = 'translate(-50%, -50%)';
+    }
+    if (e.pointerId === this.touchLookId) this.touchLookId = null;
+    const action = this.touchButtons.get(e.pointerId);
+    if (action) {
+      this.touchButtons.delete(e.pointerId);
+      this.applyTouchButton(action, false);
+    }
+  }
+
+  private updateTouchStick(clientX: number, clientY: number): void {
+    const stick = this.touchStickEl;
+    if (!stick) return;
+    const rect = stick.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const max = Math.max(24, rect.width * 0.38);
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const len = Math.hypot(dx, dy);
+    if (len > max) {
+      dx = (dx / len) * max;
+      dy = (dy / len) * max;
+    }
+    this.touchMoveX = clamp(dx / max, -1, 1);
+    this.touchMoveY = clamp(-dy / max, -1, 1);
+    if (this.touchKnobEl) this.touchKnobEl.style.transform = `translate(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px))`;
+  }
+
+  private applyTouchButton(action: string, pressed: boolean): void {
+    if (action === 'pause') {
+      if (pressed) this.pauseFromTouch();
+      return;
+    }
+    switch (action) {
+      case 'fire': this.fireHeld = pressed; break;
+      case 'zoom': this.zoomHeld = pressed; break;
+      case 'jump':
+        if (pressed) this.keys.add('Space'); else this.keys.delete('Space');
+        break;
+      case 'crouch':
+        if (pressed) this.keys.add('KeyC'); else this.keys.delete('KeyC');
+        break;
+      case 'reload':
+        if (pressed) this.keys.add('KeyR'); else this.keys.delete('KeyR');
+        break;
+      default: break;
+    }
+    if (!pressed) return;
+    const canAct = this.snapshot?.phase === 'playing' && Boolean(this.local?.alive) && !this.paused && !this.briefingOpen && !this.ended;
+    if (!canAct) return;
+    switch (action) {
+      case 'interact': this.edges.interact = true; break;
+      case 'shield': this.edges.equipment = true; break;
+      case 'frag': this.edges.grenade = 'frag'; break;
+      case 'moab': this.edges.moab = true; break;
+      case 'melee': this.edges.melee = true; break;
+      case 'swap': this.edges.swap = true; break;
+      case 'drop': this.edges.drop = true; break;
+      default: break;
     }
   }
 
@@ -1983,12 +2609,20 @@ export class GameEngine {
     else if (e.button === 1) this.zoomHeld = false;
   }
 
+  /**
+   * The 'sprint' keybind (default Shift) is the zoom / Skybike boost key.
+   * Right Shift is only a fallback when Shift is still the bound key; a
+   * custom bind maps to the same canonical action without leaving Shift active.
+   */
   private isZoomActive(): boolean {
-    return this.zoomHeld || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const shiftDown = this.keys.has('ShiftLeft');
+    const rightShiftFallback = this.keybinds.sprint === 'ShiftLeft' && this.rawKeys.has('ShiftRight');
+    return this.zoomHeld || shiftDown || rightShiftFallback || this.pad.zoom;
   }
 
-  /** Tactical sprint is requested only while moving forward without aiming, firing or reloading. */
+  /** Tactical sprint is requested only while moving forward without aiming, firing, crouching or reloading. */
   private wantsSprint(forward: number): boolean {
+    if (this.pad.fire || this.pad.reload || this.pad.crouch || this.keys.has('KeyC')) return false;
     return forward > 0 && !this.isZoomActive() && !this.fireHeld && !this.keys.has('KeyR') && !this.local?.reloading && this.local?.alive !== false;
   }
 
@@ -2014,8 +2648,8 @@ export class GameEngine {
         melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false, moab: false,
       };
     }
-    const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const forward = this.inputForward();
+    const strafe = this.inputStrafe();
     const drivingInput = Boolean(local?.vehicleId);
     const steer = drivingInput ? clamp(strafe + this.vehicleMouseSteer, -1, 1) : 0;
     const input: PlayerInput = {
@@ -2026,11 +2660,11 @@ export class GameEngine {
       yaw,
       pitch,
       sprint: this.wantsSprint(forward),
-      jump: this.keys.has('Space'),
-      crouch: this.keys.has('KeyC'),
-      fire: this.fireHeld,
+      jump: this.keys.has('Space') || this.pad.jump,
+      crouch: this.keys.has('KeyC') || this.pad.crouch,
+      fire: this.fireHeld || this.pad.fire,
       zoom: this.isZoomActive(),
-      reload: this.keys.has('KeyR'),
+      reload: this.keys.has('KeyR') || this.pad.reload,
       melee: this.edges.melee,
       grenade: this.edges.grenade,
       swap: this.edges.swap,
@@ -2084,6 +2718,7 @@ export class GameEngine {
     const renderer = this.renderer;
     if (!renderer) return;
     const serverNow = this.serverNow();
+    this.pollGamepad(dt);
     const active = this.isActive();
 
     // Decay camera/post-processing feedback impulses once per frame.
@@ -2189,9 +2824,9 @@ export class GameEngine {
   private updatePrediction(dt: number): void {
     const local = this.local;
     if (!local || !local.alive || local.vehicleId || !this.map) return;
-    const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
-    const crouch = this.keys.has('KeyC');
+    const forward = this.inputForward();
+    const strafe = this.inputStrafe();
+    const crouch = this.keys.has('KeyC') || this.pad.crouch;
     const cfg = TUNING_CONFIG.movement;
 
     // Speed modifiers mirror the authoritative server exactly.
@@ -2205,7 +2840,7 @@ export class GameEngine {
     this.moveCmd.strafe = strafe;
     this.moveCmd.yaw = this.localYaw;
     this.moveCmd.sprint = this.wantsSprint(forward);
-    this.moveCmd.jump = this.keys.has('Space');
+    this.moveCmd.jump = this.keys.has('Space') || this.pad.jump;
     this.moveCmd.crouch = crouch;
     this.moveCtx.colliders = this.map.colliders;
     this.moveCtx.halfSize = this.map.halfSize;
@@ -2823,7 +3458,7 @@ export class GameEngine {
     // First person camera + procedural weapon rig.
     const weapon = local.weapon;
     const wdef = WEAPONS[weapon];
-    const crouching = active && (this.keys.has('KeyC') || this.pred.crouching);
+    const crouching = active && (this.keys.has('KeyC') || this.pad.crouch || this.pred.crouching);
     this.crouchAmt += ((crouching ? 1 : 0) - this.crouchAmt) * Math.min(1, dt * 11);
     const moveCfg = TUNING_CONFIG.movement;
     const eye = moveCfg.playerEye - (moveCfg.playerEye - moveCfg.crouchEye) * this.crouchAmt;
@@ -2831,8 +3466,8 @@ export class GameEngine {
     const fz = -Math.cos(this.localYaw);
     const rx = Math.cos(this.localYaw);
     const rz = -Math.sin(this.localYaw);
-    const strafe = active ? (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) : 0;
-    const forward = active ? (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0) : 0;
+    const strafe = active ? this.inputStrafe() : 0;
+    const forward = active ? this.inputForward() : 0;
     const sniperScoped = zoomed && weapon === 'sniper';
 
     let reloadTarget = 0;

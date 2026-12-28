@@ -55,6 +55,7 @@ interface PlayTabProps {
   onQueue: (playlist: PlaylistId) => void;
   onCancelQueue: () => void;
   onGoCustom: () => void;
+  onPractice: () => void;
   onOpenForge: () => void;
   onOpenTheater: () => void;
   onOpenHowTo: () => void;
@@ -71,6 +72,7 @@ export function PlayTab({
   queue,
   onQueue,
   onGoCustom,
+  onPractice,
   onOpenForge,
   onOpenTheater,
   onOpenHowTo,
@@ -130,6 +132,9 @@ export function PlayTab({
             </button>
             <button type="button" className="btn btn-ghost btn-hero" onClick={onGoCustom}>
               <Users size={18} /> CUSTOM GAME
+            </button>
+            <button type="button" className="btn btn-ghost btn-hero" onClick={onPractice} disabled={!connectedReady}>
+              <Crosshair size={18} /> PRACTICE RANGE
             </button>
           </div>
           <div className="hero-note">

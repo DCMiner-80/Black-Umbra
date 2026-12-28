@@ -33,6 +33,7 @@ interface MainMenuProps {
   onQueue: (playlist: PlaylistId) => void;
   onCancelQueue: () => void;
   onCreateRoom: (name: string, settings: RoomSettings) => void;
+  onPractice: () => void;
   onJoinRoom: (args: { roomId?: string; code?: string }) => void;
   onRefreshRooms: () => void;
   onOpenForge: () => void;
@@ -59,6 +60,7 @@ export function MainMenu(props: MainMenuProps) {
     onQueue,
     onCancelQueue,
     onCreateRoom,
+    onPractice,
     onJoinRoom,
     onRefreshRooms,
     onOpenForge,
@@ -149,6 +151,7 @@ export function MainMenu(props: MainMenuProps) {
             onQueue={onQueue}
             onCancelQueue={onCancelQueue}
             onGoCustom={() => onTab('custom')}
+            onPractice={onPractice}
             onOpenForge={onOpenForge}
             onOpenTheater={onOpenTheater}
             onOpenHowTo={onOpenHowTo}
@@ -179,7 +182,7 @@ export function MainMenu(props: MainMenuProps) {
         </div>
         <div className="footer-right">
           <span>
-            <Gamepad2 size={13} /> Desktop · Keyboard + Mouse
+            <Gamepad2 size={13} /> Keyboard + Mouse · Gamepad · Touch
           </span>
           <span className="footer-disclaimer">An original modern tactical arena shooter. Not affiliated with any existing franchise.</span>
         </div>

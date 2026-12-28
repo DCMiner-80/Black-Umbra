@@ -34,6 +34,44 @@ export interface PlayerProfile {
   primaryWeapon?: PickupWeaponId;
 }
 
+export interface KeybindMap {
+  forward: string;
+  backward: string;
+  left: string;
+  right: string;
+  jump: string;
+  crouch: string;
+  sprint: string;
+  reload: string;
+  melee: string;
+  interact: string;
+  shield: string;
+  drop: string;
+  frag: string;
+  plasma: string;
+  voice: string;
+  scoreboard: string;
+}
+
+export const DEFAULT_KEYBINDS: KeybindMap = {
+  forward: 'KeyW',
+  backward: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  jump: 'Space',
+  crouch: 'KeyC',
+  sprint: 'ShiftLeft',
+  reload: 'KeyR',
+  melee: 'KeyF',
+  interact: 'KeyE',
+  shield: 'KeyX',
+  drop: 'KeyZ',
+  frag: 'KeyQ',
+  plasma: 'KeyG',
+  voice: 'KeyV',
+  scoreboard: 'Tab',
+};
+
 export interface GameSettings {
   sensitivity: number;
   fov: number;
@@ -53,6 +91,12 @@ export interface GameSettings {
   developerKey: string;
   /** Developer-only Developer Mode request. Effective only when developerKey verifies server-side. */
   developerMode: boolean;
+  /** Rebindable keyboard controls. Missing entries fall back to DEFAULT_KEYBINDS. */
+  keybinds?: KeybindMap;
+  /** Read a connected gamepad in addition to keyboard and mouse. */
+  gamepadEnabled?: boolean;
+  /** Show on-screen touch controls on phones and tablets. */
+  touchControls?: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -72,6 +116,9 @@ export const DEFAULT_SETTINGS: GameSettings = {
   micGain: 1,
   developerKey: '',
   developerMode: false,
+  keybinds: { ...DEFAULT_KEYBINDS },
+  gamepadEnabled: true,
+  touchControls: true,
 };
 
 // ---------- Maps ----------
@@ -524,7 +571,7 @@ export interface ReplayFrame {
 
 export interface ReplayEvent {
   t: number;
-  type: 'kill' | 'flag' | 'ball' | 'medal' | 'announce';
+  type: 'kill' | 'flag' | 'ball' | 'medal' | 'announce' | 'moab' | 'explosion' | 'vehicle';
   text: string;
   team?: Team | null;
   x?: number;
@@ -564,6 +611,7 @@ export interface MatchPlayerResult {
   name: string;
   team: Team;
   color: string;
+  emblem: string;
   isBot: boolean;
   kills: number;
   deaths: number;
@@ -651,6 +699,8 @@ export interface QueueUpdate {
   mode: GameMode | null;
   humans: number;
   etaSeconds: number | null;
+  /** Number of players in your squad queue group, when queued from a lobby. */
+  squad?: number;
 }
 
 // ---------- Network messages ----------
@@ -662,12 +712,17 @@ export interface ClientHello {
   operator?: OperatorClass;
   primaryWeapon?: PickupWeaponId;
   settings?: Partial<GameSettings>;
+  /** Local career level, used for skill-aware matchmaking. */
+  level?: number;
+  /** Secret token that resumes an active match after a short disconnect. */
+  resumeToken?: string;
 }
 
 export type ClientMessage =
   | ({ type: 'hello' } & ClientHello)
   | { type: 'listRooms' }
   | { type: 'queue'; playlist: PlaylistId }
+  | { type: 'roomQueue'; playlist: PlaylistId }
   | { type: 'cancelQueue' }
   | { type: 'createRoom'; name: string; playlist?: PlaylistId; settings?: Partial<RoomSettings> }
   | { type: 'joinRoom'; roomId?: string; code?: string }
@@ -679,6 +734,9 @@ export type ClientMessage =
   | { type: 'roomAddBot' }
   | { type: 'roomRemoveBot'; playerId: string }
   | { type: 'roomKick'; playerId: string }
+  | { type: 'reportPlayer'; playerId: string; reason: string }
+  | { type: 'cloudSave'; requestId: string; code?: string; data: string }
+  | { type: 'cloudLoad'; requestId: string; code: string }
   | { type: 'roomStart' }
   | { type: 'roomRematch' }
   | { type: 'roomReturn' }
@@ -696,7 +754,7 @@ export interface VoicePresence {
 }
 
 export type ServerMessage =
-  | { type: 'welcome'; id: string; profile: PlayerProfile; serverTime: number }
+  | { type: 'welcome'; id: string; profile: PlayerProfile; serverTime: number; resumeToken?: string; resumed?: boolean }
   | { type: 'rooms'; rooms: RoomSummary[] }
   | { type: 'room'; room: RoomState | null }
   | { type: 'roomList'; rooms: RoomSummary[] }
@@ -710,7 +768,17 @@ export type ServerMessage =
   | { type: 'error'; message: string; code?: string }
   | { type: 'devMode'; unlocked: boolean; enabled: boolean }
   | { type: 'pong'; t: number; serverTime: number }
-  | { type: 'kicked'; reason: string };
+  | { type: 'kicked'; reason: string }
+  | {
+      type: 'cloudResult';
+      requestId: string;
+      ok: boolean;
+      action: 'save' | 'load';
+      code?: string;
+      data?: string;
+      updatedAt?: number;
+      message?: string;
+    };
 
 // ---------- Misc ----------
 

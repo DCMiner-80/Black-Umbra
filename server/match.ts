@@ -754,6 +754,20 @@ export class Match {
     p.brain = p.brain ?? null;
   }
 
+  /** Return a disconnected human to their own body within the resume grace window. */
+  reconnectPlayer(playerId: string): boolean {
+    const p = this.players.get(playerId);
+    if (!p || p.isBot) return false;
+    p.connected = true;
+    p.botControlled = false;
+    p.developerMode = false;
+    p.edgeQueue = [];
+    if (this.phase !== 'ended') p.lastInputAt = this.now;
+    p.input = { ...EMPTY_INPUT, yaw: p.yaw, pitch: p.pitch, seq: p.lastInputSeq };
+    p.brain = null;
+    return true;
+  }
+
   /** Enable or disable Developer Mode. Only human players in this match can be changed. */
   setDeveloperMode(playerId: string, enabled: boolean): boolean {
     const p = this.players.get(playerId);
@@ -1050,6 +1064,31 @@ export class Match {
       self: firstActive,
       players: list,
       pickups: this.pickups.map((pk) => ({ id: pk.id, kind: pk.kind, item: pk.item, x: pk.x, y: pk.y, z: pk.z, available: pk.available, respawnAt: pk.respawnAt })),
+      vehicles: [...this.vehicles.values()].map((v) => ({
+        id: v.id,
+        kind: v.kind,
+        x: v.x,
+        y: v.y,
+        z: v.z,
+        yaw: v.yaw,
+        speed: v.speed,
+        health: v.health,
+        maxHealth: v.maxHealth,
+        driverId: v.driverId,
+        destroyedAt: v.destroyedAt,
+      })),
+      projectiles: this.projectiles.map((pj) => ({
+        kind: pj.kind,
+        x: pj.x,
+        y: pj.y,
+        z: pj.z,
+        vx: pj.vx,
+        vy: pj.vy,
+        vz: pj.vz,
+        team: pj.team,
+        ownerId: pj.ownerId,
+        fuseAt: pj.fuseAt,
+      })),
       ball: this.ball,
       flags: this.flags,
       hill: this.hill,
@@ -2321,6 +2360,14 @@ export class Match {
       dead: false,
     });
     this.pushEvent({ type: 'moab', playerId: p.id, origin });
+    // Launch is a feed announcement; the big blast ring belongs to the detonation.
+    this.recordReplayEvent({
+      type: 'announce',
+      text: `${p.name} released a M.O.A.B.`,
+      team: p.team,
+      x: n1(origin[0]),
+      z: n1(origin[2]),
+    });
     this.pushEvent({
       type: 'announce',
       text: 'M.O.A.B. INBOUND',
@@ -2520,6 +2567,14 @@ export class Match {
       this.syncMoveFromPlayer(driver, true);
     }
     this.pushEvent({ type: 'vehicle', action: 'destroyed', vehicleId: v.id, ...(driver ? { playerId: driver.id } : {}) });
+    const vName = VEHICLE_SPECS[normalizeVehicleKind(v.kind)].name;
+    this.recordReplayEvent({
+      type: 'vehicle',
+      text: driver ? `${driver.name}'s ${vName} was destroyed` : `${vName} was destroyed`,
+      team: driver?.team ?? attacker?.team ?? null,
+      x: n1(v.x),
+      z: n1(v.z),
+    });
     if (driver && driver.alive) {
       this.applyDamage(driver, 50, attacker, { kind: 'vehicle', headshot: false, multiplier: 1 }, now);
     }
@@ -2601,6 +2656,23 @@ export class Match {
         : WEAPONS.rocket.damage;
       const kind: 'rocket' | 'missile' | 'shell' | 'grenade40' | 'moab' = proj.kind;
       this.pushEvent({ type: 'explosion', kind, x: n3(x), y: n3(y), z: n3(z), radius, ownerId: proj.ownerId, team: proj.team });
+      if (kind === 'moab' || kind === 'rocket' || kind === 'shell' || kind === 'grenade40') {
+        const ownerName = this.players.get(proj.ownerId)?.name ?? 'Unknown';
+        const labels: Record<'rocket' | 'missile' | 'shell' | 'grenade40' | 'moab', string> = {
+          moab: 'M.O.A.B. detonated',
+          rocket: 'LAW rocket exploded',
+          shell: '120mm shell exploded',
+          grenade40: '40mm grenade exploded',
+          missile: 'missile exploded',
+        };
+        this.recordReplayEvent({
+          type: kind === 'moab' ? 'moab' : 'explosion',
+          text: `${ownerName}: ${labels[kind]}`,
+          team: proj.team,
+          x: n1(x),
+          z: n1(z),
+        });
+      }
       this.applyBlast(x, y, z, proj.ownerId, proj.team, radius, damage, kind, now, false);
     } else if (proj.kind === 'frag' || proj.kind === 'plasma') {
       const g = GRENADES[proj.kind];
@@ -3675,6 +3747,7 @@ export class Match {
         name: p.name,
         team: finalTeam,
         color: p.color,
+        emblem: p.emblem,
         isBot: p.isBot,
         kills: p.kills,
         deaths: p.deaths,

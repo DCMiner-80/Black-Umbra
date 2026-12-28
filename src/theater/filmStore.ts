@@ -15,10 +15,21 @@ const MAX_BYTES = 3_500_000;
 const MAX_FRAME_PLAYERS = 32;
 const MAX_FRAMES = 6000;
 const MAX_EVENTS = 3000;
+/** Largest imported replay file accepted from disk (5 MB). */
+export const MAX_IMPORT_BYTES = 5_000_000;
 
 const MODES: GameMode[] = ['slayer', 'oddball', 'ctf', 'koth', 'infection'];
 const THEMES: MapTheme[] = ['canyon', 'citadel', 'frost', 'forge', 'desert', 'harbor'];
-const EVENT_TYPES: ReplayEvent['type'][] = ['kill', 'flag', 'ball', 'medal', 'announce'];
+const EVENT_TYPES: ReplayEvent['type'][] = [
+  'kill',
+  'flag',
+  'ball',
+  'medal',
+  'announce',
+  'moab',
+  'explosion',
+  'vehicle',
+];
 const COLLIDER_STYLES: NonNullable<MapCollider['style']>[] = [
   'wall',
   'rock',
@@ -78,7 +89,8 @@ function sanitizePlayerFrame(raw: unknown): ReplayPlayerFrame | null {
 
 function sanitizeEvent(raw: unknown): ReplayEvent | null {
   if (!isRecord(raw)) return null;
-  const type = EVENT_TYPES.includes(raw.type as ReplayEvent['type']) ? (raw.type as ReplayEvent['type']) : 'announce';
+  if (!EVENT_TYPES.includes(raw.type as ReplayEvent['type'])) return null;
+  const type = raw.type as ReplayEvent['type'];
   const event: ReplayEvent = {
     t: Math.max(0, num(raw.t)),
     type,
@@ -339,6 +351,43 @@ export function loadFilms(): ReplayData[] {
   } catch {
     return cloneFilms(memoryFilms);
   }
+}
+
+/** Serializes a validated film as pretty JSON for download or sharing. */
+export function serializeFilm(film: ReplayData): string {
+  const clean = sanitizeReplay(film);
+  if (!clean) throw new Error('Invalid replay data.');
+  return JSON.stringify(clean, null, 2);
+}
+
+export type ImportFilmResult = { ok: true; film: ReplayData } | { ok: false; error: string };
+
+function utf8ByteLength(text: string): number {
+  try {
+    return new TextEncoder().encode(text).length;
+  } catch {
+    return text.length;
+  }
+}
+
+/** Parses and validates an imported film JSON file. Rejects bad, empty or oversized data. */
+export function parseImportedFilm(raw: string): ImportFilmResult {
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return { ok: false, error: 'The replay file is empty.' };
+  }
+  if (utf8ByteLength(raw) > MAX_IMPORT_BYTES) {
+    return { ok: false, error: 'The replay file is larger than 5 MB.' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: 'The file is not valid JSON.' };
+  }
+  const film = sanitizeReplay(parsed);
+  if (!film) return { ok: false, error: 'The file is not a BLACK UMBRA replay.' };
+  if (film.frames.length === 0) return { ok: false, error: 'The replay has no frames to play.' };
+  return { ok: true, film };
 }
 
 /** Saves a replay at the top of the library. Dedupes by id and keeps at most 12 films. */

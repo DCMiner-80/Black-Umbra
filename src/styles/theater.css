@@ -618,6 +618,32 @@
   width: 100%;
 }
 
+.theater-library-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.theater-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.theater-btn--compact {
+  padding: 7px 10px;
+  font-size: 9px;
+}
+
+.theater-replay-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
 /* ---------- Main column ---------- */
 
 .theater-main {
@@ -909,6 +935,23 @@
   height: 9px;
   background: radial-gradient(circle at 35% 35%, #f1e5ff, #c79bff 60%, #6c3fc4);
   box-shadow: 0 0 7px rgba(199, 155, 255, 0.8);
+}
+
+.theater-legend .theater-legend-moab {
+  width: 10px;
+  height: 10px;
+  background: radial-gradient(circle, #fff8dc 0%, #ffd166 55%, #b9791f 100%);
+  box-shadow: 0 0 8px rgba(255, 209, 102, 0.95), 0 0 16px rgba(255, 180, 84, 0.45);
+}
+
+.theater-legend .theater-legend-vehicle {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: rgba(255, 180, 84, 0.24);
+  border: 1px solid #ffb454;
+  transform: rotate(45deg);
+  box-shadow: 0 0 6px rgba(255, 180, 84, 0.6);
 }
 
 .theater-grid-chip {
@@ -1236,6 +1279,28 @@
 
 .theater-marker--announce {
   --ev-color: #8ea9b8;
+}
+
+.theater-marker--moab {
+  --ev-color: #ffd166;
+}
+
+.theater-marker--moab::before {
+  width: 5px;
+  background: linear-gradient(180deg, #fff8dc, #ffd166 55%, #ff9f43);
+  box-shadow: 0 0 9px rgba(255, 209, 102, 0.9);
+}
+
+.theater-marker--explosion {
+  --ev-color: #ff9f43;
+}
+
+.theater-marker--explosion::before {
+  background: linear-gradient(180deg, #ffe0b0, #ff9f43);
+}
+
+.theater-marker--vehicle {
+  --ev-color: #ffb454;
 }
 
 .theater-transport {
@@ -1665,6 +1730,76 @@
   line-height: 1.3;
   letter-spacing: 0.015em;
   overflow-wrap: anywhere;
+}
+
+.theater-feed-kind {
+  color: var(--ev-color);
+  font-family: var(--t-display);
+  font-size: 8px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.theater-file-input {
+  position: fixed;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.theater-toast {
+  position: fixed;
+  top: 82px;
+  right: 22px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 9px 11px;
+  border: 1px solid rgba(98, 232, 255, 0.42);
+  border-radius: 9px;
+  background: rgba(5, 12, 19, 0.94);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  color: #dff6ff;
+  font-size: 12.5px;
+  font-weight: 600;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.theater-toast > svg {
+  flex: 0 0 auto;
+  color: #62e8ff;
+}
+
+.theater-toast--error {
+  border-color: rgba(255, 107, 107, 0.5);
+  color: #ffd7d7;
+}
+
+.theater-toast--error > svg {
+  color: #ff8a8a;
+}
+
+.theater-toast-close {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+}
+
+.theater-toast-close:hover {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 /* ---------- Confirm dialog ---------- */

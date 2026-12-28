@@ -1,12 +1,14 @@
-import { useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   Check,
   CircleDot,
+  Copy,
   Crosshair,
   Crown,
   Flag,
   Gamepad2,
   Keyboard,
+  KeyRound,
   Mic,
   Monitor,
   RotateCcw,
@@ -14,11 +16,12 @@ import {
   Shuffle,
   SlidersHorizontal,
   Trophy,
+  Upload,
   Volume2,
   Zap,
 } from 'lucide-react';
-import type { GameSettings, OperatorClass, PickupWeaponId, PlayerProfile, Quality, QueueUpdate } from '../../shared/types';
-import { DEFAULT_SETTINGS } from '../../shared/types';
+import type { GameSettings, KeybindMap, OperatorClass, PickupWeaponId, PlayerProfile, Quality, QueueUpdate } from '../../shared/types';
+import { DEFAULT_KEYBINDS, DEFAULT_SETTINGS } from '../../shared/types';
 import { TUNING_CONFIG } from '../../shared/tuning';
 import {
   ARMOR_COLORS,
@@ -33,7 +36,8 @@ import {
 import type { CareerData, Progress } from './progression';
 import { getProgress } from './progression';
 import { EMBLEM_NAMES, emblemSvg } from './emblemArt';
-import { EmblemBadge, Modal, ModeGlyph, RangeField, Toggle, formatClock } from './ui';
+import { normalizeCloudCode } from './backup';
+import { EmblemBadge, Modal, ModeGlyph, RangeField, Toggle, copyText, formatClock } from './ui';
 
 // ---------- Profile editor ----------
 
@@ -235,20 +239,197 @@ const QUALITY_OPTIONS: { id: Quality; label: string }[] = [
   { id: 'high', label: 'High' },
 ];
 
+const KEYBIND_ROWS: { key: keyof KeybindMap; label: string }[] = [
+  { key: 'forward', label: 'Move Forward' },
+  { key: 'backward', label: 'Move Back' },
+  { key: 'left', label: 'Move Left' },
+  { key: 'right', label: 'Move Right' },
+  { key: 'jump', label: 'Jump / Ascend' },
+  { key: 'crouch', label: 'Crouch / Slide / Descend' },
+  { key: 'sprint', label: 'Zoom / Skybike Boost' },
+  { key: 'reload', label: 'Reload' },
+  { key: 'melee', label: 'Melee Strike' },
+  { key: 'interact', label: 'Enter / Exit Vehicle' },
+  { key: 'shield', label: 'Bubble Shield' },
+  { key: 'drop', label: 'Drop Flag / Skull' },
+  { key: 'frag', label: 'Frag Grenade' },
+  { key: 'plasma', label: 'Plasma Grenade' },
+  { key: 'voice', label: 'Push-to-Talk' },
+  { key: 'scoreboard', label: 'Scoreboard' },
+];
+
+function keybindProblem(action: keyof KeybindMap, code: string, binds: KeybindMap): string | null {
+  if (/^(Control|Alt|Meta)(Left|Right)?$/.test(code) || code === 'Escape') {
+    return 'Control, Alt, Meta and Escape cannot be bound to an action.';
+  }
+  if (code === 'KeyM') return 'M is reserved for game audio mute.';
+  if (code === 'Digit1' || code === 'Digit2') return '1 and 2 are reserved for swapping weapons.';
+  if (code === 'Tab' && action !== 'scoreboard') return 'Tab is reserved for the scoreboard.';
+  const owner = KEYBIND_ROWS.find((row) => row.key !== action && binds[row.key] === code);
+  if (owner) return `That key is already used by "${owner.label}". Pick another key or rebind that action first.`;
+  return null;
+}
+
+function keyLabel(code: string): string {
+  if (!code) return '—';
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return `NUM ${code.slice(6)}`;
+  switch (code) {
+    case 'ShiftLeft':
+    case 'ShiftRight':
+      return 'SHIFT';
+    case 'ControlLeft':
+    case 'ControlRight':
+      return 'CTRL';
+    case 'AltLeft':
+    case 'AltRight':
+      return 'ALT';
+    case 'Space':
+      return 'SPACE';
+    case 'Tab':
+      return 'TAB';
+    case 'Backquote':
+      return '`';
+    case 'Minus':
+      return '-';
+    case 'Equal':
+      return '=';
+    case 'BracketLeft':
+      return '[';
+    case 'BracketRight':
+      return ']';
+    case 'Backslash':
+      return '\\';
+    case 'Semicolon':
+      return ';';
+    case 'Quote':
+      return "'";
+    case 'Comma':
+      return ',';
+    case 'Period':
+      return '.';
+    case 'Slash':
+      return '/';
+    default:
+      return code.replace(/(Left|Right)$/, '').toUpperCase();
+  }
+}
+
 export function SettingsModal({
   settings,
   devStatus,
   onChange,
   onClose,
+  onExportBackup,
+  onImportBackup,
+  cloudCode,
+  onCloudSave,
+  onCloudLoad,
 }: {
   settings: GameSettings;
   devStatus: { unlocked: boolean; enabled: boolean; attempted: boolean };
   onChange: (next: GameSettings) => void;
   onClose: () => void;
+  onExportBackup?: () => string;
+  onImportBackup?: (code: string) => { ok: boolean; message: string };
+  cloudCode?: string;
+  onCloudSave?: () => Promise<{ ok: boolean; code?: string; message?: string }>;
+  onCloudLoad?: (code: string) => Promise<{ ok: boolean; message?: string }>;
 }) {
   const set = <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => {
     onChange({ ...settings, [key]: value });
   };
+  const [listening, setListening] = useState<keyof KeybindMap | null>(null);
+  const [bindError, setBindError] = useState('');
+  const [backupCode, setBackupCode] = useState('');
+  const [importCode, setImportCode] = useState('');
+  const [backupMessage, setBackupMessage] = useState('');
+  const [cloudCodeInput, setCloudCodeInput] = useState('');
+  const [cloudBusy, setCloudBusy] = useState<'save' | 'load' | null>(null);
+  const [cloudMessage, setCloudMessage] = useState('');
+  const binds: KeybindMap = { ...DEFAULT_KEYBINDS, ...(settings.keybinds ?? {}) };
+
+  useEffect(() => {
+    if (!listening) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (e.code === 'Escape') {
+        setListening(null);
+        setBindError('');
+        return;
+      }
+      if (!e.code || !/^[A-Za-z0-9]{1,32}$/.test(e.code)) return;
+      const current: KeybindMap = { ...DEFAULT_KEYBINDS, ...(settings.keybinds ?? {}) };
+      const problem = keybindProblem(listening, e.code, current);
+      if (problem) {
+        setBindError(problem);
+        return;
+      }
+      onChange({ ...settings, keybinds: { ...current, [listening]: e.code } });
+      setListening(null);
+      setBindError('');
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [listening, settings, onChange]);
+
+  const exportBackup = () => {
+    if (!onExportBackup) return;
+    try {
+      const code = onExportBackup();
+      setBackupCode(code);
+      setBackupMessage('Backup code ready. Copy it to a safe place.');
+      void copyText(code);
+    } catch {
+      setBackupMessage('Could not create a backup code.');
+    }
+  };
+
+  const importBackup = () => {
+    if (!onImportBackup) return;
+    const result = onImportBackup(importCode);
+    setBackupMessage(result.message);
+    if (result.ok) setImportCode('');
+  };
+
+  const saveCloud = async () => {
+    if (!onCloudSave || cloudBusy) return;
+    setCloudBusy('save');
+    setCloudMessage('');
+    try {
+      const result = await onCloudSave();
+      if (result.code) setCloudCodeInput(normalizeCloudCode(result.code));
+      setCloudMessage(result.message || (result.ok ? 'Progress saved to the cloud.' : 'Cloud save failed. Try again.'));
+    } catch {
+      setCloudMessage('Cloud save failed. Check your connection and try again.');
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const loadCloud = async () => {
+    if (!onCloudLoad || cloudBusy) return;
+    const code = normalizeCloudCode(cloudCodeInput);
+    if (!code) {
+      setCloudMessage('Enter your cloud recovery code.');
+      return;
+    }
+    setCloudCodeInput(code);
+    setCloudBusy('load');
+    setCloudMessage('');
+    try {
+      const result = await onCloudLoad(code);
+      setCloudMessage(result.message || (result.ok ? 'Cloud save loaded.' : 'Cloud save not found. Check the recovery code.'));
+    } catch {
+      setCloudMessage('Cloud load failed. Check your connection and try again.');
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const hasDevKey = settings.developerKey.trim().length > 0;
   const devStatusText = devStatus.unlocked && devStatus.enabled
@@ -391,7 +572,7 @@ export function SettingsModal({
               checked={settings.pushToTalk}
               onChange={(v) => set('pushToTalk', v)}
               label="Push-to-Talk"
-              hint="Hold V to transmit while Push-to-Talk is on. When off, voice chat uses an open mic."
+              hint="Hold V to transmit while Push-to-Talk is on. When off, voice chat uses an open mic. Rebind it in Controls."
             />
             <RangeField
               label="Microphone Gain"
@@ -434,6 +615,185 @@ export function SettingsModal({
               label="Subtitles & Callouts"
               hint="Show text descriptions for voice callouts and battle audio."
             />
+          </div>
+        </section>
+
+        <section className="settings-section settings-section--wide">
+          <h3>
+            <Keyboard size={17} /> Controls
+          </h3>
+          <div className="settings-fields">
+            <div className="keybind-controls-head">
+              <Toggle
+                checked={settings.gamepadEnabled !== false}
+                onChange={(v) => set('gamepadEnabled', v)}
+                label="Gamepad Support"
+                hint="Use a connected controller for movement, look, fire, jump, crouch and vehicle controls."
+              />
+            </div>
+            <Toggle
+              checked={settings.touchControls !== false}
+              onChange={(v) => set('touchControls', v)}
+              label="Touch Controls"
+              hint="Show touch sticks and buttons on phones and tablets."
+            />
+            <div className="keybind-head">
+              <span className="field-label">Key Binds</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setListening(null);
+                  setBindError('');
+                  set('keybinds', { ...DEFAULT_KEYBINDS });
+                }}
+              >
+                <RotateCcw size={14} /> Reset Keys
+              </button>
+            </div>
+            {listening ? <p className="settings-note keybind-listening">Press a key for "{KEYBIND_ROWS.find((row) => row.key === listening)?.label}"… Esc cancels.</p> : null}
+            {bindError ? <p className="settings-note keybind-error" style={{ color: '#ff8a7a', margin: 0 }} role="alert">{bindError}</p> : null}
+            <div className="keybind-grid">
+              {KEYBIND_ROWS.map((row) => {
+                const active = listening === row.key;
+                return (
+                  <div className={`keybind-row${active ? ' is-listening' : ''}`} key={row.key}>
+                    <span>{row.label}</span>
+                    <button
+                      type="button"
+                      className="keybind-btn"
+                      aria-label={`Rebind ${row.label}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setBindError('');
+                        setListening(active ? null : row.key);
+                      }}
+                    >
+                      <KeyRound size={13} /> {active ? 'PRESS KEY…' : keyLabel(binds[row.key])}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        <section className="settings-section settings-section--wide">
+          <h3>
+            <Upload size={17} /> Backup &amp; Restore
+          </h3>
+          <div className="settings-fields backup-panel">
+            <p className="settings-note">
+              Save your operator profile, career XP, settings and Forge maps in one backup code. Developer keys are never included. Theater films are not included.
+            </p>
+            <div className="backup-actions">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={exportBackup} disabled={!onExportBackup}>
+                <Copy size={14} /> Export Backup Code
+              </button>
+              {backupCode ? (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void copyText(backupCode)}>
+                  <Copy size={14} /> Copy Code
+                </button>
+              ) : null}
+            </div>
+            <textarea
+              className="text-input backup-code"
+              value={backupCode}
+              readOnly
+              placeholder="Exported backup code appears here."
+              aria-label="Exported backup code"
+              rows={3}
+            />
+            <label className="field">
+              <span className="field-label">Import Backup Code</span>
+              <textarea
+                className="text-input backup-code"
+                value={importCode}
+                onChange={(e) => {
+                  setImportCode(e.target.value);
+                  setBackupMessage('');
+                }}
+                placeholder="Paste a BU-BACKUP-1: code here."
+                aria-label="Import backup code"
+                rows={3}
+                spellCheck={false}
+              />
+            </label>
+            <div className="backup-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={importBackup}
+                disabled={!onImportBackup || !importCode.trim()}
+              >
+                <Upload size={14} /> Restore Backup
+              </button>
+              {backupMessage ? <span className="backup-message" role="status">{backupMessage}</span> : null}
+            </div>
+
+            <div className="field">
+              <span className="field-label">Cloud Save</span>
+              <p className="settings-note">
+                Store this backup on the game server and load it on another device with your recovery code. Anyone with the recovery code can load the save. Developer keys are never uploaded.
+              </p>
+              <div className="backup-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void saveCloud()}
+                  disabled={!onCloudSave || cloudBusy !== null}
+                >
+                  <Upload size={14} /> {cloudBusy === 'save' ? 'SAVING TO CLOUD…' : cloudCode ? 'SAVE TO CLOUD' : 'UPLOAD TO CLOUD'}
+                </button>
+                {cloudCode ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void copyText(cloudCode)}
+                  >
+                    <Copy size={14} /> Copy Code
+                  </button>
+                ) : null}
+              </div>
+              {cloudCode ? (
+                <span className="field-hint">
+                  Recovery code: <b>{cloudCode}</b>
+                </span>
+              ) : null}
+              <div className="input-with-action">
+                <input
+                  className="text-input"
+                  type="text"
+                  value={cloudCodeInput}
+                  maxLength={24}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="BU-XXXX-XXXX-XXXX"
+                  aria-label="Cloud recovery code"
+                  onChange={(e) => {
+                    setCloudCodeInput(e.target.value);
+                    setCloudMessage('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void loadCloud();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void loadCloud()}
+                  disabled={!onCloudLoad || cloudBusy !== null || !cloudCodeInput.trim()}
+                >
+                  <Upload size={14} /> {cloudBusy === 'load' ? 'LOADING…' : 'LOAD FROM CLOUD'}
+                </button>
+              </div>
+              {cloudMessage ? (
+                <span className="backup-message" role="status" aria-live="polite">{cloudMessage}</span>
+              ) : null}
+            </div>
           </div>
         </section>
 
@@ -606,6 +966,7 @@ export function QueueOverlay({ queue, onCancel }: { queue: QueueUpdate; onCancel
         <p className="queue-sub">
           {mode ? `Operation: ${MODES[mode].name}` : 'Selecting operation'}
           {queue.humans > 0 ? ` · ${queue.humans} operator${queue.humans === 1 ? '' : 's'} in queue` : ''}
+          {queue.squad && queue.squad > 1 ? ` · Squad of ${queue.squad}` : ''}
           {queue.etaSeconds !== null ? ` · Est. wait ${formatClock(queue.etaSeconds)}` : ''}
         </p>
         <div className="queue-points">

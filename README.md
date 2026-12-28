@@ -10,14 +10,24 @@ BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more 
 - Modern weapon names: MK-4 Carbine, P9 Sidearm, M12 Breacher, SR-7 Longshot, LAW Launcher, Tactical Knife and Raider Twin Cannon.
 - 6 vehicle kinds: the Raider ground vehicle (twin cannon, boost and ram), the flying Skybike (unlimited seeking dual missiles, automatic target lock, altitude hold, a twin-jet turbo boost and the new M.O.A.B. secondary), the Goliath heavy siege tank (slow, 460 hull points and a hard-hitting heavy cannon), the Prowler fast attack buggy (light armor, high speed and rapid pulse repeaters), the Vanguard main battle tank (120 mm cannon) and the Kestrel AH-9 attack gunship (30 mm chain gun and lock-on wing-pod rockets). All have mouse and keyboard steering, boost and hull damage. Stop a vehicle and move the mouse to aim its turret around the hull (the Skybike aims its missile launch direction); drive again to return it forward.
 - M.O.A.B. (Mother Of All Bombs) Skybike secondary: right click releases an unlimited heavy bomb that detonates on impact with a huge nuclear-style mushroom cloud. Its blast radius is 80% of the map half-size (minimum 55 m), a circle that covers about half the map area. It has a 2.5 second release cooldown, uses no ammo, ignores bubble shields, kills or destroys enemy players and vehicles in the blast, and does not hurt the pilot or teammates.
-- Upgraded operator emblems: the 12 emblems are now custom layered vector crests (Vanguard, Core, Nova, Bastion, Thunder, Comet, Sovereign, Solar, Orbit, Crosshair, Arc and Delta). They show in the profile editor, main menu, lobby, results screen and in-match HUD instead of plain single characters. Saved emblem choices keep their existing emblem IDs.
+- Upgraded operator emblems: the 12 emblems are now custom layered vector crests (Vanguard, Core, Nova, Bastion, Thunder, Comet, Sovereign, Solar, Orbit, Crosshair, Arc and Delta). They show in the profile editor, main menu, lobby, results screen, Theater markers and in-match HUD instead of plain single characters. Saved emblem choices keep their existing emblem IDs.
+- Smarter bots: bots now target and fight enemy vehicles, enter and drive all six vehicle kinds, and run or drive away from an incoming enemy M.O.A.B. They do not drop the M.O.A.B. themselves.
+- Reconnect and resume: if your connection drops during a match, the server keeps your soldier for 90 seconds while a bot covers for you. Your tab reconnects with a private resume token and returns you to the same body, team, position and score. This also works after a page refresh or when the match ends inside the grace window, so you still get the result and XP.
+- Squad queue and skill-aware matchmaking: the lobby host can queue the whole squad together with **QUEUE SQUAD**. Matchmaking prefers players in similar level bands (1–9, 10–24, 25+) and mixes bands after a short wait. Squads stay on the same team, including in Infection.
+- Player safety tools: mute a player for voice and chat, report a player to the server, and let the host kick a player from the lobby or from the in-match pause roster (host only).
+- Practice Range: the **PRACTICE RANGE** button on the Play tab creates a private Training Range room on Kestrel Airbase with two recruit bots and vehicles for practice.
+- Full control options: rebind keyboard actions in **Settings → Controls**, use a connected gamepad, or turn on the on-screen touch controls on phones and tablets (move stick, look drag, fire, aim, jump, crouch, reload, interact, shield, grenade, M.O.A.B., melee, swap, drop and pause).
+- Backup and cloud saves: export a portable backup code for your profile, career, settings and Forge maps (developer keys are removed). Upload it to the game server to get a recovery code in the form `BU-XXXX-XXXX-XXXX`, then load that code on another device. The server stores the backup as an opaque code in `data/cloud-saves.json` (or `CLOUD_SAVE_FILE`). There is no email sign-in; the recovery code is the secret, so keep it private.
+- Server hardening: connection limits (500 total, 24 per address), per-session message and room-action limits, 200-room cap, 10-second hello timeout, and an Origin allowlist for the game pages. Extra origins can be added with `ALLOWED_ORIGINS`. Backups can be 60,000 characters.
+- Faster first load: Forge and Theater now load as separate browser chunks, so the menu bundle is smaller.
 - 5 game modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
 - The main menu shows at once: a slow or offline game server never blocks the landing page. The top bar shows CONNECTING, RECONNECTING or OFFLINE, and playlists unlock when the server connects.
 - 8 arenas (Umbra Basin, Citadel Nine, Frostline, Umbra Depths, Kestrel Airbase, Ironclad Dockyard, Cinder Reach and Harbor Zero) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles. Cinder Reach and Harbor Zero add smelter and canal tunnels, raised decks and 10 vehicles each, including Goliath and Prowler spawns.
 - 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available. High-quality ambient occlusion skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show clean explosions.
 - Procedural background battle music during matches: a 124 BPM D minor groove with synthesized drums, bass and lead layers over the ambient pad. The mix grows louder and adds the lead layer in the final 30 seconds. No audio files are loaded, and the Music Volume slider in Settings controls it.
-- Theater mode that saves your matches and plays them back.
+- Theater mode that saves your matches and plays them back, with M.O.A.B. blast rings, explosion and vehicle markers, vector crests on the replay map, Export Film / Import Film JSON files, and Copy Summary.
+- Forge sharing: SHARE copies a `BU-FORGE-1:` map code, IMPORT CODE loads a shared map, and the Forge layout fits 1024×640 without horizontal scroll.
 - Server-verified Developer Mode for testing, locked by a private server key.
 - Performance work for both GPU and CPU: batched world geometry, lighter shadows and post-processing, adaptive render resolution, HUD DOM reuse, fewer per-frame allocations, lighter audio voice handling and server bot/snapshot optimizations.
 - Built with React 19, TypeScript, Vite, Three.js and a Node WebSocket server.
@@ -70,6 +80,12 @@ Play the current Freebuff preview here: https://pv-c4ce09157fbd-agent37-dca201b7
 This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. The preview link changes when the preview server restarts; if this link does not load, open the Browser panel in Freebuff to get the current one. This preview runs the game server and client together, so the custom lobby lists all 8 arenas and new maps work there. To run the new build on your own computer, use the local steps below.
 
 For local play, the new build uses `http://localhost:3010`. `npm start` rebuilds the game when files changed, then serves it on port 3010. Port 3001 is the old port. If a localhost link shows the old game, an old local server is still running there. Stop it, pull the latest code, then run `npm start` or `start-local.cmd`. The Freebuff preview stays on its reserved port 3000. Local runs use port 3010, so they do not conflict with the old game on port 3001.
+
+## Always-on cloud hosting (Render)
+
+The Windows PC tunnel stays the current public link until you create a cloud service. The repository now includes `Dockerfile`, `render.yaml`, and `.github/workflows/ci.yml`. On Render, create a Blueprint from the GitHub repo and apply `render.yaml`: it builds the client, starts the combined client + WebSocket server with `npm start`, checks `/api/health`, and mounts a 1 GB persistent disk at `/var/data` for `CLOUD_SAVE_FILE=/var/data/cloud-saves.json`. The `starter` plan keeps the service awake; the free plan sleeps after idle time, which drops rooms. Render supplies `PORT`; `HOST=0.0.0.0` is set in the blueprint. Set `DEVELOPER_MODE_KEY` in the Render dashboard to unlock Developer Mode, and set `ALLOWED_ORIGINS` (comma-separated) if you add a new front-end domain. The service URL serves both the game and `wss://<service-host>/ws`.
+
+To use the cloud server from the static Freebuff community page, rebuild that copy with `VITE_WS_URL=wss://<service-host>/ws` and republish it. For a Docker host, run `docker build -t black-umbra .` and `docker run -p 10000:10000 -v black-umbra-data:/var/data -e CLOUD_SAVE_FILE=/var/data/cloud-saves.json black-umbra`; the server listens on port 10000 inside the image and serves `/api/health`. GitHub Actions runs typecheck, tests and build on every push and pull request to `main`; Render redeploys on pushes to `main` once the service is connected.
 
 ## Requirements
 
@@ -138,7 +154,7 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 - `Space` — jump on foot, rise in the Skybike, or boost in the Raider, Goliath or Prowler. Release it in the Skybike to hold your current altitude.
 - `C` — crouch. Press it while moving to slide. Hold it in the Skybike to descend, then release it to hold your altitude.
 - `F` — melee strike.
-- `E` — enter or exit the Raider, Skybike, Goliath or Prowler vehicle.
+- `E` — enter or exit the Raider, Skybike, Goliath, Prowler, Vanguard tank or Kestrel gunship. Bots can enter vehicles too.
 - `X` — deploy bubble shield.
 - `1` / `2` / mouse wheel — swap weapons.
 - `Z` — drop the flag or skull.
@@ -147,6 +163,8 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 - `Tab` — scoreboard.
 - `Esc` — pause or release the mouse.
 - Skybike HUD — shows an altitude readout in meters, a flight state (`HOVER`, `CLIMB`, or `DESCEND`), the current missile lock target (`SCANNING` when no enemy is locked), and a boost row that turns orange and shows `TURBO` while the turbo boost is active. The Skybike control hint also shows `LMB SEEKER MISSILES ∞` and `RMB M.O.A.B. ∞`.
+- **Rebinding, gamepad and touch:** open **Settings → Controls** to rebind keys (WASD, jump, crouch, reload, melee, interact, shield, drop, grenades, Zoom/Boost, Push-to-Talk and scoreboard). Escape, Ctrl/Alt/Meta, M, 1, 2 and Tab are kept for their fixed jobs, and duplicate keys are blocked with a message. Gamepad and touch controls can be toggled there. On a phone or tablet, the touch layer adds move, look, fire, aim, jump, crouch, reload, interact, shield, grenade, M.O.A.B., melee, swap, drop and a PAUSE button. Desktop mouse pointers keep the normal controls.
+- **Practice Range:** click **PRACTICE RANGE** on the Play tab to open a private Training Range lobby on Kestrel Airbase with two recruit bots, vehicles and a long timer.
 
 Raider driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the cannon, and `E` exits. Stop the Raider, then move the mouse to aim its twin cannon turret around the hull; the camera orbits behind the aim and shots follow it. Drive again to return the turret forward.
 
@@ -157,6 +175,20 @@ Skybike M.O.A.B. secondary: press right click in the Skybike to drop an unlimite
 Goliath driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the heavy cannon, and `E` exits. The Goliath is a heavy siege tank with 460 hull points, a top speed of 10 m/s (14.5 m/s with boost), a slow cannon that hits hard (80 damage per shot), a wider hull and 1.5x ram damage. Stop the Goliath, then move the mouse to swing its turret and heavy cannon around the hull like a tank turret; drive again to return it forward.
 
 Prowler driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the twin pulse repeaters, and `E` exits. The Prowler is a fast attack buggy with 150 hull points, a top speed of 20 m/s (29 m/s with boost), rapid pulse repeaters (9 damage per shot at 6.5 shots per second), a small hull and 0.75x ram damage. Stop the Prowler, then move the mouse to aim its twin repeater pods around the hull; drive again to return them forward.
+
+## Reconnect, squads and safety
+
+If the connection drops while a match is running, the client keeps the match screen and retries for up to 90 seconds. The server marks the player as bot-controlled but keeps the room member and score. A reconnect with the private resume token reuses the same player id and calls `Match.reconnectPlayer`, then sends a fresh snapshot so the tab continues in place. A page refresh during a match uses the same token from session storage. If the token expires, the server restarts, or the room is gone, the game returns to the menu with a clear message. A disconnect near the end of a match still delivers the summary and Theater replay if you return inside the grace window.
+
+**Squad queue:** a lobby host can press **QUEUE SQUAD** to queue every connected human in that lobby as one party. Queue entries carry each player's local career level from the client. The server groups levels into 1–9, 10–24 and 25+ bands, prefers matching within the same band, and mixes bands after about 8 seconds. Queued squads stay on one team in Slayer and in Infection. Bots fill the match to 8 players unless more humans are queued, up to 12.
+
+**Mute, report and kick:** mute controls in the lobby member cards, the pause roster and the voice panel hide that player's chat text and mute their voice audio locally. Mute choices persist in browser storage across rooms. REPORT sends a short report to the server, which logs it without the reporter's name and keeps a capped in-memory count. The host can kick a human from the lobby at any time, or during a match from the pause roster (press Esc, then KICK). A kicked player cannot resume that session.
+
+## Saves, backups and cloud codes
+
+The game stores your profile, career XP and rank, settings, saved Forge maps, Theater films and mute list in browser storage. **Settings → Backup & Restore** can export a `BU-BACKUP-1:` backup code with your profile, career, non-secret settings and saved Forge maps. Developer key and Developer Mode are removed before export. Importing a code validates and cleans it before applying, restoring the profile, career, settings and Forge maps.
+
+For cross-device progress, use **UPLOAD TO CLOUD** in the same panel. The first upload gets a recovery code like `BU-7K2M-9QDX-4WHT`. Keep that code private: anyone who has it can load or overwrite that save. Later uploads reuse the saved code in this browser. On another device, paste the recovery code under **LOAD FROM CLOUD** to restore the backup. The server stores only the opaque backup code, with a 60,000-character limit, a 500-save cap and atomic JSON writes to `data/cloud-saves.json`. Set `CLOUD_SAVE_FILE` to choose another path. There are no email accounts and no password reset; if you lose the recovery code, the save cannot be recovered, so keep a local export too.
 
 ## Voice chat
 
@@ -201,6 +233,7 @@ The game has been optimized for both GPU and CPU. The largest gains come from:
 - **HUD and UI:** roster rows, weapon slots and vitals reuse existing DOM nodes; unchanged values skip DOM writes; compass/crosshair/radar updates are cached; nameplate styles only update when values change; the compact voice panel no longer blurs the WebGL canvas.
 - **CPU and audio:** fewer per-frame engine allocations, cached render sets and scratch objects, per-voice audio timers replaced by a preallocated expiry queue, lighter remote gunfire voices, throttled vehicle audio updates, and a single vehicle-audio stop on exit.
 - **Server:** bots share one cached navigation graph per map, pathfinding skips redundant visibility checks, bot tick context and pickup data are built once per tick, and each room builds one snapshot per tick for all human players instead of rebuilding it per player.
+- **Client loading:** Forge and Theater are split into separate lazy-loaded chunks; pause-roster DOM work runs only while the pause menu is open.
 
 Run the repeatable performance benchmark from the project folder after `npm run build`:
 
@@ -242,16 +275,17 @@ npm run test:browser  # headless browser smoke play test
 
 The browser smoke test needs Playwright Chromium and the dev server. Install Chromium once with `npx playwright install chromium`. Then start `npm run dev` in one terminal and run `npm run test:browser` in another. The test opens two players, plays a full match on Umbra Basin, and checks the menu, lobby, voice, HUD, shooting, movement, results and Theater.
 
-Extra browser playtests cover the operator model, HUD controls, right-click frag grenades, vehicles and Developer Mode:
+Extra browser playtests cover the operator model, HUD controls, right-click frag grenades, vehicles, Developer Mode, and the follow-up features (keybinds, backup codes, Practice Range, mute/report, pause roster, live M.O.A.B. release):
 
 - `scripts/browser-grenades.mjs`
 - `scripts/browser-operator-visual.mjs`
 - `scripts/browser-operator-closeup.mjs`
 - `scripts/browser-vehicles.mjs`
 - `scripts/browser-devmode.mjs`
+- `scripts/browser-followup.mjs`
 - `scripts/browser-perf.mjs`
 
-Unit suites also cover the new vehicles (`tests/vehicle-kinds-swarm.test.ts`) and the battle music (`tests/battle-music-swarm.test.ts`).
+Unit suites also cover the new vehicles (`tests/vehicle-kinds-swarm.test.ts`), the battle music (`tests/battle-music-swarm.test.ts`), and the follow-up work: `tests/followup-bots-match.test.ts`, `tests/followup-server-online.test.ts`, `tests/followup-cloud-save.test.ts`, `tests/followup-app-ui.test.ts`, `tests/followup-game-controls.test.ts`, `tests/followup-theater.test.ts`, and `tests/followup-forge.test.ts`. The browser follow-up check starts its own temporary production server on a free port (it refuses 3010) and writes results to `screenshots/browser-followup/` unless `SHOTS_DIR` is set.
 
 Run a playtest against a served build with `BASE_URL=<your-server-url> node scripts/browser-grenades.mjs` after `npm run build && npm start` (use the same pattern for the other scripts that accept `BASE_URL`). The Developer Mode playtest starts its own temporary server with a random key, so it needs no key setup:
 
@@ -282,4 +316,7 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 - **Microphone or voice chat does not work:** voice is opt-in. Click **ENABLE VOICE** in the lobby voice panel (or the mic button in a match), then allow microphone permission in the browser address bar. Voice needs HTTPS or localhost. If the game is open inside the Freebuff community page, preview panel or another iframe and the browser blocks mic capture, open the game in its own browser tab (for example the Freebuff site URL directly). On Windows, check **Settings → Privacy & security → Microphone** allows the browser, and check the input device and **Microphone Gain** in **Settings → Voice**. Hold `V` works only when **Push-to-Talk** is on in Settings; `M` mutes game audio, not the mic. Use the mic button in the voice panel to mute or unmute. Voice audio is peer-to-peer WebRTC; strict NAT, VPN or office firewalls can block audio even when the panel shows linked.
 - **No music or sound:** click or press a key once in the game to unlock browser audio, then check **Settings → Music Volume** and **Master Volume**. Music starts when a match begins and adds a lead layer in the final 30 seconds.
 - **Community page shows CONNECTING or RECONNECTING:** the menu still shows, but online play needs the public tunnel. In `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `https://black-umbra.dcminer80.dpdns.org/api/health`. If the page shows an old build, publish the site again from Freebuff Desktop, then reload the page with `Ctrl+F5`. If new arenas revert to Umbra Basin on the community page, the public PC server is still old; run `npm run tunnel:publish` on the PC as shown above. If the microphone is blocked inside the community page frame, open the site in its own tab.
+- **A dropped match did not resume:** the server keeps a disconnected player for 90 seconds and the token is tied to the browser tab. A full server restart, a kick, leaving the room, or waiting past 90 seconds ends the resume. Rejoin or create a new match. The top bar shows RECONNECTING while the socket retries.
+- **Cloud Save or backup code does not work:** codes are case-insensitive for cloud recovery codes and must use the `BU-XXXX-XXXX-XXXX` format. Unknown recovery codes are rejected; a first upload must not send a code. Backup data must start with `BU-BACKUP-1:` and stay under 60,000 characters. The server keeps cloud saves in `data/cloud-saves.json` (or `CLOUD_SAVE_FILE`); on Render this must be on the persistent `/var/data` disk or saves disappear on redeploy. Keep a local export as a second copy.
+- **WebSocket returns 403 or 429 on a new host:** add the game page's origin to `ALLOWED_ORIGINS` (comma-separated). 429 means the per-address (24) or total (500) connection limit is full. The built-in allowlist covers the Cloudflare public link, `*.freebuff.site`, `*.freebuff.com` over HTTPS, and localhost.
 - **Autostart task is missing:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:autostart` again. If Windows blocks it, run PowerShell as administrator.

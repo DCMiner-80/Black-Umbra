@@ -10,6 +10,105 @@ import { applyLocalDeveloperModeKey } from './localEnv';
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 
+/** Public connection caps for the WebSocket server. */
+export const CONNECTION_LIMITS = {
+  maxClients: 500,
+  maxPerIp: 24,
+} as const;
+
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://black-umbra.dcminer80.dpdns.org',
+  'https://black-umbra-orions-descent-my57cf.freebuff.site',
+  'http://localhost:3010',
+  'http://127.0.0.1:3010',
+  'http://localhost:3011',
+  'http://127.0.0.1:3011',
+];
+
+function normalizeOrigin(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'null') return '';
+  try {
+    const url = new URL(trimmed);
+    return `${url.protocol}//${url.host}`.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function isFreebuffHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === 'freebuff.site' || h.endsWith('.freebuff.site') || h === 'freebuff.com' || h.endsWith('.freebuff.com');
+}
+
+/**
+ * Accept missing Origin (non-browser clients), same-host pages, Freebuff preview/
+ * community HTTPS subdomains, and explicit origins. Add extra origins with the
+ * comma-separated ALLOWED_ORIGINS environment variable.
+ */
+export function isAllowedOrigin(
+  origin: string | undefined | null,
+  host: string | undefined | null,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (!origin || !origin.trim()) return true;
+  const normalized = normalizeOrigin(origin);
+  if (!normalized) return false;
+  try {
+    const parsed = new URL(normalized);
+    if (host && parsed.host.toLowerCase() === host.trim().toLowerCase()) return true;
+    // Dynamic Freebuff preview and community hosts are HTTPS-only and trusted.
+    if (parsed.protocol === 'https:' && isFreebuffHost(parsed.hostname)) return true;
+  } catch {
+    // fall through to the allowlist
+  }
+  const allowed = new Set<string>();
+  for (const value of DEFAULT_ALLOWED_ORIGINS) {
+    const n = normalizeOrigin(value);
+    if (n) allowed.add(n);
+  }
+  for (const value of (env.ALLOWED_ORIGINS ?? '').split(',')) {
+    const n = normalizeOrigin(value);
+    if (n) allowed.add(n);
+  }
+  return allowed.has(normalized);
+}
+
+function headerValue(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return value[0] ?? '';
+  return value ?? '';
+}
+
+/** Read the real client IP through Cloudflare or a trusted reverse proxy when present. */
+function getClientIp(req: http.IncomingMessage): string {
+  const raw = req.socket.remoteAddress ?? 'unknown';
+  const loopback = raw === '127.0.0.1' || raw === '::1' || raw === '::ffff:127.0.0.1';
+  if (loopback || process.env.TRUST_PROXY === '1') {
+    const cf = headerValue(req.headers['cf-connecting-ip']).trim();
+    if (cf) return cf;
+    const forwarded = headerValue(req.headers['x-forwarded-for']).split(',')[0]?.trim();
+    if (forwarded) return forwarded;
+  }
+  return raw.startsWith('::ffff:') ? raw.slice(7) : raw;
+}
+
+function rejectUpgrade(socket: Duplex, status: number, message: string): void {
+  const reason = status === 403 ? 'Forbidden' : status === 429 ? 'Too Many Requests' : 'Bad Request';
+  const body = `${message}\n`;
+  try {
+    socket.write(
+      `HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+    );
+  } catch {
+    // ignore
+  }
+  try {
+    socket.destroy();
+  } catch {
+    // ignore
+  }
+}
+
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -92,10 +191,12 @@ function defaultPort(): number {
 
 export function startServer(port = defaultPort(), host = process.env.HOST || '127.0.0.1'): Promise<ServerHandle> {
   const manager = new RoomManager();
-  // 64 KB lets WebRTC voice offers/answers with many ICE candidates reach the
-  // room handler, which enforces the per-type limit (16 KB normal, 48 KB voice).
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 65_536 });
+  // 128 KB lets large cloud backup frames and WebRTC voice offers/answers with
+  // many ICE candidates reach the room handler, which enforces the per-type
+  // limit (16 KB normal, 48 KB voice, 64 KB cloudSave).
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 131_072 });
   const aliveSockets = new WeakMap<WebSocket, boolean>();
+  const connectionsByIp = new Map<string, number>();
 
   wss.on('connection', (ws: WebSocket) => {
     aliveSockets.set(ws, true);
@@ -137,7 +238,7 @@ export function startServer(port = defaultPort(), host = process.env.HOST || '12
 
       if (pathname === '/api/health' && (req.method === 'GET' || req.method === 'HEAD')) {
         const s = manager.stats();
-        sendJson(res, 200, { ok: true, game: 'BLACK UMBRA', rooms: s.rooms, players: s.players, uptime: s.uptime });
+        sendJson(res, 200, { ok: true, game: 'BLACK UMBRA', rooms: s.rooms, players: s.players, reports: s.reports, uptime: s.uptime });
         return;
       }
       if (pathname.startsWith('/api/')) {
@@ -211,7 +312,28 @@ export function startServer(port = defaultPort(), host = process.env.HOST || '12
       socket.destroy();
       return;
     }
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    const host = typeof req.headers.host === 'string' ? req.headers.host : undefined;
+    if (!isAllowedOrigin(origin, host)) {
+      rejectUpgrade(socket, 403, 'Forbidden origin');
+      return;
+    }
+    if (wss.clients.size >= CONNECTION_LIMITS.maxClients) {
+      rejectUpgrade(socket, 429, 'Server is busy. Try again soon.');
+      return;
+    }
+    const ip = getClientIp(req);
+    if ((connectionsByIp.get(ip) ?? 0) >= CONNECTION_LIMITS.maxPerIp) {
+      rejectUpgrade(socket, 429, 'Too many connections from this address.');
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      connectionsByIp.set(ip, (connectionsByIp.get(ip) ?? 0) + 1);
+      ws.once('close', () => {
+        const next = (connectionsByIp.get(ip) ?? 1) - 1;
+        if (next <= 0) connectionsByIp.delete(ip);
+        else connectionsByIp.set(ip, next);
+      });
       wss.emit('connection', ws, req);
     });
   };

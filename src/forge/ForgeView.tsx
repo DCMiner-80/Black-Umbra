@@ -14,6 +14,7 @@ import {
   Box,
   Building2,
   CheckCircle2,
+  ClipboardPaste,
   Copy,
   Crosshair,
   Grid3X3,
@@ -26,6 +27,7 @@ import {
   Redo2,
   RotateCw,
   Save,
+  Share2,
   Square,
   Trash2,
   Undo2,
@@ -58,6 +60,8 @@ import {
   type PadItem,
   type SavedForgeDesign,
 } from './forgeStore';
+import { decodeForgeShare, encodeForgeShare } from './shareCode';
+import { copyText } from '../app/ui';
 import '../styles/forge.css';
 
 export interface ForgeViewProps {
@@ -888,6 +892,9 @@ export default function ForgeView({ profile, onExit, onPlaytest }: ForgeViewProp
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [hint, setHint] = useState<Hint | null>(null);
   const [canvasPx, setCanvasPx] = useState(560);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importCode, setImportCode] = useState('');
+  const [importError, setImportError] = useState('');
 
   const designRef = useRef(design);
   designRef.current = design;
@@ -1019,6 +1026,42 @@ export default function ForgeView({ profile, onExit, onPlaytest }: ForgeViewProp
     const id = makeForgeId();
     persistEntry(id, normalized, false);
   }, [applyDesign, persistEntry]);
+
+  const handleShare = useCallback(async () => {
+    const cur = designRef.current;
+    const safeName = (cur.name.trim().slice(0, 32) || 'My Forge Map').slice(0, 32);
+    const code = encodeForgeShare(cleanDesign({ ...cur, name: safeName }));
+    const copied = await copyText(code);
+    if (copied) {
+      notify('Share code copied. Paste it into Forge > Import Code on another browser.', 'ok');
+    } else {
+      notify('Could not copy the share code. Allow clipboard access and try again.', 'error');
+    }
+  }, [notify]);
+
+  const handleImportCode = useCallback(() => {
+    const decoded = decodeForgeShare(importCode);
+    if (!decoded) {
+      setImportError('That share code is not valid. Paste the full BU-FORGE-1: code and try again.');
+      notify('Invalid Forge share code.', 'error');
+      return;
+    }
+    if (dirty && !window.confirm('Import this map? Unsaved changes to the current layout will be lost.')) {
+      return;
+    }
+    const next = cloneDesign(decoded);
+    const id = makeForgeId();
+    persistEntry(id, next, true);
+    applyDesign(next, false);
+    setSelectedId(null);
+    resetHistory();
+    setTool('select');
+    setImportOpen(false);
+    setImportCode('');
+    setImportError('');
+    setHint(null);
+    notify(`Imported "${next.name}" as a new saved Forge map.`, 'ok');
+  }, [applyDesign, dirty, importCode, notify, persistEntry, resetHistory]);
 
   const handleLoad = (id: string) => {
     if (!id || id === currentId) return;
@@ -1480,11 +1523,67 @@ export default function ForgeView({ profile, onExit, onPlaytest }: ForgeViewProp
           <button type="button" className="fbtn fbtn-ghost" onClick={handleSaveAsNew} title="Save as a new map">
             <Copy size={15} /> SAVE AS NEW
           </button>
+          <button type="button" className="fbtn fbtn-ghost" onClick={() => { void handleShare(); }} title="Copy a share code for this map">
+            <Share2 size={15} /> SHARE
+          </button>
+          <button
+            type="button"
+            className={`fbtn fbtn-ghost${importOpen ? ' is-active' : ''}`}
+            onClick={() => {
+              setImportOpen((open) => !open);
+              setImportError('');
+            }}
+            aria-expanded={importOpen}
+            title="Import a shared Forge map code"
+          >
+            <ClipboardPaste size={15} /> IMPORT CODE
+          </button>
           <button type="button" className="fbtn fbtn-amber forge-playtest" onClick={handlePlaytest} title="Start a Forge playtest match">
             <Play size={16} fill="currentColor" /> PLAYTEST
           </button>
         </div>
       </header>
+
+      {importOpen ? (
+        <section className="forge-share-panel" aria-label="Import Forge share code">
+          <div className="forge-share-panel-copy">
+            <span className="forge-eyebrow">SHARE CODE IMPORT</span>
+            <b>Paste a BU-FORGE-1 code</b>
+            <p>The imported map is saved as a new Forge design and loaded into the editor.</p>
+          </div>
+          <div className="forge-share-panel-form">
+            <textarea
+              className="forge-share-input"
+              value={importCode}
+              onChange={(e) => {
+                setImportCode(e.target.value);
+                if (importError) setImportError('');
+              }}
+              placeholder="BU-FORGE-1:..."
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="Forge share code"
+            />
+            {importError ? <span className="forge-share-error" role="alert">{importError}</span> : null}
+            <div className="forge-share-actions">
+              <button type="button" className="fbtn fbtn-amber" onClick={handleImportCode} disabled={!importCode.trim()}>
+                IMPORT MAP
+              </button>
+              <button
+                type="button"
+                className="fbtn fbtn-ghost"
+                onClick={() => {
+                  setImportOpen(false);
+                  setImportCode('');
+                  setImportError('');
+                }}
+              >
+                CANCEL
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       <div className="forge-body">
         <aside className="forge-sidebar forge-sidebar--left">

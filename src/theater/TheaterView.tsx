@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ChangeEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   Activity,
   ArrowLeft,
   Award,
   Calendar,
+  Check,
   CircleDot,
   Clapperboard,
   Clock,
+  Copy,
   Crosshair,
+  Download,
   Eye,
   Film,
   Flag,
@@ -19,8 +22,10 @@ import {
   SkipForward,
   Target,
   Trash2,
+  Upload,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import '../styles/theater.css';
 import type {
@@ -40,7 +45,16 @@ import {
   TEAM_NAMES,
 } from '../../shared/weapons';
 import { emblemSvg } from '../app/emblemArt';
-import { clearFilms, deleteFilm, loadFilms } from './filmStore';
+import { copyText } from '../app/ui';
+import {
+  MAX_IMPORT_BYTES,
+  clearFilms,
+  deleteFilm,
+  loadFilms,
+  parseImportedFilm,
+  saveFilmToLibrary,
+  serializeFilm,
+} from './filmStore';
 
 const SPEEDS = [0.5, 1, 2, 4] as const;
 type PlaybackSpeed = (typeof SPEEDS)[number];
@@ -109,8 +123,27 @@ function eventColor(type: ReplayEvent['type']): string {
       return '#c79bff';
     case 'medal':
       return '#ffc857';
+    case 'moab':
+      return '#ffd166';
+    case 'explosion':
+      return '#ff9f43';
+    case 'vehicle':
+      return '#ffb454';
     default:
       return '#94b3c4';
+  }
+}
+
+function eventLabel(type: ReplayEvent['type']): string {
+  switch (type) {
+    case 'moab':
+      return 'M.O.A.B.';
+    case 'explosion':
+      return 'EXPLOSION';
+    case 'vehicle':
+      return 'VEHICLE';
+    default:
+      return type.toUpperCase();
   }
 }
 
@@ -124,9 +157,64 @@ function EventIcon({ type, size = 13 }: { type: ReplayEvent['type']; size?: numb
       return <CircleDot size={size} />;
     case 'medal':
       return <Award size={size} />;
+    case 'moab':
+      return <Target size={size} />;
+    case 'explosion':
+      return <Zap size={size} />;
+    case 'vehicle':
+      return <Activity size={size} />;
     default:
       return <Megaphone size={size} />;
   }
+}
+
+// ---------- Canvas emblem image cache ----------
+
+interface CachedEmblem {
+  image: HTMLImageElement;
+  ready: boolean;
+}
+
+const emblemImageCache = new Map<string, CachedEmblem>();
+const emblemLoadListeners = new Set<() => void>();
+
+function onEmblemLoaded(): void {
+  for (const listener of emblemLoadListeners) listener();
+}
+
+function subscribeEmblemLoads(listener: () => void): () => void {
+  emblemLoadListeners.add(listener);
+  return () => {
+    emblemLoadListeners.delete(listener);
+  };
+}
+
+/** Data URL of the colored vector crest, cached as a loaded Image for canvas drawing. */
+function emblemCanvasImage(emblem: string, color: string): HTMLImageElement | null {
+  const key = `${emblem}|${color}`;
+  let entry = emblemImageCache.get(key);
+  if (!entry) {
+    const safeColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#e9fbff';
+    const markup = emblemSvg(emblem, 'emblem-art').replace(/currentColor/g, safeColor);
+    const image = new Image();
+    const next: CachedEmblem = { image, ready: false };
+    image.onload = () => {
+      next.ready = true;
+      onEmblemLoaded();
+    };
+    image.onerror = () => {
+      next.ready = false;
+    };
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
+    entry = next;
+    emblemImageCache.set(key, entry);
+  }
+  return entry.ready ? entry.image : null;
+}
+
+function safeDownloadName(film: ReplayData): string {
+  const map = (film.mapName || 'replay').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'replay';
+  return `black-umbra-${map}-${film.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'film'}.json`;
 }
 
 function ModeIcon({ mode, size = 14 }: { mode: GameMode; size?: number }) {
@@ -317,6 +405,7 @@ function drawReplay(
   frame: ReplayFrame | null,
   selectedId: string | null,
   hitboxes: PlayerHitbox[],
+  playhead: number,
 ): void {
   hitboxes.length = 0;
   if (cssW <= 0 || cssH <= 0) return;
@@ -543,6 +632,105 @@ function drawReplay(
     ctx.setLineDash([]);
   }
 
+  // Blast and vehicle markers from the replay event log.
+  for (const ev of film.events) {
+    if (typeof ev.x !== 'number' || typeof ev.z !== 'number') continue;
+    const age = playhead - ev.t;
+    const tx = toX(ev.x);
+    const ty = toY(ev.z);
+
+    if (ev.type === 'moab' || ev.type === 'explosion') {
+      const windowSec = ev.type === 'moab' ? 5 : 2.4;
+      if (age < 0 || age > windowSec) continue;
+      const isMoab = ev.type === 'moab';
+      const targetR = isMoab ? size * 0.36 : size * 0.075;
+      const progress = Math.max(0, Math.min(1, age / (isMoab ? 1.25 : 0.7)));
+      const radius = Math.max(4, targetR * progress);
+      const fade = Math.max(0, 1 - age / windowSec);
+      const ringColor = isMoab ? '#ffd166' : '#ff9f43';
+      const coreColor = isMoab ? '#fff8dc' : '#ffe0b0';
+
+      ctx.save();
+      ctx.globalAlpha = fade;
+      const glow = ctx.createRadialGradient(tx, ty, 0, tx, ty, radius);
+      glow.addColorStop(0, isMoab ? 'rgba(255, 248, 220, 0.48)' : 'rgba(255, 190, 110, 0.32)');
+      glow.addColorStop(0.55, isMoab ? 'rgba(255, 180, 84, 0.16)' : 'rgba(255, 140, 66, 0.1)');
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(tx, ty, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = isMoab ? 2.4 : 1.6;
+      ctx.shadowColor = ringColor;
+      ctx.shadowBlur = isMoab ? 14 : 8;
+      ctx.beginPath();
+      ctx.arc(tx, ty, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      if (isMoab) {
+        ctx.setLineDash([5, 6]);
+        ctx.strokeStyle = 'rgba(255, 248, 220, 0.8)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(tx, ty, Math.max(4, radius * 0.72), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const core = Math.max(2.5, (isMoab ? 11 : 6) * (1 - progress * 0.55));
+      ctx.fillStyle = coreColor;
+      ctx.beginPath();
+      ctx.arc(tx, ty, core, 0, Math.PI * 2);
+      ctx.fill();
+      if (isMoab) {
+        const label = 'M.O.A.B.';
+        const lx = Math.max(mapLeft + 38, Math.min(mapLeft + size - 38, tx));
+        const ly = Math.max(mapTop + 20, Math.min(mapTop + size - 12, ty - Math.max(18, core + 12)));
+        ctx.font = '800 10px Orbitron, Rajdhani, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(label).width;
+        rr(ctx, lx - tw / 2 - 6, ly - 8, tw + 12, 16, 5);
+        ctx.fillStyle = 'rgba(12, 8, 2, 0.82)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 209, 102, 0.82)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#fff6d8';
+        ctx.fillText(label, lx, ly + 0.5);
+      }
+      ctx.restore();
+      continue;
+    }
+
+    if (ev.type === 'vehicle' && age >= -0.35 && age <= 3.2) {
+      const fade = age > 2.2 ? Math.max(0, 1 - (age - 2.2) / 1) : 1;
+      ctx.save();
+      ctx.globalAlpha = fade;
+      ctx.translate(tx, ty);
+      ctx.strokeStyle = '#ffb454';
+      ctx.fillStyle = 'rgba(255, 180, 84, 0.2)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
+        const px = Math.cos(ang) * 9;
+        const py = Math.sin(ang) * 9;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffe4bd';
+      ctx.font = '800 8px Rajdhani, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('V', 0, 0.5);
+      ctx.restore();
+    }
+  }
+
   const metaById = new Map(film.players.map((p) => [p.id, p]));
 
   const drawPlayer = (p: ReplayPlayerFrame): void => {
@@ -635,12 +823,24 @@ function drawReplay(
       ctx.stroke();
     }
 
-    // Emblem.
-    ctx.fillStyle = '#051018';
-    ctx.font = '800 9px Rajdhani, Orbitron, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(truncate(meta?.emblem ?? (p.team === 'alpha' ? 'A' : 'B'), 1), px, py + 0.5);
+    // Emblem: vector crest when loaded, single-glyph fallback while loading.
+    const emblemKey = meta?.emblem ?? (p.team === 'alpha' ? '▲' : '◆');
+    const crest = emblemCanvasImage(emblemKey, meta?.color ?? tColor);
+    if (crest) {
+      const crestSize = pr * 1.72;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, pr + 0.4, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(crest, px - crestSize / 2, py - crestSize / 2, crestSize, crestSize);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#051018';
+      ctx.font = '800 9px Rajdhani, Orbitron, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncate(emblemKey, 1), px, py + 0.5);
+    }
 
     // Shield + health bars.
     const barW = 23;
@@ -743,15 +943,37 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
   const [loop, setLoop] = useState(false);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmKind | null>(null);
+  const [emblemTick, setEmblemTick] = useState(0);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const selected = useMemo(() => films.find((f) => f.id === selectedId) ?? films[0] ?? null, [films, selectedId]);
   const selectedKey = selected?.id ?? null;
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hitboxesRef = useRef<PlayerHitbox[]>([]);
   const playheadRef = useRef(0);
   const [canvasDims, setCanvasDims] = useState({ w: 0, h: 0 });
+
+  const flashNotice = useCallback((message: string) => {
+    setNotice(message);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => {
+      setNotice(null);
+      noticeTimerRef.current = null;
+    }, 4200);
+  }, []);
+
+  useEffect(() => subscribeEmblemLoads(() => setEmblemTick((v) => (v + 1) % 1_000_000)), []);
+  useEffect(
+    () => () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    },
+    [],
+  );
 
   const duration = selected ? Math.max(0.1, selected.duration) : 0.1;
   const frame = useMemo(() => (selected ? sampleFrame(selected.frames, playhead) : null), [selected, playhead]);
@@ -848,12 +1070,12 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
     };
   }, [selectedKey, films.length > 0]);
 
-  // Draw on every frame/playhead change.
+  // Draw on every frame/playhead change (and when a crest image finishes loading).
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !selected || !frame || canvasDims.w <= 0 || canvasDims.h <= 0) return;
-    drawReplay(canvas, canvasDims.w, canvasDims.h, selected, frame, selectedPlayerId, hitboxesRef.current);
-  }, [selected, frame, selectedPlayerId, canvasDims.w, canvasDims.h]);
+    drawReplay(canvas, canvasDims.w, canvasDims.h, selected, frame, selectedPlayerId, hitboxesRef.current, playhead);
+  }, [selected, frame, selectedPlayerId, canvasDims.w, canvasDims.h, playhead, emblemTick]);
 
   // Keyboard shortcuts.
   useEffect(() => {
@@ -890,6 +1112,77 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
   const chooseFilm = (id: string) => {
     if (id === selected?.id) return;
     setSelectedId(id);
+  };
+
+  const exportFilm = () => {
+    if (!selected) return;
+    try {
+      const json = serializeFilm(selected);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = safeDownloadName(selected);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setImportError(null);
+      flashNotice('Film exported as a JSON file.');
+    } catch {
+      setImportError('Could not export this film.');
+    }
+  };
+
+  const openImportPicker = () => {
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) {
+      setImportError('The replay file is larger than 5 MB.');
+      return;
+    }
+    try {
+      const text = await file.text();
+      const result = parseImportedFilm(text);
+      if (!result.ok) {
+        setImportError(result.error);
+        return;
+      }
+      saveFilmToLibrary(result.film);
+      setFilms(loadFilms());
+      setSelectedId(result.film.id);
+      setSelectedPlayerId(null);
+      setPlaying(false);
+      setImportError(null);
+      flashNotice(`Imported "${result.film.mapName}".`);
+    } catch {
+      setImportError('Could not read that replay file.');
+    }
+  };
+
+  const copySummary = async () => {
+    if (!selected) return;
+    const lines = [
+      `BLACK UMBRA — ${modeName(selected.mode)} on ${selected.mapName}`,
+      `${fmtDate(selected.date)} · ${fmtTime(selected.duration)} · ${winnerLabel(selected)}`,
+      `Final score: ${teamNameFor('alpha', selected.mode)} ${fmtScore(selected.score[0])} — ${fmtScore(selected.score[1])} ${teamNameFor('bravo', selected.mode)}`,
+      '',
+      ...orderedPlayers.slice(0, 8).map((p, i) => {
+        return `${i + 1}. ${p.name} (${teamNameFor(p.team, selected.mode)}) — ${p.kills} kills, ${p.deaths} deaths, ${fmtScore(p.score)} score`;
+      }),
+      '',
+      `${selected.events.length} battle events · ${selected.frames.length} replay frames`,
+    ];
+    const ok = await copyText(lines.join('\n'));
+    flashNotice(ok ? 'Match summary copied.' : 'Could not copy the summary.');
   };
 
   const confirmDelete = () => {
@@ -976,6 +1269,15 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
       style={{ '--theater-accent': accent, '--team-alpha': alphaColor, '--team-bravo': bravoColor } as CSSProperties}
     >
       <div className="theater-backdrop" aria-hidden="true" />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="theater-file-input"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={handleImportFile}
+      />
       <header className="theater-topbar">
         <button type="button" className="theater-back-btn" onClick={onExit}>
           <ArrowLeft size={16} />
@@ -995,8 +1297,29 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
             <Film size={13} /> {films.length} {films.length === 1 ? 'FILM' : 'FILMS'}
           </span>
           <span className="theater-chip theater-chip--muted">LOCAL ARCHIVE</span>
+          <button type="button" className="theater-btn theater-btn--ghost theater-btn--compact" onClick={openImportPicker}>
+            <Upload size={14} /> IMPORT FILM
+          </button>
         </div>
       </header>
+
+      {importError || notice ? (
+        <div className={`theater-toast${importError ? ' theater-toast--error' : ''}`} role={importError ? 'alert' : 'status'}>
+          {importError ? <Zap size={14} /> : <Check size={14} />}
+          <span>{importError ?? notice}</span>
+          <button
+            type="button"
+            className="theater-toast-close"
+            aria-label="Dismiss message"
+            onClick={() => {
+              setImportError(null);
+              setNotice(null);
+            }}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      ) : null}
 
       {!selected ? (
         <main className="theater-empty">
@@ -1008,11 +1331,16 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
           <h2>NO SAVED FILMS</h2>
           <p>
             Finish a match and BLACK UMBRA records a tactical replay automatically. Your latest twelve films are stored
-            here in this browser.
+            here in this browser. You can also import a film file shared by another operator.
           </p>
-          <button type="button" className="theater-btn theater-btn--primary" onClick={onExit}>
-            <ArrowLeft size={16} /> RETURN TO LOBBY
-          </button>
+          <div className="theater-empty-actions">
+            <button type="button" className="theater-btn theater-btn--primary" onClick={onExit}>
+              <ArrowLeft size={16} /> RETURN TO LOBBY
+            </button>
+            <button type="button" className="theater-btn theater-btn--ghost" onClick={openImportPicker}>
+              <Upload size={16} /> IMPORT FILM (.JSON)
+            </button>
+          </div>
         </main>
       ) : (
         <div className="theater-workspace">
@@ -1066,10 +1394,15 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
               })}
             </div>
             <div className="theater-library-foot">
-              <p>Films are captured at 5 Hz. Playback is smoothed between frames.</p>
-              <button type="button" className="theater-btn theater-btn--danger-ghost" onClick={() => setConfirm('all')}>
-                <Trash2 size={14} /> DELETE ALL FILMS
-              </button>
+              <p>Films are captured at 5 Hz. Playback is smoothed between frames. Export a film to share it, or import a shared .json film.</p>
+              <div className="theater-library-actions">
+                <button type="button" className="theater-btn theater-btn--ghost" onClick={openImportPicker}>
+                  <Upload size={14} /> IMPORT FILM
+                </button>
+                <button type="button" className="theater-btn theater-btn--danger-ghost" onClick={() => setConfirm('all')}>
+                  <Trash2 size={14} /> DELETE ALL FILMS
+                </button>
+              </div>
             </div>
           </aside>
 
@@ -1103,14 +1436,32 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
                   <span style={{ color: bravoColor }}>{teamNameFor('bravo', selected.mode)}</span>
                 </div>
               </div>
-              <button
-                type="button"
-                className="theater-btn theater-btn--danger-ghost theater-delete-one"
-                onClick={() => setConfirm('one')}
-                title="Delete this film"
-              >
-                <Trash2 size={14} /> DELETE FILM
-              </button>
+              <div className="theater-replay-actions">
+                <button
+                  type="button"
+                  className="theater-btn theater-btn--ghost theater-btn--compact"
+                  onClick={exportFilm}
+                  title="Download this film as a .json file"
+                >
+                  <Download size={14} /> EXPORT FILM
+                </button>
+                <button
+                  type="button"
+                  className="theater-btn theater-btn--ghost theater-btn--compact"
+                  onClick={copySummary}
+                  title="Copy the final score and top players"
+                >
+                  <Copy size={14} /> COPY SUMMARY
+                </button>
+                <button
+                  type="button"
+                  className="theater-btn theater-btn--danger-ghost theater-delete-one"
+                  onClick={() => setConfirm('one')}
+                  title="Delete this film"
+                >
+                  <Trash2 size={14} /> DELETE FILM
+                </button>
+              </div>
             </section>
 
             <div className="theater-viewer-grid">
@@ -1221,6 +1572,12 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
                     </span>
                     <span>
                       <i className="theater-legend-ball" /> ODD BALL
+                    </span>
+                    <span>
+                      <i className="theater-legend-moab" /> M.O.A.B.
+                    </span>
+                    <span>
+                      <i className="theater-legend-vehicle" /> VEHICLE
                     </span>
                   </div>
                   <div className="theater-grid-chip">GRID // {selected.halfSize >= 30 ? '5M' : '2M'}</div>
@@ -1437,10 +1794,15 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
                             title="Jump to this moment"
                           >
                             <span className="theater-feed-time">{fmtTime(ev.t)}</span>
-                            <span className="theater-feed-icon">
+                            <span className="theater-feed-icon" title={eventLabel(ev.type)}>
                               <EventIcon type={ev.type} size={13} />
                             </span>
-                            <span className="theater-feed-text">{ev.text}</span>
+                            <span className="theater-feed-text">
+                              {ev.type === 'moab' || ev.type === 'explosion' || ev.type === 'vehicle' ? (
+                                <em className="theater-feed-kind">{eventLabel(ev.type)} · </em>
+                              ) : null}
+                              {ev.text}
+                            </span>
                           </button>
                         );
                       })

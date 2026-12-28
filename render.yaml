@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: black-umbra
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: CLOUD_SAVE_FILE
+        value: /var/data/cloud-saves.json
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: DEVELOPER_MODE_KEY
+        sync: false
+    disk:
+      name: black-umbra-data
+      mountPath: /var/data
+      sizeGB: 1
