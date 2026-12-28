@@ -314,13 +314,13 @@ export function SettingsModal({
               checked={settings.voiceEnabled}
               onChange={(v) => set('voiceEnabled', v)}
               label="Voice Chat Enabled"
-              hint="Allows the voice panel to use your microphone in lobbies and matches."
+              hint="Voice is opt-in. Turn it on, then click ENABLE VOICE in the lobby or the mic button in a match and allow microphone permission."
             />
             <Toggle
               checked={settings.pushToTalk}
               onChange={(v) => set('pushToTalk', v)}
               label="Push-to-Talk"
-              hint="Hold V to transmit. When off, voice chat uses open mic."
+              hint="Hold V to transmit while Push-to-Talk is on. When off, voice chat uses an open mic."
             />
             <RangeField
               label="Microphone Gain"
@@ -332,6 +332,9 @@ export function SettingsModal({
               onChange={(v) => set('micGain', v)}
             />
           </div>
+          <p className="settings-note">
+            Voice needs HTTPS or localhost and microphone permission. Click ENABLE VOICE in the lobby or the mic button in a match to start it. If the game is open inside another page and mic access is blocked, open it in its own browser tab. M mutes game audio, not your microphone.
+          </p>
         </section>
 
         <section className="settings-section">
@@ -424,12 +427,13 @@ const CONTROLS: [string, string][] = [
   ['1 / 2 / WHEEL', 'Swap weapons'],
   ['Z', 'Drop flag or skull'],
   ['TAB', 'Scoreboard'],
-  ['V', 'Push-to-talk (hold)'],
-  ['ENTER / M', 'Voice / mute microphone'],
+  ['V', 'Push-to-talk (hold, when Push-to-Talk is on)'],
+  ['M', 'Mute or unmute game audio'],
   ['ESC', 'Pause / release cursor'],
 ];
 
 const TIPS = [
+  'Voice chat is opt-in. Click ENABLE VOICE in the lobby or the mic button in a match, then allow microphone permission in your browser. Hold V to talk only when Push-to-Talk is on in Settings.',
   'Your shield recharges after a few seconds without damage. Health does not recharge until you respawn.',
   'Headshots deal bonus damage to health. Strip the shield first, then aim high.',
   'Power weapons respawn on glowing pads. The Raider carries a twin cannon and can ram enemies. SPACE boosts.',

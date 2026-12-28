@@ -92,7 +92,9 @@ function defaultPort(): number {
 
 export function startServer(port = defaultPort(), host = process.env.HOST || '127.0.0.1'): Promise<ServerHandle> {
   const manager = new RoomManager();
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 16_384 });
+  // 64 KB lets WebRTC voice offers/answers with many ICE candidates reach the
+  // room handler, which enforces the per-type limit (16 KB normal, 48 KB voice).
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 65_536 });
   const aliveSockets = new WeakMap<WebSocket, boolean>();
 
   wss.on('connection', (ws: WebSocket) => {

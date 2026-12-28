@@ -25,7 +25,6 @@ import type {
   Team,
 } from '../../shared/types';
 import { normalizeCode } from './joinCode';
-import { sanitizeRoomSettings } from '../../shared/maps';
 import {
   BOT_DIFFICULTY,
   MODES,
@@ -36,7 +35,7 @@ import {
 import { loadSavedForgeDesigns } from './storage';
 import {
   MapThumb,
-  applyModeChange,
+  ServerOutdatedBanner,
   buildMapOptions,
   goalLimits,
   mapInfoForSettings,
@@ -53,6 +52,7 @@ interface LobbyProps {
   onSend: (message: ClientMessage) => void;
   onLeave: () => void;
   voiceSlot?: ReactNode;
+  serverOutdated?: boolean;
 }
 
 const MODE_ORDER: GameMode[] = ['slayer', 'ctf', 'koth', 'oddball', 'infection'];
@@ -119,7 +119,7 @@ function chatTime(ts: number): string {
   }
 }
 
-export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot }: LobbyProps) {
+export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot, serverOutdated = false }: LobbyProps) {
   const mode = room.settings.mode;
   const modeDef = MODES[mode];
   const infection = mode === 'infection';
@@ -155,21 +155,24 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot }: L
     [],
   );
 
+  // Send only the fields that changed. The server merges each patch into the
+  // current room settings, so a quick click right after an arena change can
+  // never resend an old map and undo the pick. The server sanitizes every field.
   const update = (patch: Partial<RoomSettings>) => {
-    onSend({ type: 'roomUpdate', patch: sanitizeRoomSettings({ ...settings, ...patch }, settings) });
+    onSend({ type: 'roomUpdate', patch });
   };
 
   const changeMode = (nextMode: GameMode) => {
-    const next = applyModeChange(settings, nextMode);
-    onSend({ type: 'roomUpdate', patch: sanitizeRoomSettings({ ...next, mode: nextMode }, settings) });
+    if (nextMode === settings.mode) return;
+    onSend({ type: 'roomUpdate', patch: { mode: nextMode } });
   };
 
   const changeMap = (value: string) => {
     const option = mapOptions.find((o) => o.value === value);
-    if (!option) return;
+    if (!option || value === mapValue) return;
     onSend({
       type: 'roomUpdate',
-      patch: sanitizeRoomSettings({ ...settings, mapId: option.mapId, customMap: option.customMap }, settings),
+      patch: { mapId: option.mapId, customMap: option.customMap },
     });
   };
 
@@ -311,6 +314,8 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot }: L
           <span className="code-badge-icon">{copied ? <Check size={17} /> : <Copy size={17} />}</span>
         </button>
       </div>
+
+      {serverOutdated ? <ServerOutdatedBanner placement="lobby" /> : null}
 
       <div className="lobby-layout">
         <main className="lobby-main">

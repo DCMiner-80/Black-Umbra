@@ -35,6 +35,12 @@ import type { MatchPlayerSeed } from './match';
 
 const OPEN = 1;
 const MAX_MESSAGE_BYTES = 16_384;
+// WebRTC offers/answers can grow past the normal message cap when a browser
+// lists many ICE candidates. Let voice signalling use a larger frame limit,
+// while every other message type keeps the 16 KB guard.
+const MAX_VOICE_SIGNAL_BYTES = 49_152;
+const VOICE_SIGNAL_WINDOW_MS = 10_000;
+const MAX_VOICE_SIGNALS_PER_WINDOW = 200;
 const BOT_NAMES = [
   'Vesper', 'Kestrel', 'Mantis', 'Onyx', 'Rook', 'Sable', 'Talon', 'Wraith',
   'Cinder', 'Echo', 'Havoc', 'Juno', 'Nyx', 'Orbit', 'Pyre', 'Quill',
@@ -67,6 +73,8 @@ interface ClientSession {
   voice: { muted: boolean; speaking: boolean };
   lastChatAt: number;
   lastChatText: string;
+  voiceSignalWindowAt: number;
+  voiceSignalCount: number;
   /** Server-verified Developer Mode; never set by client-controlled input. */
   developerMode: boolean;
 }
@@ -161,7 +169,7 @@ export class RoomManager {
       try {
         if (isBinary) return;
         const text = typeof data === 'string' ? data : Buffer.isBuffer(data) ? data.toString('utf8') : String(data);
-        if (text.length > MAX_MESSAGE_BYTES) {
+        if (text.length > MAX_VOICE_SIGNAL_BYTES) {
           try {
             ws.close(1009, 'Message too large');
           } catch {
@@ -178,6 +186,15 @@ export class RoomManager {
         }
         if (!parsed || typeof parsed !== 'object' || typeof (parsed as { type?: unknown }).type !== 'string') {
           if (session) this.sendError(session, 'Invalid message.', 'BAD_MESSAGE');
+          return;
+        }
+        const isVoiceSignal = (parsed as { type?: unknown }).type === 'voiceSignal';
+        if (text.length > (isVoiceSignal ? MAX_VOICE_SIGNAL_BYTES : MAX_MESSAGE_BYTES)) {
+          try {
+            ws.close(1009, 'Message too large');
+          } catch {
+            // ignore
+          }
           return;
         }
         const msg = parsed as IncomingMessage;
@@ -238,6 +255,8 @@ export class RoomManager {
       voice: { muted: true, speaking: false },
       lastChatAt: 0,
       lastChatText: '',
+      voiceSignalWindowAt: 0,
+      voiceSignalCount: 0,
       developerMode: false,
     };
     this.sessions.set(id, session);
@@ -324,11 +343,31 @@ export class RoomManager {
         break;
       }
       case 'voiceSignal': {
+        const room = this.getRoom(session);
+        if (!room) break;
         const to = String((msg as { to?: unknown }).to ?? '');
         const target = this.sessions.get(to);
-        if (target && target.alive && target.id !== session.id) {
-          this.send(target, { type: 'voiceSignal', from: session.id, data: (msg as { data?: unknown }).data ?? null });
+        if (!target || !target.alive || target.id === session.id) break;
+        // Voice is room audio: only relay between members of the same room.
+        if (target.roomId !== room.id) break;
+        if (!this.memberFor(room, session.id) || !this.memberFor(room, target.id)) break;
+        const data = (msg as { data?: unknown }).data;
+        if (!data || typeof data !== 'object' || Array.isArray(data)) break;
+        let wireSize = 0;
+        try {
+          wireSize = JSON.stringify(data).length;
+        } catch {
+          break;
         }
+        if (wireSize > MAX_VOICE_SIGNAL_BYTES) break;
+        const now = Date.now();
+        if (now - session.voiceSignalWindowAt >= VOICE_SIGNAL_WINDOW_MS) {
+          session.voiceSignalWindowAt = now;
+          session.voiceSignalCount = 0;
+        }
+        if (session.voiceSignalCount >= MAX_VOICE_SIGNALS_PER_WINDOW) break;
+        session.voiceSignalCount += 1;
+        this.send(target, { type: 'voiceSignal', from: session.id, data });
         break;
       }
       case 'voicePresence': {

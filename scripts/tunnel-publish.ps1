@@ -1,6 +1,6 @@
 # Publishes the latest built game and server files from this project into the
-# stable public folder, restarts the stable tunnel stack, and checks the public
-# link.
+# stable public folder, restarts the stable tunnel stack, and checks that the
+# public link serves the new game file with the new maps.
 # Usage: npm run tunnel:publish
 param(
   [string]$Target = (Join-Path $env:USERPROFILE 'Black-Umbra-Public')
@@ -13,6 +13,21 @@ function Fail {
   param([string]$Message)
   Write-Host $Message
   exit 1
+}
+
+function Get-AssetPathFromHtml {
+  param([string]$Html)
+  if ([string]::IsNullOrEmpty($Html)) { return '' }
+  $m = [regex]::Match($Html, '/assets/index-[A-Za-z0-9_-]+\.js')
+  if ($m.Success) { return $m.Groups[0].Value }
+  return ''
+}
+
+function Get-BodyLength {
+  param($Response)
+  if ($null -ne $Response.RawContentLength) { return [int64]$Response.RawContentLength }
+  if ($null -ne $Response.Content) { return [int64]$Response.Content.Length }
+  return 0
 }
 
 $Target = [System.IO.Path]::GetFullPath($Target)
@@ -30,6 +45,27 @@ foreach ($name in @('dist', 'server', 'shared')) {
   if (-not (Test-Path (Join-Path $rootFull $name))) { Fail "Missing project folder: $name" }
 }
 
+# Preflight: refuse to publish from an old checkout (for example main) that
+# lacks the new maps and vehicles. This runs BEFORE the build and BEFORE the
+# stable server is stopped, so an old folder cannot replace a newer build.
+$mapsSourcePath = Join-Path $rootFull 'shared\builtinMaps.ts'
+$typesSourcePath = Join-Path $rootFull 'shared\types.ts'
+$weaponsSourcePath = Join-Path $rootFull 'shared\weapons.ts'
+foreach ($probe in @($mapsSourcePath, $typesSourcePath, $weaponsSourcePath)) {
+  if (-not (Test-Path $probe)) {
+    Fail ("Missing project source file: " + $probe + ". Run npm run tunnel:publish from the full game project folder. The stable server was not changed.")
+  }
+}
+$mapsSource = Get-Content $mapsSourcePath -Raw
+$typesSource = Get-Content $typesSourcePath -Raw
+$weaponsSource = Get-Content $weaponsSourcePath -Raw
+$hasNewMaps = ($mapsSource -match 'cinder_reach') -and ($mapsSource -match 'harbor_zero')
+$hasNewVehicles = ($typesSource -match 'goliath') -and ($typesSource -match 'prowler') -and ($weaponsSource -match 'goliath') -and ($weaponsSource -match 'prowler')
+if (-not $hasNewMaps -or -not $hasNewVehicles) {
+  Fail 'This project folder is an OLD build: shared\builtinMaps.ts has no Cinder Reach or Harbor Zero and shared\types.ts / shared\weapons.ts have no Goliath or Prowler vehicles. Do not publish from main or an old checkout. In the project folder run: git fetch origin; git switch freebuff/halo-3-hybrid-shooter-orchestration-plan; git pull; then run npm run tunnel:publish again. The stable server was not changed.'
+}
+Write-Host 'Project source check passed: new maps and vehicles are present.'
+
 Write-Host 'Checking the game build...'
 & node (Join-Path $PSScriptRoot 'ensure-build.mjs')
 if ($LASTEXITCODE -ne 0) {
@@ -38,6 +74,34 @@ if ($LASTEXITCODE -ne 0) {
 if (-not (Test-Path (Join-Path $rootFull 'dist\index.html'))) {
   Fail 'The game build has no dist\index.html. The stable server was not changed.'
 }
+
+$newAssetPath = ''
+try {
+  $newHtml = Get-Content (Join-Path $rootFull 'dist\index.html') -Raw -ErrorAction Stop
+  $newAssetPath = Get-AssetPathFromHtml $newHtml
+} catch { }
+if (-not $newAssetPath) {
+  Fail 'The built dist\index.html does not name a game file (assets/index-*.js). The stable server was not changed.'
+}
+
+# Record what the public link serves right now (old hash) so the summary can
+# show old -> new. Fall back to the stable folder's built HTML when the public
+# link is offline.
+$oldAssetPath = ''
+$stamp = (Get-Date).Ticks.ToString()
+try {
+  $oldHome = Invoke-WebRequest -UseBasicParsing -Uri ($url + '/?t=' + $stamp) -TimeoutSec 6 -ErrorAction Stop
+  $oldAssetPath = Get-AssetPathFromHtml $oldHome.Content
+} catch { }
+if (-not $oldAssetPath) {
+  try {
+    $oldHtml = Get-Content (Join-Path $Target 'dist\index.html') -Raw -ErrorAction Stop
+    $oldAssetPath = Get-AssetPathFromHtml $oldHtml
+  } catch { }
+}
+if (-not $oldAssetPath) { $oldAssetPath = '(unknown)' }
+Write-Host ("Old public game file: " + $oldAssetPath)
+Write-Host ("New game file: " + $newAssetPath)
 
 function Copy-ProjectFolder {
   param([string]$Name)
@@ -76,49 +140,63 @@ if ($LASTEXITCODE -ne 0) {
   Fail 'The stable tunnel stack did not start. See the logs in the stable folder.'
 }
 
-# Check the public link and the new built game file. Retry briefly while
-# Cloudflare routes the new tunnel connection.
-$assetPath = ''
-try {
-  $html = Get-Content (Join-Path $Target 'dist\index.html') -Raw -ErrorAction Stop
-  $m = [regex]::Match($html, '/assets/index-[A-Za-z0-9_-]+\.js')
-  if ($m.Success) { $assetPath = $m.Groups[0].Value }
-} catch { }
-
+# Check the public link. Retry briefly while Cloudflare routes the new tunnel
+# connection. The public page must point at the NEW asset hash, and that file
+# must contain the new map ids.
 $healthOk = $false
 $homeOk = $false
+$homeAsset = ''
+$homeAssetOk = $false
 $assetOk = $false
-for ($i = 0; $i -lt 20; $i++) {
+$mapsInAssetOk = $false
+for ($i = 0; $i -lt 25; $i++) {
+  $stamp = (Get-Date).Ticks.ToString()
   if (-not $healthOk) {
     try {
-      $r = Invoke-WebRequest -UseBasicParsing -Uri "$url/api/health" -TimeoutSec 5 -ErrorAction Stop
+      $r = Invoke-WebRequest -UseBasicParsing -Uri ($url + '/api/health?t=' + $stamp) -TimeoutSec 5 -ErrorAction Stop
       $healthOk = ($r.StatusCode -eq 200 -and $r.Content -match '"ok":true')
     } catch { $healthOk = $false }
   }
-  if (-not $homeOk) {
+  if (-not $homeOk -or -not $homeAssetOk) {
     try {
-      $r = Invoke-WebRequest -UseBasicParsing -Uri "$url/" -TimeoutSec 5 -ErrorAction Stop
+      $r = Invoke-WebRequest -UseBasicParsing -Uri ($url + '/?t=' + $stamp) -TimeoutSec 6 -ErrorAction Stop
+      $homeAsset = Get-AssetPathFromHtml $r.Content
       $homeOk = ($r.StatusCode -eq 200 -and $r.Content -match 'BLACK UMBRA')
-    } catch { $homeOk = $false }
+      $homeAssetOk = ($homeAsset -eq $newAssetPath)
+    } catch {
+      $homeOk = $false
+      $homeAssetOk = $false
+    }
   }
-  if (-not $assetOk -and $assetPath) {
+  if (-not $assetOk -or -not $mapsInAssetOk) {
     try {
-      $r = Invoke-WebRequest -UseBasicParsing -Uri ($url + $assetPath) -TimeoutSec 10 -ErrorAction Stop
-      $assetOk = ($r.StatusCode -eq 200 -and $r.RawContentLength -gt 1000)
-    } catch { $assetOk = $false }
+      $r = Invoke-WebRequest -UseBasicParsing -Uri ($url + $newAssetPath + '?t=' + $stamp) -TimeoutSec 15 -ErrorAction Stop
+      $assetOk = ($r.StatusCode -eq 200 -and (Get-BodyLength $r) -gt 1000)
+      $mapsInAssetOk = ($r.Content -match 'cinder_reach') -and ($r.Content -match 'harbor_zero')
+    } catch {
+      $assetOk = $false
+      $mapsInAssetOk = $false
+    }
   }
-  if ($healthOk -and $homeOk -and $assetOk) { break }
+  if ($healthOk -and $homeOk -and $homeAssetOk -and $assetOk -and $mapsInAssetOk) { break }
   Start-Sleep -Seconds 1
 }
 
-if ($healthOk -and $homeOk -and $assetOk) {
-  Write-Host "Published the latest game and server files to $Target"
-  Write-Host "Public link is ready: $url/"
+if ($healthOk -and $homeOk -and $homeAssetOk -and $assetOk -and $mapsInAssetOk) {
+  Write-Host ("Published the latest game and server files to " + $Target)
+  Write-Host ("Game file change: " + $oldAssetPath + " -> " + $newAssetPath)
+  Write-Host ("Public link is ready: " + $url + "/ (serves " + $newAssetPath + " with cinder_reach and harbor_zero)")
   exit 0
 }
 
 $missing = @()
 if (-not $healthOk) { $missing += '/api/health' }
 if (-not $homeOk) { $missing += 'home page' }
-if (-not $assetOk) { $missing += "built game file $assetPath" }
-Fail ("Files were copied and the stack started, but the public link check failed for: " + ($missing -join ', ') + ". See logs in $Target\.tools.")
+if ($homeOk -and -not $homeAssetOk) {
+  $servedLabel = 'unknown'
+  if ($homeAsset) { $servedLabel = $homeAsset }
+  $missing += ("public home page still serves " + $servedLabel + " instead of " + $newAssetPath)
+}
+if (-not $assetOk) { $missing += ("built game file " + $newAssetPath) }
+if ($assetOk -and -not $mapsInAssetOk) { $missing += ("new map ids cinder_reach and harbor_zero inside " + $newAssetPath) }
+Fail ("Files were copied and the stack started, but the public link check failed for: " + ($missing -join ', ') + ". Old file: " + $oldAssetPath + ". New file: " + $newAssetPath + ". Reload the public link with Ctrl+F5, or wait a minute for Cloudflare. See logs in " + $Target + "\.tools (watch.log and tunnel.log).")

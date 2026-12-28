@@ -26,7 +26,7 @@ The look and feel are an original take on modern tactical shooters. The game doe
 
 Public fixed link: https://black-umbra.dcminer80.dpdns.org/
 
-This link uses the Cloudflare named tunnel `black-umbra` on the domain `dcminer80.dpdns.org`. It works from any normal browser while the game server and tunnel are running on your Windows PC. It uses HTTPS and WSS, so voice chat and multiplayer work through the tunnel.
+This link uses the Cloudflare named tunnel `black-umbra` on the domain `dcminer80.dpdns.org`. It works from any normal browser while the game server and tunnel are running on your Windows PC. It uses HTTPS and WSS, so multiplayer and voice signalling work through the tunnel. Voice audio itself travels peer-to-peer between browsers and can fail on strict networks.
 
 Permanent background mode on Windows:
 
@@ -44,7 +44,7 @@ npm run tunnel:autostart:off # remove the Windows task
 
 Run `npm run tunnel:autostart` in the folder that should stay permanent. That folder gets the scheduled task, and its `.tools/watch.log` and `.tools/tunnel.log` hold the restart and tunnel logs. Tunnel scripts in a worktree or other folder control only that folder's copy, so do not start a second game server on port 3010 while the permanent server runs. To set up the link on a fresh copy, run `npm run tunnel:setup` once to sign in to Cloudflare, install packages, build the game, then run `npm run tunnel:stay`. This works while your Windows user is signed in, the computer is on, and the internet works.
 
-To publish newer game changes to the stable folder, get the latest code in your game project folder, then publish:
+To publish newer game changes to the stable folder, get the latest code in your game project folder, then publish from PowerShell or a terminal on your Windows PC:
 
 ```bash
 git fetch origin
@@ -53,11 +53,15 @@ git pull
 npm run tunnel:publish
 ```
 
-This command builds the game when needed, copies `dist/`, `server/`, and `shared/` into `C:\Users\Dcimi\Black-Umbra-Public`, stops the stable server and tunnel, starts them again from the stable folder, and checks the public link and built game file. Run it from the project folder, not from the stable folder.
+Do not publish from `main` or an old checkout. Those folders still have the old 4-map build (no Cinder Reach or Harbor Zero), so publishing there would copy an old game and server. Always fetch, switch to and pull `freebuff/halo-3-hybrid-shooter-orchestration-plan` first. If `git switch` says the branch already exists locally, run `git switch freebuff/halo-3-hybrid-shooter-orchestration-plan` and then `git pull`.
+
+Before it stops anything, `tunnel:publish` checks the project source for `cinder_reach`, `harbor_zero`, Goliath and Prowler. If they are missing, it stops with a clear message and leaves the stable server unchanged. It then builds the game when needed, prints the old and new `assets/index-<hash>.js` game file, copies `dist/`, `server/`, and `shared/` into `C:\Users\Dcimi\Black-Umbra-Public`, stops the stable server and tunnel, and starts them again from the stable folder.
+
+After the restart, `tunnel:publish` checks the public link itself. It fetches the public home page fresh, confirms it points at the new `assets/index-<hash>.js` file, then downloads that game file and confirms it contains `cinder_reach` and `harbor_zero`. If the public page still serves an old file, or the new map ids are missing, it fails with the old and new file names and points to `.tools\watch.log` and `.tools\tunnel.log` in `C:\Users\Dcimi\Black-Umbra-Public`. Reload the public link with `Ctrl+F5` to drop a cached page. Run `tunnel:publish` from the project folder, not from the stable folder.
 
 Freebuff community page: https://freebuff.com/community/p/black-umbra-orions-descent
 
-This page shows the game copy hosted by Freebuff Sites at https://black-umbra-orions-descent-my57cf.freebuff.site. Freebuff Sites serves static files only, so it cannot run the game's WebSocket server. On that host the game tries its own link first, then connects to the public game server at `wss://black-umbra.dcminer80.dpdns.org/ws`. The community page works while the public tunnel is online. The main menu shows right away, even when the server is offline; the top bar shows the link state, and playlists unlock when the server connects. The files `freebuff-site.json` and `scripts/site-worker.js` are the Freebuff Sites publish setup for that copy. After a new build, publish the site again from Freebuff Desktop (Publish) to update the community page.
+This page shows the game copy hosted by Freebuff Sites at https://black-umbra-orions-descent-my57cf.freebuff.site. Freebuff Sites serves static files only, so it cannot run the game's WebSocket server. On that host the game tries its own link first, then connects to the public game server at `wss://black-umbra.dcminer80.dpdns.org/ws`. The community page works while the public tunnel is online. The main menu shows right away, even when the server is offline; the top bar shows the link state, and playlists unlock when the server connects. The files `freebuff-site.json` and `scripts/site-worker.js` are the Freebuff Sites publish setup for that copy. After a new build, publish the site again from Freebuff Desktop (Publish) to update the community page. Online rooms on the community page use the public PC server, so if that server is still on an old build, new arenas (Cinder Reach and Harbor Zero) revert to Umbra Basin there until the PC publishes. The new client shows an out-of-date server warning when that happens, and the warning goes away once the public server is updated.
 
 Play the current Freebuff preview here: https://pv-c4ce09157fbd-agent37-dca201b7-d7ca-4d78-bb70-b190a19e5a85.freebuff.site/
 
@@ -102,7 +106,7 @@ npm start
 
 If you are on Windows, the game folder has a launcher for you. You do not need to type the npm commands yourself.
 
-1. Open the game folder. If you already have the project, run `git pull` first to get the newest files.
+1. Open the game folder. If you already have the project, switch to the updated branch (`freebuff/halo-3-hybrid-shooter-orchestration-plan`) and run `git pull` first to get the newest files. `main` may still have an old build.
 2. Double-click `start-local.cmd`. Or, in PowerShell inside the game folder, run `.\start-local.cmd`.
 3. The launcher installs packages if needed and asks for a private Developer Mode key the first time. The key input is hidden. You can leave it blank to play with Developer Mode locked.
 4. When a key is entered, the launcher saves it to `.env.local` in the project folder. That file is gitignored, and later launches load the key automatically without asking again.
@@ -136,8 +140,8 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 - `X` — deploy bubble shield.
 - `1` / `2` / mouse wheel — swap weapons.
 - `Z` — drop the flag or skull.
-- `V` (hold) — push-to-talk for voice chat.
-- `M` — mute or unmute audio.
+- `V` (hold) — push-to-talk for voice chat when **Push-to-Talk** is on in Settings. Click **ENABLE VOICE** in a lobby or the mic button in a match first.
+- `M` — mute or unmute game audio. It does not mute or unmute your microphone.
 - `Tab` — scoreboard.
 - `Esc` — pause or release the mouse.
 - Skybike HUD — shows an altitude readout in meters, a flight state (`HOVER`, `CLIMB`, or `DESCEND`), the current missile lock target (`SCANNING` when no enemy is locked), and a boost row that turns orange and shows `TURBO` while the turbo boost is active.
@@ -149,6 +153,12 @@ Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D`
 Goliath driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the heavy cannon, and `E` exits. The Goliath is a heavy siege tank with 460 hull points, a top speed of 10 m/s (14.5 m/s with boost), a slow cannon that hits hard (80 damage per shot), a wider hull and 1.5x ram damage. Stop the Goliath, then move the mouse to swing its turret and heavy cannon around the hull like a tank turret; drive again to return it forward.
 
 Prowler driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the twin pulse repeaters, and `E` exits. The Prowler is a fast attack buggy with 150 hull points, a top speed of 20 m/s (29 m/s with boost), rapid pulse repeaters (9 damage per shot at 6.5 shots per second), a small hull and 0.75x ram damage. Stop the Prowler, then move the mouse to aim its twin repeater pods around the hull; drive again to return them forward.
+
+## Voice chat
+
+Voice chat is opt-in and uses WebRTC. Open a lobby or start a match, click **ENABLE VOICE** in the lobby voice panel (or the microphone button in the match), and allow microphone access in your browser. After voice is active, the microphone button mutes and unmutes you. With **Push-to-Talk** on in **Settings → Voice**, hold `V` to talk; with it off, voice chat uses an open mic. `M` only mutes game audio.
+
+Voice works on `https://` pages and on `http://localhost` or `http://127.0.0.1`. Plain `http://` on another host cannot use the microphone. If the game runs inside another page (for example the Freebuff community page or a preview panel) and the browser blocks microphone capture there, open the game in its own browser tab. Voice audio goes peer-to-peer between browsers, so strict NAT, VPN or office networks can block audio even when signalling connects.
 
 ## Developer Mode
 
@@ -257,7 +267,15 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 - **Developer Mode stays locked:** check that the running server has `DEVELOPER_MODE_KEY` set or that `.env.local` contains `DEVELOPER_MODE_KEY=your-private-key`, then restart the server. Enter the same key in **Settings → Developer** with no extra spaces. The Freebuff preview stays locked until the project owner sets a key on its server.
 - **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.
 - **Public tunnel link does not load:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `.tools/watch.log` and `.tools/tunnel.log` there. The link only works while this PC is on, the user is signed in, and the internet works. If the domain sign-in expired, run `npm run tunnel:setup` again.
-- **The public link lists only the 4 old arenas in the custom lobby, new maps revert to Umbra Basin, or new game changes do not show on the public link:** the public server is still on an old build. The Freebuff community page and the Browser preview already list all 6 arenas; the public link changes only after you publish from your PC. In your game project folder run `git fetch origin`, `git switch freebuff/halo-3-hybrid-shooter-orchestration-plan`, `git pull`, then `npm run tunnel:publish`. Reload the public link with `Ctrl+F5`; it must serve a new `assets/index-<hash>.js` file. If publish fails, check `.tools/watch.log` and `.tools/tunnel.log` in `C:\Users\Dcimi\Black-Umbra-Public`.
+- **The public link lists only the 4 old arenas in the custom lobby, new maps revert to Umbra Basin in a lobby, or new game changes do not show on the public link:** the public server is still on an old build. The Freebuff community page runs the new client but uses that same public PC server for online rooms, so picking Cinder Reach or Harbor Zero there reverts to Umbra Basin until the PC publishes; the new client shows an out-of-date server warning banner when a chosen arena is reverted. The Browser preview runs its own new server and works now. To update the public link, run these commands in your game project folder on the PC, not in the stable folder, and not on `main`:
+  ```bash
+  git fetch origin
+  git switch freebuff/halo-3-hybrid-shooter-orchestration-plan
+  git pull
+  npm run tunnel:publish
+  ```
+  Reload the public link with `Ctrl+F5`. The publish command now stops before copying if the folder lacks the new maps, and it fails unless the public home page serves the new `assets/index-<hash>.js` file with `cinder_reach` and `harbor_zero` inside. If publish fails, check `.tools/watch.log` and `.tools/tunnel.log` in `C:\Users\Dcimi\Black-Umbra-Public`.
+- **Microphone or voice chat does not work:** voice is opt-in. Click **ENABLE VOICE** in the lobby voice panel (or the mic button in a match), then allow microphone permission in the browser address bar. Voice needs HTTPS or localhost. If the game is open inside the Freebuff community page, preview panel or another iframe and the browser blocks mic capture, open the game in its own browser tab (for example the Freebuff site URL directly). On Windows, check **Settings → Privacy & security → Microphone** allows the browser, and check the input device and **Microphone Gain** in **Settings → Voice**. Hold `V` works only when **Push-to-Talk** is on in Settings; `M` mutes game audio, not the mic. Use the mic button in the voice panel to mute or unmute. Voice audio is peer-to-peer WebRTC; strict NAT, VPN or office firewalls can block audio even when the panel shows linked.
 - **No music or sound:** click or press a key once in the game to unlock browser audio, then check **Settings → Music Volume** and **Master Volume**. Music starts when a match begins and adds a lead layer in the final 30 seconds.
-- **Community page shows CONNECTING or RECONNECTING:** the menu still shows, but online play needs the public tunnel. In `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `https://black-umbra.dcminer80.dpdns.org/api/health`. If the page shows an old build, publish the site again from Freebuff Desktop, then reload the page with `Ctrl+F5`.
+- **Community page shows CONNECTING or RECONNECTING:** the menu still shows, but online play needs the public tunnel. In `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `https://black-umbra.dcminer80.dpdns.org/api/health`. If the page shows an old build, publish the site again from Freebuff Desktop, then reload the page with `Ctrl+F5`. If new arenas revert to Umbra Basin on the community page, the public PC server is still old; run `npm run tunnel:publish` on the PC as shown above. If the microphone is blocked inside the community page frame, open the site in its own tab.
 - **Autostart task is missing:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:autostart` again. If Windows blocks it, run PowerShell as administrator.

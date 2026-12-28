@@ -42,6 +42,14 @@ import {
   SettingsModal,
 } from './app/Modals';
 import { ToastStack } from './app/ui';
+import {
+  INITIAL_ARENA_REVERT_GUARD,
+  ServerOutdatedContext,
+  clearPendingArenaRequest,
+  noteArenaRequest,
+  resolveArenaRoomState,
+  type ArenaRevertGuard,
+} from './app/mapChoices';
 import type { MenuTab, ToastItem, ToastKind } from './app/types';
 import ResultsOverlay from './app/ResultsOverlay';
 import GameView, { type GameViewHandle } from './game/GameView';
@@ -68,6 +76,20 @@ const EMPTY_QUEUE: QueueUpdate = {
   humans: 0,
   etaSeconds: null,
 };
+
+/** Drop voice presence entries for players who left the room. */
+function pruneVoicePresence(
+  prev: Record<string, VoicePresence>,
+  allowed: Set<string>,
+): Record<string, VoicePresence> {
+  const ids = Object.keys(prev);
+  if (ids.every((id) => allowed.has(id))) return prev;
+  const next: Record<string, VoicePresence> = {};
+  for (const id of ids) {
+    if (allowed.has(id)) next[id] = prev[id];
+  }
+  return next;
+}
 
 export default function App() {
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
@@ -97,6 +119,7 @@ export default function App() {
   const [applied, setApplied] = useState<AppliedMatch | null>(null);
   const [remotePresence, setRemotePresence] = useState<Record<string, VoicePresence>>({});
   const [voiceArmed, setVoiceArmed] = useState(false);
+  const [serverOutdated, setServerOutdated] = useState(false);
   const [gameChatToast, setGameChatToast] = useState<GameChatToast | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -112,6 +135,7 @@ export default function App() {
   const careerRef = useRef(career);
   const selfIdRef = useRef<string | null>(selfId);
   const roomRef = useRef<RoomState | null>(null);
+  const arenaGuardRef = useRef<ArenaRevertGuard>(INITIAL_ARENA_REVERT_GUARD);
   const activeGameRef = useRef(false);
   profileRef.current = profile;
   settingsRef.current = settings;
@@ -162,6 +186,33 @@ export default function App() {
     clearChatToast();
   }
 
+  function applyArenaGuard(next: ArenaRevertGuard) {
+    if (next === arenaGuardRef.current) return;
+    arenaGuardRef.current = next;
+    setServerOutdated(next.outdated);
+  }
+
+  function resetArenaGuard() {
+    arenaGuardRef.current = INITIAL_ARENA_REVERT_GUARD;
+    setServerOutdated(false);
+  }
+
+  function trackArenaRequestInMessage(message: ClientMessage) {
+    if (message.type === 'createRoom') {
+      const mapId = message.settings?.mapId;
+      if (typeof mapId === 'string') {
+        arenaGuardRef.current = noteArenaRequest(arenaGuardRef.current, mapId);
+      }
+      return;
+    }
+    if (message.type === 'roomUpdate') {
+      const mapId = message.patch?.mapId;
+      if (typeof mapId === 'string') {
+        arenaGuardRef.current = noteArenaRequest(arenaGuardRef.current, mapId);
+      }
+    }
+  }
+
   function resetSession() {
     roomRef.current = null;
     setCurrentRoom(null);
@@ -169,6 +220,7 @@ export default function App() {
     setRemotePresence({});
     setVoiceArmed(false);
     setQueue(EMPTY_QUEUE);
+    resetArenaGuard();
   }
 
   function processSummary(nextSummary: MatchSummary) {
@@ -257,6 +309,7 @@ export default function App() {
         selfIdRef.current = message.id;
         setSelfId(message.id);
         setBooted(true);
+        resetArenaGuard();
         lostNotifiedRef.current = false;
         socketRef.current?.send({ type: 'listRooms' });
         if (hadLostRef.current) {
@@ -290,13 +343,27 @@ export default function App() {
           clearGameState();
           setRemotePresence({});
           setVoiceArmed(false);
+          resetArenaGuard();
           break;
         }
         const prevRoom = roomRef.current;
         roomRef.current = room;
         setCurrentRoom(room);
         setQueue((q) => (q.inQueue ? EMPTY_QUEUE : q));
-        if (!prevRoom || prevRoom.id !== room.id) setRemotePresence({});
+        applyArenaGuard(
+          resolveArenaRoomState(
+            arenaGuardRef.current,
+            room.id,
+            prevRoom ? prevRoom.id : null,
+            room.settings?.mapId,
+          ),
+        );
+        const memberIds = new Set(room.members.map((m) => m.id));
+        if (!prevRoom || prevRoom.id !== room.id) {
+          setRemotePresence({});
+        } else {
+          setRemotePresence((prev) => pruneVoicePresence(prev, memberIds));
+        }
         if (room.status === 'lobby') {
           clearGameState();
         } else if (room.status === 'ended' && room.summary) {
@@ -309,6 +376,8 @@ export default function App() {
         roomRef.current = message.room;
         setCurrentRoom(message.room);
         setQueue(EMPTY_QUEUE);
+        const memberIds = new Set(message.room.members.map((m) => m.id));
+        setRemotePresence((prev) => pruneVoicePresence(prev, memberIds));
         latestSnapshotRef.current = message.snapshot;
         activeGameRef.current = true;
         setActiveGame(true);
@@ -350,15 +419,32 @@ export default function App() {
       }
 
       case 'voiceSignal': {
-        voiceBusRef.current?.push(message.from, message.data);
+        // Only an active room can carry voice signalling. Drop stray frames so
+        // a later VoicePanel never replays old SDP or ICE data.
+        if (!roomRef.current) break;
+        if (typeof message.from === 'string' && message.from.length > 0) {
+          voiceBusRef.current?.push(message.from, message.data);
+        }
         break;
       }
 
       case 'voicePresence': {
         const presence = message.presence;
-        if (presence && typeof presence.playerId === 'string') {
-          setRemotePresence((prev) => ({ ...prev, [presence.playerId]: presence }));
-        }
+        const members = Array.isArray(message.members)
+          ? message.members.filter((id): id is string => typeof id === 'string' && id.length > 0)
+          : null;
+        setRemotePresence((prev) => {
+          let next = prev;
+          if (members) {
+            if (members.length === 0) return Object.keys(prev).length === 0 ? prev : {};
+            next = pruneVoicePresence(prev, new Set(members));
+          }
+          if (!presence || typeof presence.playerId !== 'string' || presence.playerId.length === 0) return next;
+          if (members && !members.includes(presence.playerId)) return next;
+          const existing = next[presence.playerId];
+          if (existing && existing.muted === presence.muted && existing.speaking === presence.speaking) return next;
+          return { ...next, [presence.playerId]: presence };
+        });
         break;
       }
 
@@ -375,6 +461,7 @@ export default function App() {
       }
 
       case 'error': {
+        applyArenaGuard(clearPendingArenaRequest(arenaGuardRef.current));
         pushToast(message.message || 'The server could not complete that request.', 'error');
         break;
       }
@@ -449,7 +536,15 @@ export default function App() {
       pushToast('Not connected to the server yet. Wait a moment and try again.', 'error');
       return false;
     }
-    return socket.send(message);
+    const ok = socket.send(message);
+    if (ok) {
+      if (message.type === 'joinRoom' || message.type === 'leaveRoom') {
+        resetArenaGuard();
+      } else {
+        trackArenaRequestInMessage(message);
+      }
+    }
+    return ok;
   }
 
   function handleGameInput(input: PlayerInput) {
@@ -572,6 +667,7 @@ export default function App() {
       pushToast('Could not create the Forge lobby.', 'error');
       return;
     }
+    trackArenaRequestInMessage({ type: 'createRoom', name: roomName, settings: roomSettings });
     setScreen('menu');
     setMenuTab('custom');
     pushToast(`Creating lobby for "${design.name || 'Forge Map'}"…`, 'info');
@@ -639,6 +735,7 @@ export default function App() {
           onSend={send}
           onLeave={leaveRoom}
           voiceSlot={renderVoice(false)}
+          serverOutdated={serverOutdated}
         />
       ) : screen === 'forge' ? (
         <ForgeView profile={profile} onExit={() => setScreen('menu')} onPlaytest={handlePlaytest} />
@@ -646,33 +743,35 @@ export default function App() {
         <TheaterView onExit={() => setScreen('menu')} />
       ) : (
         <>
-          <MainMenu
-            tab={menuTab}
-            onTab={(tab) => {
-              setMenuTab(tab);
-              setActivePanel(null);
-            }}
-            profile={profile}
-            career={career}
-            progress={progress}
-            connectedReady={connectedReady}
-            socketStatus={socketStatus}
-            pingMs={pingMs}
-            roomsCount={publicRoomCount}
-            rooms={rooms}
-            queue={queue}
-            activePanel={activePanel}
-            onQueue={handleQueue}
-            onCancelQueue={handleCancelQueue}
-            onCreateRoom={handleCreateRoom}
-            onJoinRoom={handleJoinRoom}
-            onRefreshRooms={handleRefreshRooms}
-            onOpenForge={handleOpenForge}
-            onOpenTheater={handleOpenTheater}
-            onOpenProfile={() => setActivePanel('profile')}
-            onOpenSettings={() => setActivePanel('settings')}
-            onOpenHowTo={() => setActivePanel('howto')}
-          />
+          <ServerOutdatedContext.Provider value={serverOutdated}>
+            <MainMenu
+              tab={menuTab}
+              onTab={(tab) => {
+                setMenuTab(tab);
+                setActivePanel(null);
+              }}
+              profile={profile}
+              career={career}
+              progress={progress}
+              connectedReady={connectedReady}
+              socketStatus={socketStatus}
+              pingMs={pingMs}
+              roomsCount={publicRoomCount}
+              rooms={rooms}
+              queue={queue}
+              activePanel={activePanel}
+              onQueue={handleQueue}
+              onCancelQueue={handleCancelQueue}
+              onCreateRoom={handleCreateRoom}
+              onJoinRoom={handleJoinRoom}
+              onRefreshRooms={handleRefreshRooms}
+              onOpenForge={handleOpenForge}
+              onOpenTheater={handleOpenTheater}
+              onOpenProfile={() => setActivePanel('profile')}
+              onOpenSettings={() => setActivePanel('settings')}
+              onOpenHowTo={() => setActivePanel('howto')}
+            />
+          </ServerOutdatedContext.Provider>
 
           {queue.inQueue ? <QueueOverlay queue={queue} onCancel={handleCancelQueue} /> : null}
 
