@@ -21,11 +21,14 @@ import { defaultSettingsForMode } from '../shared/maps';
 import { GameSocket, type SocketStatus } from './app/socket';
 import {
   loadCareer,
+  loadOnboardingSeen,
   loadProfile,
   loadSavedForgeDesigns,
   loadSettings,
   replaceSavedForgeDesigns,
+    resetOnboardingSeen,
   saveCareer,
+  saveOnboardingSeen,
   saveProfile,
   saveSettings,
 } from './app/storage';
@@ -38,6 +41,9 @@ import {
   type CareerData,
 } from './app/progression';
 import { MainMenu } from './app/MainMenu';
+import { AccountPanel } from './app/AccountPanel';
+import { newRequestId, readAccountToken } from './app/account';
+import { Onboarding } from './app/Onboarding';
 import { Lobby } from './app/Lobby';
 import {
   HowToPlayModal,
@@ -121,7 +127,7 @@ function writeResumeToken(token: string | null): void {
 }
 
 type Screen = 'menu' | 'forge' | 'theater';
-type ActivePanel = 'profile' | 'settings' | 'howto' | null;
+type ActivePanel = 'profile' | 'settings' | 'howto' | 'account' | null;
 
 interface GameChatToast {
   id: number;
@@ -160,6 +166,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('menu');
   const [menuTab, setMenuTab] = useState<MenuTab>('play');
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => !loadOnboardingSeen());
 
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [queue, setQueue] = useState<QueueUpdate>(EMPTY_QUEUE);
@@ -219,6 +226,7 @@ export default function App() {
   const resumeTimerRef = useRef<number | null>(null);
   const processedSummariesRef = useRef<Set<string>>(new Set());
   const pendingCloudRef = useRef<Map<string, PendingCloudRequest>>(new Map());
+  const pendingAccountRef = useRef<Map<string, { resolve: (message: ServerMessage) => void; timer: number }>>(new Map());
   const toastIdRef = useRef(0);
   const chatToastSeqRef = useRef(0);
   const chatToastTimerRef = useRef<number | null>(null);
@@ -346,6 +354,9 @@ export default function App() {
     setCareer(result.career);
     saveCareer(result.career);
     setApplied(result);
+    // Signed-in players get their cloud save and account refreshed after a match.
+    // The server credits career stats from its own match summary.
+    void autoSyncAccountProgress();
   }
 
   function showGameChat(message: ChatMessage) {
@@ -382,6 +393,71 @@ export default function App() {
         action: pending.action,
         message,
       });
+    }
+  }
+
+  function settleAccountRequest(requestId: string, message: ServerMessage): void {
+    const pending = pendingAccountRef.current.get(requestId);
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pendingAccountRef.current.delete(requestId);
+    pending.resolve(message);
+  }
+
+  function failPendingAccount(message: string): void {
+    for (const [requestId, pending] of [...pendingAccountRef.current]) {
+      window.clearTimeout(pending.timer);
+      pendingAccountRef.current.delete(requestId);
+      pending.resolve({ type: 'error', message });
+    }
+  }
+
+  function requestAccount(message: ClientMessage): Promise<ServerMessage> {
+    const requestId = (message as { requestId?: string }).requestId ?? '';
+    const socket = socketRef.current;
+    if (!socket || !socket.isOpen()) {
+      return Promise.resolve({ type: 'error', message: 'Not connected to the server yet. Wait a moment and try again.' });
+    }
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        settleAccountRequest(requestId, { type: 'error', message: 'Account request timed out. Try again.' });
+      }, CLOUD_REQUEST_TIMEOUT_MS);
+      pendingAccountRef.current.set(requestId, { resolve, timer });
+      if (!socket.send(message)) {
+        settleAccountRequest(requestId, { type: 'error', message: 'Could not send the account request. Check your connection.' });
+      }
+    });
+  }
+
+  async function autoSyncAccountProgress(): Promise<void> {
+    const token = readAccountToken();
+    if (!token || !socketRef.current?.isOpen()) return;
+    let saveData: string | undefined;
+    try {
+      saveData = handleExportBackup();
+    } catch {
+      saveData = undefined;
+    }
+    const existingCode = cloudCodeRef.current;
+    try {
+      const res = await requestAccount({
+        type: 'accountSync',
+        requestId: newRequestId('autosync'),
+        token,
+        career: careerRef.current,
+        ...(existingCode ? { cloudCode: existingCode } : {}),
+        ...(saveData ? { saveData } : {}),
+      });
+      if (res.type === 'accountState' && res.ok && res.account?.cloudCode && res.account.cloudCode !== cloudCodeRef.current) {
+        const normalized = normalizeCloudCode(res.account.cloudCode);
+        if (normalized) {
+          cloudCodeRef.current = normalized;
+          setCloudCode(normalized);
+          writeCloudCode(normalized);
+        }
+      }
+    } catch {
+      // Auto-sync is best effort; the next manual sync or match retries it.
     }
   }
 
@@ -431,6 +507,7 @@ export default function App() {
     setSocketStatus(status);
     if (status === 'reconnecting' || status === 'offline') {
       failPendingCloud('Connection lost. Cloud request cancelled.');
+      failPendingAccount('Connection lost. Account request cancelled.');
     }
 
     if (status === 'connected') {
@@ -451,6 +528,12 @@ export default function App() {
       const dev = settingsRef.current;
       if (dev.developerMode || dev.developerKey.trim().length > 0) {
         socket?.send({ type: 'setDevMode', enabled: dev.developerMode, key: dev.developerKey });
+      }
+      // Re-bind a saved account session so matches finished after a reconnect
+      // still credit the signed-in account. No pending promise is needed.
+      const accountToken = readAccountToken();
+      if (accountToken) {
+        socket?.send({ type: 'accountMe', requestId: newRequestId('bind'), token: accountToken });
       }
       return;
     }
@@ -496,6 +579,26 @@ export default function App() {
 
   function handleMessage(message: ServerMessage) {
     switch (message.type) {
+      case 'accountState':
+      case 'leaderboard': {
+        if (message.requestId && pendingAccountRef.current.has(message.requestId)) {
+          settleAccountRequest(message.requestId, message);
+          break;
+        }
+        // A silent reconnect bind (accountMe with no waiter) can report the
+        // account's linked cloud code. Adopt it so the next sync or auto-sync
+        // updates that save instead of creating a second, orphaned cloud save.
+        if (message.type === 'accountState' && message.ok && message.account?.cloudCode) {
+          const linkedCode = normalizeCloudCode(message.account.cloudCode);
+          if (linkedCode && linkedCode !== cloudCodeRef.current) {
+            cloudCodeRef.current = linkedCode;
+            setCloudCode(linkedCode);
+            writeCloudCode(linkedCode);
+          }
+        }
+        break;
+      }
+
       case 'welcome': {
         const wasResumeAttempt = sentResumeRef.current;
         const wasPendingResume = resumePendingRef.current;
@@ -699,6 +802,11 @@ export default function App() {
       }
 
       case 'error': {
+        if (message.requestId) {
+          // Routed to the account request that owns this id; its panel shows the message.
+          settleAccountRequest(message.requestId, message);
+          break;
+        }
         applyArenaGuard(clearPendingArenaRequest(arenaGuardRef.current));
         pushToast(message.message || 'The server could not complete that request.', 'error');
         break;
@@ -734,6 +842,8 @@ export default function App() {
       }
       for (const pending of pendingCloudRef.current.values()) window.clearTimeout(pending.timer);
       pendingCloudRef.current.clear();
+      for (const pending of pendingAccountRef.current.values()) window.clearTimeout(pending.timer);
+      pendingAccountRef.current.clear();
       socket.close();
       if (socketRef.current === socket) socketRef.current = null;
     };
@@ -899,6 +1009,18 @@ export default function App() {
     setScreen('theater');
   }
 
+  function dismissOnboarding() {
+    saveOnboardingSeen();
+    setShowOnboarding(false);
+  }
+
+  function handleReplayOnboarding() {
+    resetOnboardingSeen();
+    setActivePanel(null);
+    setMenuTab('play');
+    setShowOnboarding(true);
+  }
+
   function handlePractice() {
     if (!connectedReady) {
       pushToast('Not connected to the server yet.', 'error');
@@ -1001,6 +1123,14 @@ export default function App() {
     return { ok: true, message: 'Cloud save loaded. Profile, career, settings and Forge maps are updated.' };
   }
 
+  function handleAccountCloudCode(rawCode: string): void {
+    const normalized = normalizeCloudCode(rawCode);
+    if (!normalized) return;
+    cloudCodeRef.current = normalized;
+    setCloudCode(normalized);
+    writeCloudCode(normalized);
+  }
+
   function handlePlaytest(design: ForgeDesign) {
     if (!connectedReady) {
       pushToast('Not connected to the server yet.', 'error');
@@ -1038,6 +1168,14 @@ export default function App() {
   // ---------- Derived render data ----------
 
   const inGame = activeGame && currentRoom !== null;
+  const onboardingVisible =
+    showOnboarding &&
+    screen === 'menu' &&
+    menuTab === 'play' &&
+    activePanel === null &&
+    currentRoom === null &&
+    !inGame &&
+    !queue.inQueue;
   const showOffline = booted && (socketStatus === 'reconnecting' || socketStatus === 'offline');
   const publicRoomCount = useMemo(() => rooms.filter((r) => !r.isPrivate).length, [rooms]);
   const voiceMembers = useMemo(
@@ -1162,6 +1300,7 @@ export default function App() {
               onOpenProfile={() => setActivePanel('profile')}
               onOpenSettings={() => setActivePanel('settings')}
               onOpenHowTo={() => setActivePanel('howto')}
+              onOpenAccount={() => setActivePanel('account')}
             />
           </ServerOutdatedContext.Provider>
 
@@ -1190,7 +1329,31 @@ export default function App() {
             />
           ) : null}
 
-          {activePanel === 'howto' ? <HowToPlayModal onClose={() => setActivePanel(null)} /> : null}
+          {activePanel === 'howto' ? (
+            <HowToPlayModal onClose={() => setActivePanel(null)} onReplayGuide={handleReplayOnboarding} />
+          ) : null}
+
+          <AccountPanel
+            open={activePanel === 'account'}
+            onClose={() => setActivePanel(null)}
+            connected={connectedReady}
+            profile={profile}
+            career={career}
+            cloudCode={cloudCode}
+            exportBackup={handleExportBackup}
+            request={requestAccount}
+            onRestoreCloudCode={handleCloudLoad}
+            onCloudCodeChange={handleAccountCloudCode}
+            pushToast={pushToast}
+          />
+
+          {onboardingVisible ? (
+            <Onboarding
+              onPractice={handlePractice}
+              onOpenHowTo={() => setActivePanel('howto')}
+              onDismiss={dismissOnboarding}
+            />
+          ) : null}
 
         </>
       )}

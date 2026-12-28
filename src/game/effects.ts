@@ -1360,6 +1360,62 @@ export class FxSystem {
     }
   }
 
+  /** Ground dust and grit ring kicked up when a Skybike or Gunship touches down. */
+  landingDust(pos: { x: number; y: number; z: number }, yaw = 0, scale = 1): void {
+    const s = Math.max(0.5, Math.min(1.8, Number.isFinite(scale) ? scale : 1));
+    const groundY = Math.max(0.05, pos.y + 0.08);
+    const puffs = Math.round(11 * s);
+    for (let i = 0; i < puffs; i++) {
+      const a = (i / puffs) * Math.PI * 2 + yaw * 0.5 + (Math.random() - 0.5) * 0.35;
+      const r0 = 0.3 + Math.random() * 0.35;
+      const sp = (2.2 + Math.random() * 2.4) * s;
+      this.smokePool.spawn({
+        x: pos.x + Math.cos(a) * r0,
+        y: groundY + Math.random() * 0.12,
+        z: pos.z + Math.sin(a) * r0,
+        vx: Math.cos(a) * sp,
+        vy: 0.35 + Math.random() * 0.55,
+        vz: Math.sin(a) * sp,
+        life: 0.55 + Math.random() * 0.38,
+        size: 0.28 * s,
+        sizeEnd: 1.05 * s,
+        color: Math.random() > 0.5 ? '#8b7f6f' : '#a2937f',
+        brightness: 0.72,
+        alpha: 0.3,
+        gravity: -0.18,
+        drag: 2.5,
+        rotVel: (Math.random() - 0.5) * 1.1,
+        fadeIn: 0.08,
+        fadePow: 1.6,
+      });
+    }
+    // A low, slower skirt of dust that hangs around the pad for a beat.
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + yaw * 0.5 + 0.4;
+      const sp = (1.1 + Math.random() * 1.3) * s;
+      this.smokePool.spawn({
+        x: pos.x + Math.cos(a) * 0.55 * s,
+        y: groundY,
+        z: pos.z + Math.sin(a) * 0.55 * s,
+        vx: Math.cos(a) * sp,
+        vy: 0.2 + Math.random() * 0.25,
+        vz: Math.sin(a) * sp,
+        life: 0.85 + Math.random() * 0.4,
+        size: 0.42 * s,
+        sizeEnd: 1.45 * s,
+        color: '#7d7266',
+        brightness: 0.6,
+        alpha: 0.22,
+        gravity: -0.12,
+        drag: 3.0,
+        rotVel: (Math.random() - 0.5) * 0.7,
+        fadeIn: 0.14,
+        fadePow: 1.8,
+      });
+    }
+    this.sparks({ x: pos.x, y: groundY + 0.04, z: pos.z }, '#b7a68c', 4, 1.6 * s, 0.26, 4, 0.18);
+  }
+
   explosion(x: number, y: number, z: number, radius: number, color = '#ffb45e'): void {
     while (this.explosions.length >= 5) {
       const old = this.explosions.shift()!;

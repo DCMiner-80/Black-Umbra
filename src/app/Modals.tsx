@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   Check,
   CircleDot,
@@ -884,7 +884,7 @@ const TIPS = [
   'The bubble shield blocks gunfire and explosions for ten seconds. Step inside to reset the fight.',
 ];
 
-export function HowToPlayModal({ onClose }: { onClose: () => void }) {
+export function HowToPlayModal({ onClose, onReplayGuide }: { onClose: () => void; onReplayGuide?: () => void }) {
   return (
     <Modal title="How to Play" eyebrow="FIELD MANUAL // BLACK UMBRA" onClose={onClose} size="lg">
       <div className="howto-layout">
@@ -934,6 +934,13 @@ export function HowToPlayModal({ onClose }: { onClose: () => void }) {
           </section>
         </div>
       </div>
+      {onReplayGuide ? (
+        <div className="howto-replay-row">
+          <button type="button" className="btn btn-ghost btn-sm howto-replay" onClick={onReplayGuide}>
+            <RotateCcw size={14} /> REPLAY FIRST-TIME GUIDE
+          </button>
+        </div>
+      ) : null}
     </Modal>
   );
 }
@@ -986,11 +993,82 @@ export function QueueOverlay({ queue, onCancel }: { queue: QueueUpdate; onCancel
 
 // ---------- Official trailer ----------
 
+// Short sound-cue captions for the trailer. The trailer has no spoken words: the
+// burned-in lines are gameplay tags and title cards, so captions describe audio.
+const TRAILER_CC_CUES: { start: number; end: number; text: string }[] = [
+  { start: 0, end: 2.4, text: '[Battle music · distant gunfire]' },
+  { start: 2.4, end: 4.8, text: '[Tank cannon blast]' },
+  { start: 4.8, end: 7.2, text: '[Rifle fire]' },
+  { start: 7.2, end: 9.6, text: '[Explosion · rifle fire]' },
+  { start: 9.6, end: 12, text: '[Frag grenade blast]' },
+  { start: 12, end: 14.4, text: '[Rocket launch · explosion]' },
+  { start: 14.4, end: 16.8, text: '[Rifle fire · hex shield hum]' },
+  { start: 16.8, end: 19.2, text: '[Tank cannon blast]' },
+  { start: 19.2, end: 21.6, text: '[Rifle fire · respawn tone]' },
+  { start: 21.6, end: 26, text: '[Gunship rotor roar]' },
+  { start: 26, end: 28, text: '[Jet engines · rising siren]' },
+  { start: 28, end: 30.5, text: '[Siren rises · jet flyby]' },
+  { start: 30.5, end: 32, text: '[Low rumble · music cuts out]' },
+  { start: 32, end: 35.2, text: '[M.O.A.B. detonation · massive blast]' },
+  { start: 35.2, end: 40.1, text: '[Music resolves · title stinger]' },
+];
+
+// Complete timed text version: every on-screen line plus the sound cues.
+const TRAILER_TEXT_VERSION: { time: string; kind: 'line' | 'sound'; text: string }[] = [
+  { time: '0:00', kind: 'line', text: 'LIVE GAMEPLAY // HARBOR ZERO · REAL IN-GAME FOOTAGE // NO CGI' },
+  { time: '0:00', kind: 'sound', text: 'Battle music and distant gunfire' },
+  { time: '0:02', kind: 'line', text: 'VANGUARD MBT // 120MM CANNON' },
+  { time: '0:02', kind: 'sound', text: 'Tank cannon blast' },
+  { time: '0:05', kind: 'line', text: 'FIRST-PERSON // HARBOR ZERO' },
+  { time: '0:05', kind: 'sound', text: 'Rifle fire' },
+  { time: '0:07', kind: 'line', text: 'HOSTILE CONTACT // HARBOR ZERO' },
+  { time: '0:07', kind: 'sound', text: 'Explosion and rifle fire' },
+  { time: '0:10', kind: 'line', text: 'FRAG OUT // HARBOR ZERO' },
+  { time: '0:10', kind: 'sound', text: 'Frag grenade blast' },
+  { time: '0:12', kind: 'line', text: 'KESTREL AH-9 // ROCKET RUN' },
+  { time: '0:12', kind: 'sound', text: 'Rocket launch and explosion' },
+  { time: '0:14', kind: 'line', text: 'HEX SHIELD // LIVE FIREFIGHT' },
+  { time: '0:14', kind: 'sound', text: 'Rifle fire and hex shield hum' },
+  { time: '0:17', kind: 'line', text: 'VANGUARD MBT // SECOND VOLLEY' },
+  { time: '0:17', kind: 'sound', text: 'Tank cannon blast' },
+  { time: '0:19', kind: 'line', text: 'RESPAWN // RE-ENGAGE' },
+  { time: '0:19', kind: 'sound', text: 'Rifle fire' },
+  { time: '0:22', kind: 'line', text: 'KESTREL AH-9 // LOW-ALTITUDE RUN' },
+  { time: '0:22', kind: 'sound', text: 'Gunship rotor roar' },
+  { time: '0:24', kind: 'line', text: 'HARBOR ZERO // LIVE MATCH' },
+  { time: '0:24', kind: 'sound', text: 'Gunfire and explosion' },
+  { time: '0:26', kind: 'line', text: 'M.O.A.B. INBOUND · LIVE WARHEAD RELEASE // CLEAR THE BLAST ZONE' },
+  { time: '0:26', kind: 'sound', text: 'Jet engines and rising siren' },
+  { time: '0:27', kind: 'line', text: 'COUNTDOWN 3 · 2 · 1' },
+  { time: '0:31', kind: 'line', text: 'BRACE FOR IMPACT' },
+  { time: '0:31', kind: 'sound', text: 'Low rumble and jet flyby; music cuts out' },
+  { time: '0:32', kind: 'line', text: 'M.O.A.B. DETONATED · MOTHER OF ALL BOMBS // LIVE IN-GAME DETONATION' },
+  { time: '0:32', kind: 'sound', text: 'Massive M.O.A.B. detonation' },
+  { time: '0:35', kind: 'line', text: '100% REAL IN-GAME FOOTAGE // CAPTURED LIVE' },
+  { time: '0:35', kind: 'sound', text: 'Music resolves with title stinger' },
+  { time: '0:36', kind: 'line', text: 'BLACK UMBRA · BLACK-UMBRA.DCMINER80.DPDNS.ORG' },
+  { time: '0:36', kind: 'line', text: 'TACTICAL WARFARE // 2+ PLAYERS ONLINE' },
+  { time: '0:36', kind: 'line', text: '5 MODES // 8 ARENAS // 6 VEHICLES // M.O.A.B. · PLAY FREE NOW' },
+  { time: '0:37', kind: 'line', text: 'NO DOWNLOAD // DESKTOP AND MOBILE BROWSER' },
+];
+
 export function TrailerModal({ onClose }: { onClose: () => void }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [captionsOn, setCaptionsOn] = useState(true);
+  const [cueIndex, setCueIndex] = useState(0);
+
+  const syncCaptions = () => {
+    const t = videoRef.current?.currentTime ?? 0;
+    setCueIndex(TRAILER_CC_CUES.findIndex((cue) => t >= cue.start && t < cue.end));
+  };
+
+  const activeCue = cueIndex >= 0 ? TRAILER_CC_CUES[cueIndex] : null;
+
   return (
     <Modal title="BLACK UMBRA — Official Trailer" eyebrow="LIVE IN-GAME FOOTAGE // 40 SECONDS" onClose={onClose} size="xl">
       <div className="trailer-player">
         <video
+          ref={videoRef}
           className="trailer-video"
           src="/video/black-umbra-trailer.mp4"
           poster="/images/trailer-poster.jpg"
@@ -999,11 +1077,45 @@ export function TrailerModal({ onClose }: { onClose: () => void }) {
           playsInline
           preload="metadata"
           aria-label="BLACK UMBRA official gameplay trailer"
+          onTimeUpdate={syncCaptions}
+          onSeeked={syncCaptions}
+          onLoadedMetadata={syncCaptions}
         />
+        <button
+          type="button"
+          className={`trailer-cc-toggle${captionsOn ? ' is-on' : ''}`}
+          aria-pressed={captionsOn}
+          aria-label={captionsOn ? 'Turn trailer sound captions off' : 'Turn trailer sound captions on'}
+          onClick={() => {
+            if (!captionsOn) syncCaptions();
+            setCaptionsOn((on) => !on);
+          }}
+        >
+          CC {captionsOn ? 'ON' : 'OFF'}
+        </button>
+        {captionsOn && activeCue ? (
+          <div className="trailer-cc-line" role="status" aria-live="polite">
+            {activeCue.text}
+          </div>
+        ) : null}
       </div>
       <p className="trailer-caption">
-        Real in-game footage from live matches, ending with the M.O.A.B. detonation. Turn your sound on.
+        Real in-game footage from live matches, ending with the M.O.A.B. detonation. Turn your sound on. Captions and a full text version are below.
       </p>
+      <details className="trailer-text-version">
+        <summary>TEXT VERSION // TIMED LINES &amp; SOUND CUES</summary>
+        <p className="trailer-text-note">
+          The trailer has no spoken words. This text lists the on-screen lines and sound cues by time.
+        </p>
+        <ol className="trailer-text-list">
+          {TRAILER_TEXT_VERSION.map((entry, index) => (
+            <li key={`${entry.time}-${index}`} className={`trailer-text-item trailer-text-item--${entry.kind}`}>
+              <span className="trailer-text-time">{entry.time}</span>
+              <span className={`trailer-text-${entry.kind}`}>{entry.kind === 'sound' ? `[${entry.text}]` : entry.text}</span>
+            </li>
+          ))}
+        </ol>
+      </details>
     </Modal>
   );
 }

@@ -327,6 +327,11 @@ interface VehicleRunner {
   turretAimPitch: number;
   smokeTimer: number;
   boostTimer: number;
+  /** True while a flying vehicle rests on the ground, deck or ramp. */
+  grounded: boolean;
+  /** Smoothed chassis tilt that matches the ramp slope while landed. */
+  rampPitch: number;
+  rampRoll: number;
   current: VehicleSnapshot;
 }
 
@@ -1282,6 +1287,9 @@ export class GameEngine {
       const turretYaw = typeof v.turretYaw === 'number' && Number.isFinite(v.turretYaw) ? normalizeAngle(v.turretYaw) : 0;
       const turretPitch = typeof v.turretPitch === 'number' && Number.isFinite(v.turretPitch) ? v.turretPitch : 0;
       let r = this.vehicles.get(v.id);
+      const isNewVehicle = !r;
+      const wasDestroyed = r ? r.current.destroyedAt !== null || r.current.health <= 0 : false;
+      const nowDestroyed = v.destroyedAt !== null || v.health <= 0;
       if (!r) {
         const model = createVehicleModel(kind, this.factory);
         this.scene.add(model.group);
@@ -1312,6 +1320,9 @@ export class GameEngine {
           turretAimPitch: turretPitch,
           smokeTimer: 0,
           boostTimer: 0,
+          grounded: true,
+          rampPitch: 0,
+          rampRoll: 0,
           current: v,
         };
         this.vehicles.set(v.id, r);
@@ -1348,6 +1359,10 @@ export class GameEngine {
       }
       r.current = v;
       r.maxHealth = v.maxHealth;
+      if (!isNewVehicle) {
+        if (!wasDestroyed && nowDestroyed) this.handleVehicleDestroyed(r, v);
+        else if (wasDestroyed && !nowDestroyed) this.handleVehicleRespawned(r, v);
+      }
     }
     for (const [id, r] of this.vehicles) {
       if (!seen.has(id)) {
@@ -1356,6 +1371,27 @@ export class GameEngine {
         this.vehicles.delete(id);
       }
     }
+  }
+
+  /** Feed line + wreck alert cue when a vehicle is destroyed. */
+  private handleVehicleDestroyed(r: VehicleRunner, v: VehicleSnapshot): void {
+    this.hud.addVehicleFeed(r.kind, 'destroyed');
+    const dist = this.camera.position.distanceTo(_a.set(v.x, v.y + 1, v.z));
+    const near = clamp(1 - dist / 55, 0, 1);
+    if (near > 0.04) this.audio.vehicleDestroyedCue(near);
+  }
+
+  /** Feed line + rebuild cue when a wrecked vehicle returns at its spawn pad. */
+  private handleVehicleRespawned(r: VehicleRunner, v: VehicleSnapshot): void {
+    r.grounded = true;
+    r.rampPitch = 0;
+    r.rampRoll = 0;
+    r.model.group.rotation.x = 0;
+    r.model.group.rotation.z = 0;
+    this.hud.addVehicleFeed(r.kind, 'respawned');
+    const dist = this.camera.position.distanceTo(_a.set(v.x, v.y + 1, v.z));
+    const near = clamp(1 - dist / 55, 0, 1);
+    if (near > 0.04) this.audio.vehicleRespawnCue(near);
   }
 
   private handleLocalSnapshot(prevLocal: PlayerSnapshot | null, snapshot: GameSnapshot, now: number): void {
@@ -3071,6 +3107,19 @@ export class GameEngine {
     }
   }
 
+  /** Touchdown feedback: dust burst, landing thud and a camera dip for the pilot. */
+  private emitVehicleLanding(r: VehicleRunner, x: number, y: number, z: number, yaw: number, localDriver: boolean): void {
+    const scale = r.kind === 'gunship' ? 1.3 : 1;
+    this.fx?.landingDust({ x, y, z }, yaw, scale);
+    const dist = this.camera.position.distanceTo(_a.set(x, y + 0.8, z));
+    const near = localDriver ? 1 : clamp(1 - dist / 42, 0, 1);
+    if (near > 0.03) this.audio.vehicleLand(localDriver ? 1 : near * 0.7);
+    if (localDriver) {
+      this.triggerLandingDip(3.4);
+      this.shake = Math.min(1, this.shake + 0.1);
+    }
+  }
+
   private updateVehicles(dt: number, renderTime: number): void {
     const nowPerf = performance.now();
     for (const r of this.vehicles.values()) {
@@ -3145,20 +3194,50 @@ export class GameEngine {
       group.rotation.y = yaw;
       const spec = vehicleViewSpec(r.kind);
       const flying = spec.flying;
-      let targetRoll = 0.24;
-      if (!destroyed) {
-        if (spec.camera.bank > 0) {
-          const bank = clamp(-steer * (spec.camera.bank * 0.885) - (Math.abs(speed) > 4 ? steer * 0.12 : 0), -spec.camera.bank, spec.camera.bank);
-          targetRoll = bank * Math.min(1, 0.35 + Math.abs(speed) / 14);
-        } else {
-          targetRoll = 0;
+      const localDriver = this.local?.vehicleId === r.id;
+      // Touchdown detection and ramp slope tilt for flying vehicles. Wrecks and
+      // parked craft reset to grounded so a respawn never fires a false landing.
+      let rampTargetPitch = 0;
+      let rampTargetRoll = 0;
+      if (flying && !destroyed && this.map) {
+        const radius = VEHICLE_SPECS[normalizeVehicleKind(r.kind)].radius;
+        const map = this.map;
+        const support = supportHeightAt(x, z, radius, map.colliders, y + 0.6, map.ramps);
+        const seated = y <= support + 0.06 && Math.abs(vy) < 0.6;
+        const landedNow = seated || (r.grounded && y <= support + 0.35 && Math.abs(vy) < 0.9);
+        if (landedNow && !r.grounded) this.emitVehicleLanding(r, x, y, z, yaw, localDriver);
+        r.grounded = landedNow;
+        if (landedNow) {
+          // Sample the surface fore/aft and left/right to match a ramp deck.
+          const halfBase = r.kind === 'gunship' ? 1.35 : 0.95;
+          const fX = -Math.sin(yaw);
+          const fZ = -Math.cos(yaw);
+          const rX = Math.cos(yaw);
+          const rZ = -Math.sin(yaw);
+          const maxH = y + 1.0;
+          const hF = supportHeightAt(x + fX * halfBase, z + fZ * halfBase, radius * 0.6, map.colliders, maxH, map.ramps);
+          const hB = supportHeightAt(x - fX * halfBase, z - fZ * halfBase, radius * 0.6, map.colliders, maxH, map.ramps);
+          const hR = supportHeightAt(x + rX * halfBase, z + rZ * halfBase, radius * 0.6, map.colliders, maxH, map.ramps);
+          const hL = supportHeightAt(x - rX * halfBase, z - rZ * halfBase, radius * 0.6, map.colliders, maxH, map.ramps);
+          rampTargetPitch = Math.atan(clamp((hF - hB) / (2 * halfBase), -0.42, 0.42));
+          rampTargetRoll = Math.atan(clamp((hR - hL) / (2 * halfBase), -0.42, 0.42));
         }
+      } else if (flying) {
+        r.grounded = true;
       }
+      const rampFollow = 1 - Math.exp(-(r.grounded ? 10 : 6) * dt);
+      r.rampPitch += (rampTargetPitch - r.rampPitch) * rampFollow;
+      r.rampRoll += (rampTargetRoll - r.rampRoll) * rampFollow;
+      let bankRoll = 0;
+      if (spec.camera.bank > 0) {
+        bankRoll = clamp(-steer * (spec.camera.bank * 0.885) - (Math.abs(speed) > 4 ? steer * 0.12 : 0), -spec.camera.bank, spec.camera.bank);
+        bankRoll *= Math.min(1, 0.35 + Math.abs(speed) / 14);
+      }
+      const targetRoll = destroyed ? 0.24 : (flying && r.grounded) ? r.rampRoll + bankRoll * 0.25 : bankRoll;
       group.rotation.z += (targetRoll - group.rotation.z) * Math.min(1, dt * (flying ? 6 : 4));
-      const targetPitch = destroyed ? -0.1 : pitch;
+      const targetPitch = destroyed ? -0.1 : pitch + (flying ? r.rampPitch : 0);
       group.rotation.x += (targetPitch - group.rotation.x) * Math.min(1, dt * (flying ? 8 : 10));
       // Turret aim: the local driver follows live aim; remote vehicles follow snapshots.
-      const localDriver = this.local?.vehicleId === r.id;
       let targetTurretYaw = 0;
       let targetTurretPitch = 0;
       if (!destroyed) {
@@ -3388,7 +3467,7 @@ export class GameEngine {
       const shakeY = (Math.random() - 0.5) * this.shake * 0.16;
       const camX = this.vehicleCamX + shakeX;
       const camZ = this.vehicleCamZ + (Math.random() - 0.5) * this.shake * 0.16;
-      const camY = clamp(this.vehicleCamY + shakeY, 1.4, hardCamMaxY);
+      const camY = clamp(this.vehicleCamY + shakeY + this.cameraDip.value * 0.6, 1.4, hardCamMaxY);
       camera.position.set(camX, camY, camZ);
       this.world?.updateCascadeShadow(camX, camZ);
       // Look along the turret pitch so the crosshair matches where the cannon fires.

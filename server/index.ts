@@ -267,6 +267,11 @@ export function startServer(port = defaultPort(), host = process.env.HOST || '12
         sendJson(res, 200, { ok: true, game: 'BLACK UMBRA', rooms: s.rooms, players: s.players, reports: s.reports, uptime: s.uptime });
         return;
       }
+      if (pathname === '/api/leaderboard' && (req.method === 'GET' || req.method === 'HEAD')) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        sendJson(res, 200, { ok: true, entries: manager.leaderboard(), updatedAt: Date.now() });
+        return;
+      }
       if (pathname.startsWith('/api/')) {
         sendJson(res, 404, { ok: false, error: 'Unknown API route' });
         return;

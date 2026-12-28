@@ -9,6 +9,42 @@ export const PROFILE_KEY = 'black-umbra-profile-v1';
 export const SETTINGS_KEY = 'black-umbra-settings-v1';
 export const CAREER_KEY = 'black-umbra-stats-v1';
 export const FORGE_DESIGNS_KEY = 'black-umbra-forge-designs-v1';
+export const ONBOARDING_KEY = 'black-umbra-onboarding-seen-v1';
+
+// Keeps the guide closed for the rest of this page session when browser storage is blocked.
+let onboardingSeenInMemory = false;
+
+/** True after the new-operator briefing was dismissed in this browser. */
+export function loadOnboardingSeen(): boolean {
+  if (onboardingSeenInMemory) return true;
+  try {
+    const seen = window.localStorage.getItem(ONBOARDING_KEY) === '1';
+    if (seen) onboardingSeenInMemory = true;
+    return seen;
+  } catch {
+    return false;
+  }
+}
+
+/** Marks the new-operator briefing as seen so it stays closed on later visits. */
+export function saveOnboardingSeen(): void {
+  onboardingSeenInMemory = true;
+  try {
+    window.localStorage.setItem(ONBOARDING_KEY, '1');
+  } catch {
+    // Storage can be disabled. The guide still stays closed for this session.
+  }
+}
+
+/** Clears the seen flag so the new-operator briefing shows again on the next visit. */
+export function resetOnboardingSeen(): void {
+  onboardingSeenInMemory = false;
+  try {
+    window.localStorage.removeItem(ONBOARDING_KEY);
+  } catch {
+    // Storage can be disabled. Nothing else to clear.
+  }
+}
 
 function readJson(key: string): unknown {
   try {

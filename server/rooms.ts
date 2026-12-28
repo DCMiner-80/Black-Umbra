@@ -1,11 +1,13 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import type {
+  AccountView,
   BotDifficulty,
   ChatMessage,
   ClientMessage,
   ForgeDesign,
   GameMode,
+  LeaderboardEntry,
   LobbyMember,
   MatchSummary,
   OperatorClass,
@@ -35,6 +37,7 @@ import { clamp, randomId } from '../shared/collision';
 import { Match } from './match';
 import type { MatchPlayerSeed } from './match';
 import { CloudSaveStore } from './cloudStore';
+import { AccountStore } from './accountStore';
 
 const OPEN = 1;
 const MAX_MESSAGE_BYTES = 16_384;
@@ -47,6 +50,9 @@ const MAX_VOICE_SIGNAL_BYTES = 49_152;
 const MAX_CLOUD_SAVE_FRAME_BYTES = 65_536;
 const VOICE_SIGNAL_WINDOW_MS = 10_000;
 const MAX_VOICE_SIGNALS_PER_WINDOW = 200;
+// Failed account sign-in/registration attempts are throttled per session.
+const ACCOUNT_AUTH_WINDOW_MS = 30_000;
+const ACCOUNT_AUTH_MAX_FAILURES = 10;
 
 /** Public server safety limits and timers. Exported for tests and documentation. */
 export const SERVER_LIMITS = {
@@ -109,6 +115,10 @@ interface ClientSession {
   messageCount: number;
   roomActionWindowAt: number;
   roomActionCount: number;
+  accountAuthWindowAt: number;
+  accountAuthFailures: number;
+  /** Account session token proven by register/login/me, used to credit finished matches. */
+  accountToken: string | null;
   /** Server-verified Developer Mode; never set by client-controlled input. */
   developerMode: boolean;
 }
@@ -219,6 +229,12 @@ function isRoomAction(type: string): boolean {
     case 'reportPlayer':
     case 'cloudSave':
     case 'cloudLoad':
+    case 'accountRegister':
+    case 'accountLogin':
+    case 'accountSync':
+    case 'accountLogout':
+    case 'accountMe':
+    case 'leaderboardGet':
       return true;
     default:
       return false;
@@ -233,14 +249,24 @@ export class RoomManager {
   private readonly queues = new Map<PlaylistId, QueueBucket>();
   private readonly reports: PlayerReport[] = [];
   private readonly cloudStore: CloudSaveStore;
+  private readonly accountStore: AccountStore;
   private stepTimer: ReturnType<typeof setInterval> | null = null;
   private secondTimer: ReturnType<typeof setInterval> | null = null;
   private readonly startedAt = Date.now();
   private readonly helloTimeoutMs: number;
 
-  constructor(options: { helloTimeoutMs?: number; cloudStore?: CloudSaveStore; cloudSaveFile?: string } = {}) {
+  constructor(
+    options: {
+      helloTimeoutMs?: number;
+      cloudStore?: CloudSaveStore;
+      cloudSaveFile?: string;
+      accountStore?: AccountStore;
+      accountFile?: string;
+    } = {},
+  ) {
     this.helloTimeoutMs = options.helloTimeoutMs ?? SERVER_LIMITS.helloTimeoutMs;
     this.cloudStore = options.cloudStore ?? new CloudSaveStore({ filePath: options.cloudSaveFile });
+    this.accountStore = options.accountStore ?? new AccountStore({ filePath: options.accountFile });
     this.stepTimer = setInterval(() => this.stepRoomTicks(), 1000 / TICK_RATE);
     this.secondTimer = setInterval(() => this.secondTick(), 1000);
     // Do not hold the event loop open because of timers.
@@ -264,6 +290,11 @@ export class RoomManager {
     this.rooms.clear();
     this.queues.clear();
     this.reports.length = 0;
+  }
+
+  /** Public global leaderboard, also served over HTTP at /api/leaderboard. */
+  leaderboard(limit?: number): LeaderboardEntry[] {
+    return this.accountStore.leaderboard(limit);
   }
 
   stats(): { rooms: number; players: number; uptime: number; reports: number } {
@@ -316,7 +347,11 @@ export class RoomManager {
         }
         const frameType = (parsed as { type?: unknown }).type;
         const isVoiceSignal = frameType === 'voiceSignal';
-        const isCloudSave = frameType === 'cloudSave';
+        // Account register/sync can carry the same 60,000-character backup as cloudSave.
+        const isCloudSave =
+          frameType === 'cloudSave' ||
+          frameType === 'accountRegister' ||
+          frameType === 'accountSync';
         const frameLimit = isCloudSave
           ? MAX_CLOUD_SAVE_FRAME_BYTES
           : isVoiceSignal
@@ -460,6 +495,9 @@ export class RoomManager {
       messageCount: 0,
       roomActionWindowAt: 0,
       roomActionCount: 0,
+      accountAuthWindowAt: 0,
+      accountAuthFailures: 0,
+      accountToken: null,
       developerMode: false,
     };
     this.sessions.set(id, session);
@@ -491,6 +529,8 @@ export class RoomManager {
     existing.messageCount = 0;
     existing.roomActionWindowAt = 0;
     existing.roomActionCount = 0;
+    existing.accountAuthWindowAt = 0;
+    existing.accountAuthFailures = 0;
     existing.lastChatAt = 0;
     existing.lastChatText = '';
     member.connected = true;
@@ -610,6 +650,17 @@ export class RoomManager {
   private handleMessage(session: ClientSession, msg: IncomingMessage): void {
     if (msg.type === 'cloudSave' || msg.type === 'cloudLoad') {
       this.handleCloudMessage(session, msg);
+      return;
+    }
+    if (
+      msg.type === 'accountRegister' ||
+      msg.type === 'accountLogin' ||
+      msg.type === 'accountSync' ||
+      msg.type === 'accountLogout' ||
+      msg.type === 'accountMe' ||
+      msg.type === 'leaderboardGet'
+    ) {
+      this.handleAccountMessage(session, msg);
       return;
     }
     if (!this.allowMessage(session, msg.type)) return;
@@ -779,6 +830,172 @@ export class RoomManager {
     const result = this.cloudStore.load((msg as { code?: unknown }).code);
     if (result.ok) reply({ ok: true, code: result.code, data: result.data, updatedAt: result.updatedAt });
     else reply({ ok: false, message: result.message });
+  }
+
+  /** Save a backup for an account and link the resulting cloud recovery code. */
+  private applyAccountCloudBackup(token: string, rawSaveData: unknown, rawCloudCode: unknown): AccountView | null {
+    const hasData = typeof rawSaveData === 'string' && rawSaveData.length > 0;
+    if (!hasData) {
+      const rawCode = typeof rawCloudCode === 'string' && rawCloudCode.trim() ? rawCloudCode : '';
+      if (!rawCode) return null;
+      const loaded = this.cloudStore.load(rawCode);
+      if (!loaded.ok) return null;
+      const linked = this.accountStore.linkCloudCode(token, loaded.code);
+      return linked.ok ? linked.account : null;
+    }
+    const rawCode = typeof rawCloudCode === 'string' && rawCloudCode.trim() ? rawCloudCode : undefined;
+    let saved = this.cloudStore.save(rawSaveData, rawCode);
+    if (!saved.ok && rawCode && /not found/i.test(saved.message)) {
+      // The old recovery code is gone; make a fresh one for this account.
+      saved = this.cloudStore.save(rawSaveData);
+    }
+    if (!saved.ok) return null;
+    const linked = this.accountStore.linkCloudCode(token, saved.code);
+    return linked.ok ? linked.account : null;
+  }
+
+  /** Cloud accounts and the global leaderboard. Always replies so client promises settle. */
+  private handleAccountMessage(session: ClientSession, msg: IncomingMessage): void {
+    const type = msg.type as
+      | 'accountRegister'
+      | 'accountLogin'
+      | 'accountSync'
+      | 'accountLogout'
+      | 'accountMe'
+      | 'leaderboardGet';
+    const action: 'register' | 'login' | 'sync' | 'logout' | 'me' | undefined =
+      type === 'accountRegister'
+        ? 'register'
+        : type === 'accountLogin'
+          ? 'login'
+          : type === 'accountSync'
+            ? 'sync'
+            : type === 'accountLogout'
+              ? 'logout'
+              : type === 'accountMe'
+                ? 'me'
+                : undefined;
+    const rawId = (msg as { requestId?: unknown }).requestId;
+    const rawRequestId = typeof rawId === 'string' ? rawId : '';
+    const validRequestId = rawRequestId.length > 0 && rawRequestId.length <= 80 && rawRequestId.trim().length > 0;
+    const requestId = validRequestId ? rawRequestId : rawRequestId.slice(0, 80);
+
+    if (type === 'leaderboardGet') {
+      if (!validRequestId) {
+        this.send(session, { type: 'error', message: 'Leaderboard request id is invalid.', code: 'BAD_REQUEST', requestId: requestId || undefined });
+        return;
+      }
+      if (!this.allowMessage(session, msg.type)) {
+        this.send(session, { type: 'error', message: 'Too many leaderboard requests. Slow down.', code: 'RATE_LIMITED', requestId });
+        return;
+      }
+      this.send(session, { type: 'leaderboard', requestId, entries: this.accountStore.leaderboard(), updatedAt: Date.now() });
+      return;
+    }
+
+    const reply = (payload: { ok: boolean; message?: string; token?: string; account?: AccountView; leaderboard?: LeaderboardEntry[] }): void => {
+      this.send(session, { type: 'accountState', requestId, ...(action ? { action } : {}), ...payload });
+    };
+    if (!validRequestId) {
+      reply({ ok: false, message: 'Account request id is invalid.' });
+      return;
+    }
+    if (!this.allowMessage(session, msg.type)) {
+      reply({ ok: false, message: 'Too many account requests. Slow down.' });
+      return;
+    }
+
+    const now = Date.now();
+    const tokenValue = (msg as { token?: unknown }).token;
+    const token = typeof tokenValue === 'string' ? tokenValue : '';
+
+    if (type === 'accountRegister' || type === 'accountLogin') {
+      if (now - session.accountAuthWindowAt >= ACCOUNT_AUTH_WINDOW_MS) {
+        session.accountAuthWindowAt = now;
+        session.accountAuthFailures = 0;
+      }
+      if (session.accountAuthFailures >= ACCOUNT_AUTH_MAX_FAILURES) {
+        reply({ ok: false, message: 'Too many account attempts. Wait a moment and try again.' });
+        return;
+      }
+      if (type === 'accountRegister') {
+        const result = this.accountStore.register(
+          (msg as { name?: unknown }).name,
+          (msg as { passphrase?: unknown }).passphrase,
+        );
+        if (!result.ok) {
+          session.accountAuthFailures += 1;
+          reply({ ok: false, message: result.message });
+          return;
+        }
+        session.accountAuthFailures = 0;
+        const issuedToken = result.session.token;
+        session.accountToken = issuedToken;
+        let account = result.session.account;
+        const rawSaveData = (msg as { saveData?: unknown }).saveData;
+        const rawCloudCode = (msg as { cloudCode?: unknown }).cloudCode;
+        const linked = this.applyAccountCloudBackup(issuedToken, rawSaveData, rawCloudCode);
+        if (linked) account = linked;
+        const message =
+          typeof rawSaveData === 'string' && rawSaveData.length > 0 && !linked
+            ? 'Account created, but the cloud backup could not be saved. Use SYNC PROGRESS to try again.'
+            : undefined;
+        reply({ ok: true, ...(message ? { message } : {}), token: issuedToken, account, leaderboard: this.accountStore.leaderboard() });
+        return;
+      }
+      const result = this.accountStore.login((msg as { name?: unknown }).name, (msg as { passphrase?: unknown }).passphrase);
+      if (!result.ok) {
+        session.accountAuthFailures += 1;
+        reply({ ok: false, message: result.message });
+        return;
+      }
+      session.accountAuthFailures = 0;
+      session.accountToken = result.session.token;
+      reply({ ok: true, token: result.session.token, account: result.session.account, leaderboard: this.accountStore.leaderboard() });
+      return;
+    }
+
+    if (type === 'accountMe') {
+      const account = this.accountStore.authenticate(token);
+      if (!account) {
+        reply({ ok: false, message: 'Session expired. Sign in again.' });
+        return;
+      }
+      session.accountToken = token;
+      reply({ ok: true, account, leaderboard: this.accountStore.leaderboard() });
+      return;
+    }
+
+    if (type === 'accountLogout') {
+      this.accountStore.logout(token);
+      if (session.accountToken === token) session.accountToken = null;
+      reply({ ok: true, message: 'Signed out.' });
+      return;
+    }
+
+    // accountSync: uploads cloud save/settings data and refreshes the account view.
+    // Career counters from the client are ignored; finished matches credit them.
+    const synced = this.accountStore.sync(token);
+    if (!synced.ok) {
+      reply({ ok: false, message: synced.message });
+      return;
+    }
+    session.accountToken = token;
+    let account = synced.account;
+    let warning: string | undefined;
+    const rawSaveData = (msg as { saveData?: unknown }).saveData;
+    if (typeof rawSaveData === 'string' && rawSaveData.length > 0) {
+      const linked = this.applyAccountCloudBackup(token, rawSaveData, (msg as { cloudCode?: unknown }).cloudCode);
+      if (linked) account = linked;
+      else warning = 'Account refreshed, but the cloud backup could not be updated.';
+    }
+    reply({
+      ok: true,
+      ...(warning ? { message: warning } : {}),
+      token,
+      account,
+      leaderboard: this.accountStore.leaderboard(),
+    });
   }
 
   // ---------- Low level send helpers ----------
@@ -2034,8 +2251,34 @@ export class RoomManager {
     match.clearEvents();
   }
 
+  /** Credit finished matches to signed-in players using server match results only. */
+  private creditAccountsForSummary(room: RoomInternal, summary: MatchSummary | null): void {
+    if (!summary) return;
+    for (const member of room.members) {
+      if (member.isBot) continue;
+      const session = this.sessions.get(member.id);
+      if (!session || session.roomId !== room.id || !session.accountToken) continue;
+      const result = summary.players.find((p) => p.id === member.id && !p.isBot);
+      if (!result) continue;
+      const won = summary.winner !== null && summary.winner === result.team;
+      const flagMedals = result.medals.filter((m) => /flag/i.test(m)).length;
+      const captures = summary.mode === 'ctf' ? Math.max(flagMedals, won ? 1 : 0) : flagMedals;
+      const credited = this.accountStore.creditMatch(session.accountToken, {
+        won,
+        kills: result.kills,
+        deaths: result.deaths,
+        assists: result.assists,
+        captures,
+        medals: result.medals.length,
+        xp: result.xp,
+      });
+      if (!credited.ok && /expired/i.test(credited.message)) session.accountToken = null;
+    }
+  }
+
   private finalizeMatch(room: RoomInternal, now: number): void {
     if (room.match?.summary) room.summary = room.match.summary;
+    this.creditAccountsForSummary(room, room.summary);
     // Keep disconnected players who can still resume inside the grace window so
     // their result and XP are ready when they return.
     const keepPending = (id: string): boolean => {

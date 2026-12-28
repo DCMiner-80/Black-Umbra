@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AlertTriangle,
+  ExternalLink,
   Headphones,
   Loader2,
   Mic,
@@ -11,7 +12,13 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { DEFAULT_KEYBINDS, type GameSettings, type Team, type VoicePresence } from '../../shared/types';
-import { VoiceClient, type PeerStatus, type VoiceState } from './VoiceClient';
+import {
+  VoiceClient,
+  isEmbeddedFrame,
+  microphoneBlockedByPolicy,
+  type PeerStatus,
+  type VoiceState,
+} from './VoiceClient';
 import type { VoiceSignalBus } from './signalBus';
 import '../styles/voice.css';
 
@@ -55,14 +62,6 @@ interface MemberStatus {
 
 const FALLBACK_COLOR = '#62e8ff';
 const EMPTY_MUTED_IDS: string[] = [];
-
-function isEmbeddedFrame(): boolean {
-  try {
-    return typeof window !== 'undefined' && window.self !== window.top;
-  } catch {
-    return true;
-  }
-}
 
 function openInOwnTab(): void {
   try {
@@ -243,6 +242,18 @@ export function VoicePanel({
   const voiceOff = !settings.voiceEnabled || state === 'disabled';
   const voiceLive = state === 'active' && settings.voiceEnabled;
   const pttLabel = pttKeyLabel(pttKey);
+  // Embedded pages (such as the Freebuff community page) and documents whose
+  // permissions policy blocks the microphone need an early, visible way out.
+  const embeddedFrame = isEmbeddedFrame();
+  const micPolicyBlocked = microphoneBlockedByPolicy();
+  const frameLimitsVoice = embeddedFrame || micPolicyBlocked;
+  const frameBlockedHint = embeddedFrame
+    ? 'This embedded window may block the microphone. Open the game in its own browser tab for voice.'
+    : 'This page policy blocks the microphone. Open the game in its own browser tab for voice.';
+  // Only permission, security and policy failures should push the new-tab action first.
+  // Missing or busy microphones keep the error text and retry as the main action.
+  const openTabFirstOnError =
+    frameLimitsVoice && Boolean(error) && /permission|blocked|denied|embedded|policy|not allowed|security|own browser tab/i.test(error ?? '');
 
   const statusFor = (member: VoicePanelMember): MemberStatus => {
     const isSelf = member.id === selfId;
@@ -397,14 +408,16 @@ export function VoicePanel({
           : 'Mute microphone'
         : state === 'requesting'
           ? 'Requesting microphone…'
-          : state === 'error'
-            ? (error ?? 'Microphone error. Click to retry.')
-            : voiceOff
-              ? 'Voice chat is disabled in Settings'
+                  : state === 'error'
+          ? (error ?? 'Microphone error. Click to retry.')
+          : voiceOff
+            ? 'Voice chat is disabled in Settings'
+            : frameLimitsVoice
+              ? `Enable voice chat (${frameBlockedHint})`
               : 'Enable voice chat';
 
     return (
-      <div className={rootClass} data-voice-state={state}>
+      <div className={rootClass} data-voice-state={state} data-embedded={embeddedFrame ? 'true' : 'false'}>
         <button
           type="button"
           className={`voice-mic-btn voice-mic-btn--${micTone}`}
@@ -474,19 +487,64 @@ export function VoicePanel({
           ) : voiceOff ? (
             <span className="voice-pill-text voice-pill-text--off">VOICE OFF</span>
           ) : state === 'error' ? (
-            <button
-              type="button"
-              className="voice-chip-btn voice-chip-btn--error"
-              onClick={handleEnable}
-              title={error ?? 'Microphone error. Click to retry.'}
-            >
-              <AlertTriangle size={12} aria-hidden="true" /> MIC ERROR · RETRY
-            </button>
+            <>
+              {error ? (
+                <span className="voice-pill-error" role="alert" title={error}>
+                  {error}
+                </span>
+              ) : null}
+              {openTabFirstOnError ? (
+                <button
+                  type="button"
+                  className="voice-chip-btn voice-chip-btn--frame"
+                  onClick={openInOwnTab}
+                  title={error ?? frameBlockedHint}
+                  aria-label={`Open the game in its own tab for voice. ${error ?? frameBlockedHint}`}
+                >
+                  <ExternalLink size={12} aria-hidden="true" /> MIC BLOCKED · OPEN TAB
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="voice-chip-btn voice-chip-btn--error"
+                    onClick={handleEnable}
+                    title={error ?? 'Microphone error. Click to retry.'}
+                    aria-label={`${error ?? 'Microphone error.'} Click to retry.`}
+                  >
+                    <AlertTriangle size={12} aria-hidden="true" /> MIC ERROR · RETRY
+                  </button>
+                  {frameLimitsVoice ? (
+                    <button
+                      type="button"
+                      className="voice-chip-btn voice-chip-btn--frame"
+                      onClick={openInOwnTab}
+                      title={frameBlockedHint}
+                      aria-label={`Open in a new tab for voice. ${frameBlockedHint}`}
+                    >
+                      <ExternalLink size={12} aria-hidden="true" /> OPEN TAB
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </>
           ) : (
             <button type="button" className="voice-chip-btn voice-chip-btn--enable" onClick={handleEnable}>
               <Mic size={12} aria-hidden="true" /> ENABLE VOICE
             </button>
           )}
+
+          {frameLimitsVoice && state !== 'active' && state !== 'requesting' && state !== 'error' ? (
+            <button
+              type="button"
+              className="voice-chip-btn voice-chip-btn--frame voice-pill-tab"
+              onClick={openInOwnTab}
+              aria-label={`Open in a new tab for voice. ${frameBlockedHint}`}
+              title={frameBlockedHint}
+            >
+              <ExternalLink size={12} aria-hidden="true" /> VOICE IN NEW TAB
+            </button>
+          ) : null}
 
           {voiceLive && settings.pushToTalk ? (
             <span className={`voice-ptt-mini${speaking && !muted ? ' is-on' : ''}`}>
@@ -512,7 +570,7 @@ export function VoicePanel({
   }
 
   return (
-    <section className={rootClass} aria-label="Voice chat" data-voice-state={state}>
+    <section className={rootClass} aria-label="Voice chat" data-voice-state={state} data-embedded={embeddedFrame ? 'true' : 'false'}>
       <header className="voice-head">
         <div className="voice-head-title">
           <span className="voice-head-icon" aria-hidden="true">
@@ -533,11 +591,24 @@ export function VoicePanel({
         <div className="voice-error" role="alert">
           <AlertTriangle size={15} aria-hidden="true" />
           <span>{error}</span>
-          {isEmbeddedFrame() ? (
+          {frameLimitsVoice ? (
             <button type="button" className="voice-error-tab" onClick={openInOwnTab}>
               OPEN IN NEW TAB
             </button>
           ) : null}
+        </div>
+      ) : null}
+
+      {frameLimitsVoice && state !== 'active' && state !== 'error' ? (
+        <div className="voice-frame-note" role="status">
+          <AlertTriangle size={15} aria-hidden="true" />
+          <span>
+            {embeddedFrame ? 'Embedded window: voice may be blocked here.' : 'This page blocks the microphone.'} Open the
+            game in its own tab for full squad comms.
+          </span>
+          <button type="button" className="voice-error-tab" onClick={openInOwnTab}>
+            OPEN IN NEW TAB
+          </button>
         </div>
       ) : null}
 

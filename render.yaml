@@ -4,17 +4,21 @@ services:
     runtime: node
     plan: starter
     region: oregon
-    buildCommand: npm ci && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
+      - key: NODE_VERSION
+        value: 22
       - key: NODE_ENV
         value: production
       - key: HOST
         value: 0.0.0.0
       - key: CLOUD_SAVE_FILE
         value: /var/data/cloud-saves.json
+      - key: ACCOUNT_FILE
+        value: /var/data/accounts.json
       - key: ALLOWED_ORIGINS
         sync: false
       - key: DEVELOPER_MODE_KEY

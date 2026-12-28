@@ -196,7 +196,7 @@ interface PolicyDocument extends Document {
   permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
 }
 
-function isEmbeddedFrame(): boolean {
+export function isEmbeddedFrame(): boolean {
   try {
     return typeof window !== 'undefined' && window.self !== window.top;
   } catch {
@@ -205,7 +205,7 @@ function isEmbeddedFrame(): boolean {
   }
 }
 
-function microphoneBlockedByPolicy(): boolean {
+export function microphoneBlockedByPolicy(): boolean {
   try {
     if (typeof document === 'undefined') return false;
     const doc = document as PolicyDocument;

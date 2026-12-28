@@ -582,6 +582,78 @@
   color: #e3b8ff;
 }
 
+/* ---------- Vehicle wreck respawn tracker ---------- */
+.bu-vehicle-respawn {
+  position: absolute;
+  top: 312px;
+  left: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 208px;
+  pointer-events: none;
+}
+.bu-vehicle-respawn[hidden] { display: none; }
+.bu-wreck-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  background: linear-gradient(90deg, rgba(5, 12, 19, 0.84), rgba(5, 12, 19, 0.32));
+  border-left: 2px solid #ffb25c;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #ffe9c4;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+  animation: buFeedIn 0.18s ease-out;
+}
+.bu-wreck-row[hidden] { display: none; }
+.bu-wreck-mark {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  background: #ffb25c;
+  transform: rotate(45deg);
+  box-shadow: 0 0 8px rgba(255, 150, 70, 0.6);
+}
+.bu-wreck-name { color: #fff3d6; }
+.bu-wreck-label { color: rgba(225, 235, 240, 0.62); font-size: 8px; letter-spacing: 0.12em; }
+.bu-wreck-timer { margin-left: auto; color: #ffcf8a; font-variant-numeric: tabular-nums; }
+.bu-wreck-row.is-ready { border-left-color: #8be28b; }
+.bu-wreck-row.is-ready .bu-wreck-mark { background: #8be28b; box-shadow: 0 0 8px rgba(139, 226, 139, 0.55); }
+.bu-wreck-row.is-ready .bu-wreck-timer { color: #b9ffe6; }
+.bu-kf-row.bu-kf-vehicle { border-right-color: #ffb25c; }
+.bu-kf-row.bu-kf-vehicle.is-respawned { border-right-color: #8be28b; }
+.bu-kf-vname {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #fff3d6;
+}
+.bu-kf-veta {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: #ffcf8a;
+}
+.bu-kf-row.bu-kf-vehicle.is-respawned .bu-kf-weapon {
+  color: #b9ffe6;
+  border-color: rgba(139, 226, 139, 0.35);
+}
+@media (max-width: 1180px) {
+  .bu-vehicle-respawn { width: 184px; }
+}
+@media (max-width: 940px) {
+  .bu-vehicle-respawn { top: 146px; left: 14px; width: 170px; }
+}
+@media (max-width: 700px) {
+  .bu-vehicle-respawn { width: 152px; }
+  .bu-wreck-row { font-size: 8px; padding: 3px 7px; }
+}
+
 /* ---------- Announcements, medals, popups ---------- */
 .bu-announce {
   position: absolute;
@@ -2598,5 +2670,33 @@
   .bu-objective { top: 122px; }
   .bu-killfeed { top: 168px; }
   .bu-dev-badge { bottom: 240px; }
+}
+
+/* Vehicle wreck respawn timers and rebuild feed. */
+.bu-vehicle-respawn { top: 312px; }
+.bu-wreck-row {
+  background: linear-gradient(90deg, rgba(13, 14, 14, 0.88), rgba(13, 14, 14, 0.42));
+  border-left-color: var(--hud-sand);
+  color: var(--hud-bone);
+  text-shadow: none;
+  animation: none;
+}
+.bu-wreck-mark { background: var(--hud-sand); box-shadow: none; }
+.bu-wreck-name { color: var(--hud-bone); }
+.bu-wreck-label { color: var(--hud-dim); letter-spacing: 0.1em; }
+.bu-wreck-timer { color: var(--hud-sand); }
+.bu-wreck-row.is-ready { border-left-color: #9fbf9a; }
+.bu-wreck-row.is-ready .bu-wreck-mark { background: #9fbf9a; box-shadow: none; }
+.bu-wreck-row.is-ready .bu-wreck-timer { color: #cfe3c9; }
+.bu-kf-row.bu-kf-vehicle { border-right-color: var(--hud-sand); }
+.bu-kf-row.bu-kf-vehicle.is-respawned { border-right-color: #9fbf9a; }
+.bu-kf-vname { color: var(--hud-bone); }
+.bu-kf-veta { color: var(--hud-sand); }
+.bu-kf-row.bu-kf-vehicle.is-respawned .bu-kf-weapon {
+  color: #cfe3c9;
+  border-color: rgba(159, 191, 154, 0.38);
+}
+@media (max-width: 940px) {
+  .bu-vehicle-respawn { top: 168px; }
 }
 

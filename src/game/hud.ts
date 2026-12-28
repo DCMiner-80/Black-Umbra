@@ -8,7 +8,7 @@ import type {
   Team,
   VehicleKind,
 } from '../../shared/types';
-import { MODES, WEAPONS, HILL_RADIUS, VEHICLE_SPECS, normalizeVehicleKind } from '../../shared/weapons';
+import { MODES, WEAPONS, HILL_RADIUS, VEHICLE_SPECS, VEHICLE_RESPAWN_MS, normalizeVehicleKind } from '../../shared/weapons';
 import { emblemSvg } from '../app/emblemArt';
 
 // Tactical HUD palette: muted steel for Alpha, muted copper for Bravo.
@@ -103,6 +103,16 @@ const ENTER_PROMPT: Record<VehicleKind, string> = {
   tank: 'ENTER TANK',
   gunship: 'ENTER GUNSHIP',
 };
+
+/** Whole seconds until a destroyed vehicle rebuilds at its pad, never below zero. */
+export function vehicleRespawnSeconds(destroyedAt: number, serverNow: number): number {
+  return Math.max(0, Math.ceil((destroyedAt + VEHICLE_RESPAWN_MS - serverNow) / 1000));
+}
+
+/** Compact countdown label for the wreck tracker. */
+export function vehicleRespawnLabel(seconds: number): string {
+  return seconds > 0 ? `${seconds}s` : 'READY';
+}
 const COMPASS_CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 const COMPASS_PX_PER_DEG = 4;
 const COMPASS_CENTER_PX = 190;
@@ -247,6 +257,7 @@ const HUD_HTML = /* html */ `
 
   <div class="bu-medals" data-ref="medals"></div>
   <div class="bu-popups" data-ref="popups"></div>
+  <div class="bu-vehicle-respawn" data-ref="vehicleRespawn" aria-label="Vehicle respawn timers" hidden></div>
   <div class="bu-dev-badge" data-ref="devBadge" title="Developer-only invulnerability is active">
     <b>DEVELOPER MODE</b><span>ACTIVE // INVULNERABLE</span>
   </div>
@@ -582,6 +593,8 @@ export class Hud {
 
   // Live timers / queues.
   private killfeedItems: TimedItem[] = [];
+  private wreckRows: { el: HTMLDivElement; name: HTMLElement; timer: HTMLElement; id: string; kind: VehicleKind | ''; secs: number }[] = [];
+  private wreckShown = false;
   private announceQueue: { text: string; subtitle?: string; tone: string; dur: number }[] = [];
   private announceBusyUntil = 0;
   private medalItems: TimedItem[] = [];
@@ -619,7 +632,7 @@ export class Hud {
     const names = [
       'scoreAlpha', 'scoreBravo', 'modeLine', 'timer', 'barAlpha', 'barBravo', 'rosterAlpha', 'rosterBravo',
       'objArrow', 'objDist', 'objText', 'objExtra', 'killfeed', 'announce', 'announceMain', 'announceSub',
-      'medals', 'popups', 'crosshair', 'damageLayer', 'lockMsg', 'emblem', 'playerName', 'ping',
+      'medals', 'popups', 'vehicleRespawn', 'crosshair', 'damageLayer', 'lockMsg', 'emblem', 'playerName', 'ping',
       'shieldFill', 'shieldNum', 'healthFill', 'healthNum', 'fragCount', 'plasmaCount', 'bubbleCount',
       'radar', 'lockedNote', 'weaponRole', 'weaponName', 'ammoCur', 'ammoMax', 'reloadFill', 'reloadLabel',
       'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehAlt', 'vehFlight', 'vehLock', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
@@ -1485,6 +1498,35 @@ export class Hud {
     this.announceQueue.push({ text, subtitle, tone, dur });
   }
 
+  /** Feed line for a destroyed or rebuilt vehicle, shared by every vehicle kind. */
+  addVehicleFeed(kind: VehicleKind, action: 'destroyed' | 'respawned'): void {
+    const kf = this.refs.killfeed;
+    const norm = normalizeVehicleKind(kind);
+    const row = document.createElement('div');
+    row.className = `bu-kf-row bu-kf-vehicle is-${action}`;
+    row.dataset.vehicleKind = norm;
+    row.dataset.vehicleAction = action;
+    const name = document.createElement('span');
+    name.className = 'bu-kf-vname';
+    name.textContent = VEHICLE_SPECS[norm].name.toUpperCase();
+    const tag = document.createElement('span');
+    tag.className = 'bu-kf-weapon';
+    tag.textContent = action === 'destroyed' ? 'DESTROYED' : 'RESPAWNED';
+    row.append(name, ' ', tag);
+    if (action === 'destroyed') {
+      const eta = document.createElement('span');
+      eta.className = 'bu-kf-veta';
+      eta.textContent = `RESPAWN IN ${Math.round(VEHICLE_RESPAWN_MS / 1000)}s`;
+      row.append(' ', eta);
+    }
+    kf.appendChild(row);
+    this.killfeedItems.push({ el: row, until: performance.now() + 5600 });
+    while (this.killfeedItems.length > 5) {
+      const old = this.killfeedItems.shift()!;
+      old.el.remove();
+    }
+  }
+
   medal(label: string, medalId?: string): void {
     const el = document.createElement('div');
     el.className = 'bu-medal';
@@ -1532,6 +1574,74 @@ export class Hud {
 
   flashShieldBreak(): void {
     this.shieldFlashUntil = performance.now() + 420;
+  }
+
+  /**
+   * Vehicle wreck respawn timers. Rows are pooled and only touched when a wreck
+   * appears, changes second or rebuilds, so the per-frame path allocates nothing
+   * once the small pool exists.
+   */
+  private updateVehicleRespawn(info: HudLiveInfo): void {
+    const container = this.refs.vehicleRespawn;
+    const snap = this.lastSnapshot;
+    const rows = this.wreckRows;
+    let count = 0;
+    if (snap && snap.phase !== 'ended' && !this.resultsActive) {
+      for (let i = 0; i < snap.vehicles.length; i++) {
+        const v = snap.vehicles[i];
+        if (v.destroyedAt === null) continue;
+        let row = rows[count];
+        if (!row) {
+          const el = document.createElement('div');
+          el.className = 'bu-wreck-row';
+          el.innerHTML = '<i class="bu-wreck-mark" aria-hidden="true"></i><span class="bu-wreck-name"></span> <span class="bu-wreck-label">RESPAWN</span> <b class="bu-wreck-timer"></b>';
+          row = {
+            el,
+            name: el.querySelector('.bu-wreck-name') as HTMLElement,
+            timer: el.querySelector('.bu-wreck-timer') as HTMLElement,
+            id: '',
+            kind: '',
+            secs: -1,
+          };
+          rows.push(row);
+          container.appendChild(el);
+        }
+        const kind = normalizeVehicleKind(v.kind);
+        if (row.id !== v.id) {
+          row.id = v.id;
+          row.el.dataset.vehicleId = v.id;
+        }
+        if (row.kind !== kind) {
+          row.kind = kind;
+          row.el.dataset.vehicleKind = kind;
+          row.name.textContent = VEHICLE_SPECS[kind].name.toUpperCase();
+        }
+        const secs = vehicleRespawnSeconds(v.destroyedAt, info.serverNow);
+        if (row.secs !== secs) {
+          row.secs = secs;
+          row.el.dataset.seconds = String(secs);
+          row.timer.textContent = vehicleRespawnLabel(secs);
+          row.el.classList.toggle('is-ready', secs <= 0);
+        }
+        if (row.el.hidden) row.el.hidden = false;
+        count++;
+      }
+    }
+    for (let i = count; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row.el.hidden) {
+        row.el.hidden = true;
+        row.id = '';
+        row.kind = '';
+        row.secs = -1;
+      }
+    }
+    const any = count > 0;
+    if (any !== this.wreckShown) {
+      this.wreckShown = any;
+      container.hidden = !any;
+      container.classList.toggle('show', any);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1879,6 +1989,9 @@ export class Hud {
       }
     }
 
+    // Vehicle wreck respawn timers.
+    this.updateVehicleRespawn(info);
+
     // Radar (throttled to ~15 fps).
     this.radarAccum += dt;
     if (this.radarAccum >= 0.066 && snap && local) {
@@ -2108,6 +2221,8 @@ export class Hud {
   dispose(): void {
     this.root.remove();
     this.killfeedItems = [];
+    this.wreckRows = [];
+    this.wreckShown = false;
     this.announceQueue = [];
     this.medalItems = [];
     this.popupItems = [];

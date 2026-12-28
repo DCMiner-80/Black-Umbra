@@ -6807,6 +6807,7 @@ input, select, textarea { border-radius: 2px; }
   color: #fff7e6;
 }
 .trailer-player {
+  position: relative;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   overflow: hidden;
@@ -6825,6 +6826,111 @@ input, select, textarea { border-radius: 2px; }
   font-size: 0.86rem;
   color: var(--text-soft);
   letter-spacing: 0.02em;
+}
+.trailer-cc-toggle {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid rgba(121, 242, 255, 0.4);
+  border-radius: 999px;
+  background: rgba(5, 10, 14, 0.78);
+  color: #dff9ff;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  touch-action: manipulation;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.trailer-cc-toggle:hover,
+.trailer-cc-toggle:focus-visible {
+  border-color: rgba(121, 242, 255, 0.95);
+  color: #fff;
+}
+.trailer-cc-toggle.is-on {
+  border-color: rgba(159, 191, 154, 0.75);
+  color: #d9efd4;
+}
+.trailer-cc-line {
+  position: absolute;
+  left: 50%;
+  bottom: 62px;
+  transform: translateX(-50%);
+  z-index: 2;
+  max-width: calc(100% - 36px);
+  padding: 5px 14px;
+  border-radius: 4px;
+  background: rgba(4, 8, 12, 0.78);
+  color: #f5fbff;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 600;
+  font-size: 0.84rem;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+.trailer-text-version {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: rgba(8, 13, 17, 0.72);
+}
+.trailer-text-version summary {
+  cursor: pointer;
+  color: #e8f8ff;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700;
+  font-size: 0.82rem;
+  letter-spacing: 0.12em;
+}
+.trailer-text-version summary:hover,
+.trailer-text-version summary:focus-visible {
+  color: #fff7e6;
+}
+.trailer-text-note {
+  margin: 8px 0 6px;
+  color: var(--text-soft);
+  font-size: 0.78rem;
+}
+.trailer-text-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 3px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+.trailer-text-item {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+.trailer-text-time {
+  color: #8ff3ff;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.72rem;
+}
+.trailer-text-line {
+  color: #f0f6f9;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.trailer-text-sound {
+  color: #a9c7d4;
+  font-style: italic;
 }
 .trailer-sound-toggle {
   position: fixed;
@@ -6858,12 +6964,70 @@ input, select, textarea { border-radius: 2px; }
   border-color: rgba(159, 191, 154, 0.7);
   color: #d9efd4;
 }
+.trailer-sound-hint {
+  position: fixed;
+  right: 24px;
+  bottom: 124px;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border: 1px solid rgba(255, 154, 60, 0.65);
+  border-radius: 999px;
+  background: rgba(24, 14, 6, 0.88);
+  color: #ffd7a6;
+  font-family: 'Rajdhani', sans-serif;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  pointer-events: none;
+  animation: trailer-sound-hint-pulse 1.8s ease-in-out infinite;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+}
+@keyframes trailer-sound-hint-pulse {
+  0%, 100% { opacity: 0.78; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trailer-sound-hint { animation: none; }
+}
 @media (max-width: 720px) {
   .trailer-sound-toggle {
-    right: 12px;
-    bottom: 68px;
+    right: 10px;
+    top: calc(var(--topbar-h, 64px) + 8px);
+    bottom: auto;
     padding: 8px 12px;
     font-size: 11px;
   }
+  .trailer-sound-hint {
+    right: 10px;
+    top: calc(var(--topbar-h, 64px) + 50px);
+    bottom: auto;
+    padding: 4px 9px;
+    font-size: 10px;
+  }
+  .trailer-cc-toggle {
+    top: 6px;
+    right: 6px;
+    padding: 5px 9px;
+    font-size: 10px;
+  }
+  .trailer-cc-line {
+    bottom: 52px;
+    max-width: calc(100% - 20px);
+    padding: 4px 10px;
+    font-size: 0.76rem;
+  }
+  .trailer-text-item {
+    grid-template-columns: 40px 1fr;
+    font-size: 0.74rem;
+  }
 }
 
+
+/* Field manual replay guide action */
+.howto-replay-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}

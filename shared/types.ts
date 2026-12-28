@@ -703,6 +703,43 @@ export interface QueueUpdate {
   squad?: number;
 }
 
+// ---------- Cloud accounts and leaderboards ----------
+
+/** Career counters stored with an optional cloud account and shown on the leaderboard. */
+export interface AccountCareer {
+  matches: number;
+  wins: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  captures: number;
+  medals: number;
+  xp: number;
+  winStreak: number;
+}
+
+/** Public account view returned to the signed-in player. Never includes the passphrase hash. */
+export interface AccountView {
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  cloudCode?: string;
+  career: AccountCareer;
+}
+
+/** One row of the public global leaderboard. */
+export interface LeaderboardEntry {
+  rank: number;
+  name: string;
+  level: number;
+  rankName: string;
+  xp: number;
+  wins: number;
+  kills: number;
+  matches: number;
+  updatedAt: number;
+}
+
 // ---------- Network messages ----------
 
 export interface ClientHello {
@@ -737,6 +774,27 @@ export type ClientMessage =
   | { type: 'reportPlayer'; playerId: string; reason: string }
   | { type: 'cloudSave'; requestId: string; code?: string; data: string }
   | { type: 'cloudLoad'; requestId: string; code: string }
+  | {
+      type: 'accountRegister';
+      requestId: string;
+      name: string;
+      passphrase: string;
+      career: AccountCareer;
+      cloudCode?: string;
+      saveData?: string;
+    }
+  | { type: 'accountLogin'; requestId: string; name: string; passphrase: string }
+  | {
+      type: 'accountSync';
+      requestId: string;
+      token: string;
+      career: AccountCareer;
+      cloudCode?: string;
+      saveData?: string;
+    }
+  | { type: 'accountLogout'; requestId: string; token: string }
+  | { type: 'accountMe'; requestId: string; token: string }
+  | { type: 'leaderboardGet'; requestId: string }
   | { type: 'roomStart' }
   | { type: 'roomRematch' }
   | { type: 'roomReturn' }
@@ -765,7 +823,7 @@ export type ServerMessage =
   | { type: 'chat'; message: ChatMessage }
   | { type: 'voiceSignal'; from: string; data: unknown }
   | { type: 'voicePresence'; presence: VoicePresence; members: string[] }
-  | { type: 'error'; message: string; code?: string }
+  | { type: 'error'; message: string; code?: string; requestId?: string }
   | { type: 'devMode'; unlocked: boolean; enabled: boolean }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'kicked'; reason: string }
@@ -778,7 +836,18 @@ export type ServerMessage =
       data?: string;
       updatedAt?: number;
       message?: string;
-    };
+    }
+  | {
+      type: 'accountState';
+      requestId: string;
+      ok: boolean;
+      action?: 'register' | 'login' | 'sync' | 'logout' | 'me';
+      message?: string;
+      token?: string;
+      account?: AccountView;
+      leaderboard?: LeaderboardEntry[];
+    }
+  | { type: 'leaderboard'; requestId?: string; entries: LeaderboardEntry[]; updatedAt?: number };
 
 // ---------- Misc ----------
 

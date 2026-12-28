@@ -1,4 +1,5 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -310,7 +311,7 @@ export function Modal({
     };
   }, [onClose]);
 
-  return (
+  const content = (
     <div
       className="modal-backdrop"
       role="presentation"
@@ -333,6 +334,10 @@ export function Modal({
       </div>
     </div>
   );
+  // Render at the document root so fixed modals are never clipped by a menu
+  // or HUD stacking context and always sit above the footer, credit and HUD.
+  if (typeof document === 'undefined' || !document.body) return content;
+  return createPortal(content, document.body);
 }
 
 // ---------- Toasts ----------

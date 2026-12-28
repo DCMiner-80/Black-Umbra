@@ -1567,6 +1567,40 @@ export class SoundSystem {
     this.tone('sine', 105, 60, 0.1, 0.14);
   }
 
+  /** Heavy touchdown thud and dust-settle hiss for a landing Skybike or Gunship. */
+  vehicleLand(volume = 1): void {
+    if (!this.canPlay()) return;
+    const v = clampNumber(volume, 0, 1, 1);
+    if (v <= 0.01) return;
+    this.noise(0.28, 0.34 * v, 'lowpass', 420, 95, 1);
+    this.noise(0.14, 0.12 * v, 'bandpass', 1100, 420, 1.3, 0.02);
+    this.tone('sine', 92, 42, 0.3, 0.4 * v);
+    this.tone('triangle', 58, 34, 0.42, 0.24 * v, 0.02);
+    this.tone('sine', 1240, 920, 0.08, 0.03 * v, 0.05);
+  }
+
+  /** Radio-style wreck alert when a vehicle is destroyed. `near` is 0..1 proximity. */
+  vehicleDestroyedCue(near = 1): void {
+    if (!this.canPlay()) return;
+    const v = clampNumber(near, 0, 1, 1);
+    if (v <= 0.01) return;
+    this.noise(0.3, 0.17 * v, 'lowpass', 360, 120, 1);
+    this.tone('sawtooth', 180, 82, 0.22, 0.11 * v);
+    this.tone('square', 470, 330, 0.08, 0.05 * v, 0.04);
+    this.tone('square', 470, 330, 0.08, 0.045 * v, 0.15);
+  }
+
+  /** Rising confirmation beeps when a wrecked vehicle rebuilds at its pad. */
+  vehicleRespawnCue(near = 1): void {
+    if (!this.canPlay()) return;
+    const v = clampNumber(near, 0, 1, 1);
+    if (v <= 0.01) return;
+    this.tone('triangle', 330, 440, 0.1, 0.09 * v);
+    this.tone('triangle', 550, 660, 0.12, 0.09 * v, 0.09);
+    this.tone('sine', 880, 990, 0.18, 0.06 * v, 0.2);
+    this.noise(0.1, 0.035 * v, 'highpass', 2600, 3400, 1, 0.2);
+  }
+
   footstep(theme: MapTheme): void {
     if (!this.canPlay()) return;
     this.stepFlip = !this.stepFlip;

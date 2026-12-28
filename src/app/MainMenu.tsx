@@ -8,6 +8,7 @@ import {
   HelpCircle,
   Play,
   Settings,
+  Trophy,
   Users,
   Volume2,
   VolumeX,
@@ -32,7 +33,7 @@ interface MainMenuProps {
   roomsCount: number;
   rooms: RoomSummary[];
   queue: QueueUpdate;
-  activePanel: 'profile' | 'settings' | 'howto' | null;
+  activePanel: 'profile' | 'settings' | 'howto' | 'account' | null;
   onQueue: (playlist: PlaylistId) => void;
   onCancelQueue: () => void;
   onCreateRoom: (name: string, settings: RoomSettings) => void;
@@ -44,6 +45,7 @@ interface MainMenuProps {
   onOpenProfile: () => void;
   onOpenSettings: () => void;
   onOpenHowTo: () => void;
+  onOpenAccount?: () => void;
 }
 
 export function MainMenu(props: MainMenuProps) {
@@ -71,6 +73,7 @@ export function MainMenu(props: MainMenuProps) {
     onOpenProfile,
     onOpenSettings,
     onOpenHowTo,
+    onOpenAccount,
   } = props;
 
   const trailerVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -106,6 +109,24 @@ export function MainMenu(props: MainMenuProps) {
     void video.play().catch(() => setTrailerSoundOn(false));
   }, [tab, trailerSoundOn, trailerCinema]);
 
+  // Unmute directly inside the click so phones (iOS and Android) treat it as a user gesture.
+  const toggleTrailerSound = () => {
+    const next = !trailerSoundOn;
+    setTrailerSoundOn(next);
+    const video = trailerVideoRef.current;
+    if (!video) return;
+    video.muted = trailerCinema || !next;
+    if (next) {
+      const started = video.play();
+      if (started && typeof started.catch === 'function') {
+        started.catch(() => {
+          video.muted = true;
+          setTrailerSoundOn(false);
+        });
+      }
+    }
+  };
+
   const connectionText = connectedReady
     ? 'ONLINE'
     : socketStatus === 'reconnecting'
@@ -121,7 +142,7 @@ export function MainMenu(props: MainMenuProps) {
           <video
             ref={trailerVideoRef}
             className="menu-trailer-video"
-            src="/video/black-umbra-trailer.mp4"
+            src="/video/menu-loop.mp4"
             poster="/images/trailer-poster.jpg"
             autoPlay
             muted={!trailerSoundOn || trailerCinema}
@@ -164,6 +185,9 @@ export function MainMenu(props: MainMenuProps) {
           </button>
           <button type="button" className={`topnav-item${activePanel === 'howto' ? ' is-active' : ''}`} onClick={onOpenHowTo}>
             <HelpCircle size={15} /> HOW TO PLAY
+          </button>
+          <button type="button" className="topnav-item" onClick={() => onOpenAccount?.()}>
+            <Trophy size={15} /> RANKINGS
           </button>
         </nav>
 
@@ -223,16 +247,23 @@ export function MainMenu(props: MainMenuProps) {
       </main>
 
       {tab === 'play' ? (
-        <button
-          type="button"
-          className={`trailer-sound-toggle${trailerSoundOn && !trailerCinema ? ' is-on' : ''}`}
-          onClick={() => setTrailerSoundOn((on) => !on)}
-          aria-pressed={trailerSoundOn}
-          aria-label={trailerSoundOn ? 'Turn trailer sound off' : 'Turn trailer sound on'}
-        >
-          {trailerSoundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
-          {trailerSoundOn ? 'TRAILER SOUND ON' : 'TRAILER SOUND OFF'}
-        </button>
+        <>
+          {!trailerSoundOn && !trailerCinema ? (
+            <span className="trailer-sound-hint" aria-hidden="true">
+              TAP FOR SOUND
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className={`trailer-sound-toggle${trailerSoundOn && !trailerCinema ? ' is-on' : ''}`}
+            onClick={toggleTrailerSound}
+            aria-pressed={trailerSoundOn}
+            aria-label={trailerSoundOn ? 'Turn trailer sound off' : 'Turn trailer sound on'}
+          >
+            {trailerSoundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
+            {trailerSoundOn ? 'TRAILER SOUND ON' : 'TRAILER SOUND OFF'}
+          </button>
+        </>
       ) : null}
 
       <DeveloperCredit />
