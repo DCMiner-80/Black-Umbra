@@ -5,6 +5,7 @@ import type { OperatorClass, Team, WeaponId } from '../../shared/types';
 import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS } from '../../shared/weapons';
 import { TUNING_CONFIG, onTuningChange } from '../../shared/tuning';
 import { TextureKit } from './textures';
+import { emblemSvg } from '../app/emblemArt';
 
 export type GeoKey =
   | 'box'
@@ -1169,6 +1170,10 @@ export class PlayerModel {
   operator: OperatorClass;
   labelEl: HTMLDivElement;
   nameEl: HTMLDivElement;
+  nameCrestEl: HTMLSpanElement;
+  nameTextEl: HTMLSpanElement;
+  private nameEmblemKey = '';
+  private nameTextValue = '';
   shieldBarEl: HTMLDivElement;
   healthBarEl: HTMLDivElement;
   private weaponId: WeaponId | null = null;
@@ -1558,7 +1563,12 @@ export class PlayerModel {
     this.labelEl.className = 'bu-nameplate';
     this.nameEl = document.createElement('div');
     this.nameEl.className = 'bu-np-name';
-    this.nameEl.textContent = `${look.emblem ? look.emblem + ' ' : ''}${look.name}`;
+    this.nameCrestEl = document.createElement('span');
+    this.nameCrestEl.className = 'bu-np-emblem';
+    this.nameTextEl = document.createElement('span');
+    this.nameTextEl.className = 'bu-np-name-text';
+    this.nameEl.append(this.nameCrestEl, this.nameTextEl);
+    this.renderName(look);
     const bars = document.createElement('div');
     bars.className = 'bu-np-bars';
     const sbar = document.createElement('div');
@@ -1606,6 +1616,18 @@ export class PlayerModel {
     });
   }
 
+  private renderName(look: PlayerLook): void {
+    if (look.emblem !== this.nameEmblemKey) {
+      this.nameEmblemKey = look.emblem;
+      this.nameCrestEl.innerHTML = look.emblem ? emblemSvg(look.emblem, 'bu-np-emblem-svg') : '';
+      this.nameCrestEl.style.display = look.emblem ? '' : 'none';
+    }
+    if (look.name !== this.nameTextValue) {
+      this.nameTextValue = look.name;
+      this.nameTextEl.textContent = look.name;
+    }
+  }
+
   setLook(look: PlayerLook): void {
     let changed = false;
     const teamChanged = look.team !== this.team;
@@ -1627,7 +1649,7 @@ export class PlayerModel {
       this.shieldBarTeam = this.team;
       this.shieldBarEl.style.background = TEAM_COLORS[this.team];
     }
-    this.nameEl.textContent = `${look.emblem ? look.emblem + ' ' : ''}${look.name}`;
+    this.renderName(look);
     this.labelEl.dataset.team = look.team;
   }
 

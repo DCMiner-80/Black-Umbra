@@ -1358,6 +1358,73 @@ export class SoundSystem {
     this.routeTone(dest, 'sawtooth', 140, 42, 0.24, 0.18 * v);
   }
 
+  /** Skybike M.O.A.B. release: heavy latch clunk and a long falling bomb whoosh. */
+  moabLaunch(x: number, y: number, z: number, nowMs: number): void {
+    if (!this.ctx) return;
+    if (!this.worldReady || !this.listenerReady) {
+      if (!this.canPlay(true)) return;
+      this.synthMoabLaunch(0.85, null);
+      return;
+    }
+    if (!this.canPlay(true)) return;
+    const occ = this.occlude(x, y, z, nowMs);
+    const plan = planSpatialVoice(x, y, z, this.listenerX, this.listenerY, this.listenerZ, this.listenerYaw, occ, this.voicePlan);
+    if (!Number.isFinite(plan.gain)) return;
+    const chain = this.acquireSpatialChain(Math.max(2200, plan.cutoffHz), plan.pan, 0.02);
+    const v = clampNumber(plan.gain * 1.1, 0.28, 0.9, 0.5);
+    this.synthMoabLaunch(v, chain ? chain.input : null);
+  }
+
+  private synthMoabLaunch(v: number, dest: AudioNode | null): void {
+    this.routeNoise(dest, 0.09, 0.42 * v, 'bandpass', 900, 260, 1.8);
+    this.routeTone(dest, 'sine', 120, 38, 0.22, 0.55 * v);
+    this.routeNoise(dest, 1.35, 0.32 * v, 'bandpass', 1500, 180, 1.2, 0.05);
+    this.routeTone(dest, 'sine', 520, 110, 1.25, 0.16 * v, 0.06);
+    this.routeTone(dest, 'triangle', 260, 54, 1.45, 0.2 * v, 0.08);
+  }
+
+  /** M.O.A.B. nuclear detonation: the loudest and longest sound in the game. */
+  moabAt(x: number, y: number, z: number, nowMs: number): void {
+    if (!this.ctx) return;
+    if (!this.worldReady || !this.listenerReady) {
+      if (!this.canPlay(true)) return;
+      this.synthMoab(1, null);
+      return;
+    }
+    if (!this.canPlay(true)) return;
+    const occ = this.occlude(x, y, z, nowMs);
+    const plan = planSpatialVoice(x, y, z, this.listenerX, this.listenerY, this.listenerZ, this.listenerYaw, occ, this.voicePlan);
+    if (!Number.isFinite(plan.gain)) return;
+    // Blast bass carries through walls and terrain; keep the low-pass open so the boom stays huge at range.
+    const chain = this.acquireSpatialChain(Math.max(3200, plan.cutoffHz), plan.pan, 0.02);
+    const v = clampNumber(plan.gain * 1.6, 0.34, 1.2, 0.8);
+    this.synthMoab(v, chain ? chain.input : null);
+  }
+
+  private synthMoab(v: number, dest: AudioNode | null): void {
+    // Bright thermal flash crack, then a wall of low noise.
+    this.routeNoise(dest, 0.09, 0.85 * v, 'highpass', 3200, 1200, 0.7);
+    this.routeNoise(dest, 0.55, 1.0 * v, 'lowpass', 1800, 120, 0.6, 0.015);
+    // Sub-bass pressure wave: layered detuned boom.
+    this.routeTone(dest, 'sine', 64, 22, 1.9, 1.05 * v);
+    this.routeTone(dest, 'triangle', 42, 16, 2.6, 0.9 * v, 0.02);
+    this.routeTone(dest, 'sawtooth', 110, 28, 0.5, 0.32 * v, 0.01, 260);
+    // Crackling fireball and tearing pressure front.
+    this.routeNoise(dest, 0.42, 0.5 * v, 'bandpass', 2200, 800, 0.9, 0.08);
+    this.routeNoise(dest, 1.1, 0.38 * v, 'lowpass', 700, 90, 0.8, 0.18);
+    // Rolling rumble tail that carries across the whole map.
+    this.routeNoise(dest, 3.4, 0.55 * v, 'lowpass', 260, 42, 0.9, 0.32);
+    this.routeTone(dest, 'sine', 48, 18, 3.8, 0.62 * v, 0.28);
+    this.routeNoise(dest, 2.8, 0.4 * v, 'lowpass', 190, 32, 0.7, 1.15);
+    this.routeTone(dest, 'triangle', 34, 15, 3.2, 0.45 * v, 1.2);
+    // Late mushroom-cloud rumble, drifting low drone and debris crackle.
+    this.routeNoise(dest, 2.4, 0.3 * v, 'lowpass', 130, 30, 0.8, 2.4);
+    this.routeTone(dest, 'sine', 30, 20, 4.5, 0.32 * v, 2.2);
+    this.routeNoise(dest, 0.8, 0.16 * v, 'bandpass', 900, 240, 1.4, 1.6);
+    this.routeNoise(dest, 0.6, 0.12 * v, 'bandpass', 1400, 500, 1.6, 3.0);
+    this.routeNoise(dest, 1.8, 0.18 * v, 'lowpass', 160, 38, 0.9, 4.2);
+  }
+
   /**
    * Supersonic bullet crack / plasma sizzle when an enemy round passes close to
    * the listener. Closest-approach test is pure; panned to the miss side. Whiz

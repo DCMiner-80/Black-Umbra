@@ -194,6 +194,8 @@ export interface PlayerInput {
   interact: boolean;
   equipment: boolean;
   drop: boolean;
+  /** Right-click M.O.A.B. release edge while piloting the Skybike. */
+  moab?: boolean;
 }
 
 export const EMPTY_INPUT: PlayerInput = {
@@ -214,6 +216,7 @@ export const EMPTY_INPUT: PlayerInput = {
   interact: false,
   equipment: false,
   drop: false,
+  moab: false,
 };
 
 // ---------- Weapons ----------
@@ -347,8 +350,8 @@ export interface HillState {
 
 export interface ProjectileSnapshot {
   id: string;
-  /** 'bolt' is a high-velocity sniper round; 'missile' is seeking; 'shell' is a 120mm tank shell; 'grenade40' is an arcing 40mm GL round. */
-  kind: 'rocket' | 'frag' | 'plasma' | 'bolt' | 'missile' | 'shell' | 'grenade40';
+  /** 'bolt' is a high-velocity sniper round; 'missile' is seeking; 'shell' is a 120mm tank shell; 'grenade40' is an arcing 40mm GL round; 'moab' is the Skybike's falling mega-bomb. */
+  kind: 'rocket' | 'frag' | 'plasma' | 'bolt' | 'missile' | 'shell' | 'grenade40' | 'moab';
   /** Weapon that fired a 'bolt' or 'grenade40' projectile. */
   weapon?: WeaponId;
   /** Locked enemy player id for a seeking missile; null when flying straight. */
@@ -432,6 +435,7 @@ export interface ChatMessage {
 export type GameEvent =
   | { id: number; type: 'shot'; playerId: string; weapon: WeaponId; origin: Vec3; dir: Vec3; hit: boolean; targetId?: string }
   | { id: number; type: 'missile'; playerId: string; origin: Vec3; targetId: string | null }
+  | { id: number; type: 'moab'; playerId: string; origin: Vec3 }
   | { id: number; type: 'hit'; by: string; target: string; damage: number; shieldBroken: boolean; headshot: boolean; killed: boolean }
   | {
       id: number;
@@ -442,12 +446,12 @@ export type GameEvent =
       victimId: string;
       victimName: string;
       victimTeam: Team;
-      weapon: WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble' | 'missile' | 'shell' | 'grenade40';
+      weapon: WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble' | 'missile' | 'shell' | 'grenade40' | 'moab';
       headshot: boolean;
       teamKill: boolean;
       infected: boolean;
     }
-  | { id: number; type: 'explosion'; kind: 'rocket' | 'frag' | 'plasma' | 'missile' | 'shell' | 'grenade40'; x: number; y: number; z: number; radius: number; ownerId: string; team: Team }
+  | { id: number; type: 'explosion'; kind: 'rocket' | 'frag' | 'plasma' | 'missile' | 'shell' | 'grenade40' | 'moab'; x: number; y: number; z: number; radius: number; ownerId: string; team: Team }
   | { id: number; type: 'pickup'; playerId: string; item: string; x: number; y: number; z: number }
   | { id: number; type: 'flag'; action: 'taken' | 'dropped' | 'returned' | 'captured'; team: Team; playerId?: string; playerName?: string; x?: number; z?: number }
   | { id: number; type: 'ball'; action: 'taken' | 'dropped' | 'returned' | 'scored'; playerId?: string; playerName?: string }

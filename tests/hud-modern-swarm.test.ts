@@ -67,13 +67,15 @@ describe('modern tactical HUD theme', () => {
     // Exact markup contracts used by the controls/grenade and browser tests.
     expect(hud).toMatch(/<kbd>RMB<\/kbd> FRAG <b data-ref="fragCount">5<\/b>/);
     expect(hud).toMatch(/<kbd>G<\/kbd> PLASMA <b data-ref="plasmaCount">1<\/b>/);
-    expect(hud).toMatch(/<kbd>RMB<\/kbd> FRAG<\/span><span><kbd>SHIFT<\/kbd>\/<kbd>MMB<\/kbd> ZOOM/);
-    expect(hud).toMatch(/<kbd>RMB<\/kbd><span>Throw frag grenade<\/span>/);
+    expect(hud).toMatch(/<kbd>RMB<\/kbd> FRAG \/ SKYBIKE M\.O\.A\.B\.<\/span><span><kbd>SHIFT<\/kbd>\/<kbd>MMB<\/kbd> ZOOM/);
+    expect(hud).toMatch(/<kbd>RMB<\/kbd><span>Throw frag grenade · Skybike launches M\.O\.A\.B\.<\/span>/);
+    expect(hud).toMatch(/<kbd>RMB<\/kbd> M\.O\.A\.B\. <b>∞<\/b>/);
     expect(hud).toMatch(/<kbd>SHIFT \/ MMB<\/kbd><span>Zoom \/ aim · Shift boosts Skybike only<\/span>/);
     expect(hud).toMatch(/const canZoomView = Boolean\([^\n]*info\.zoomed/);
     expect(hud).toMatch(/root\.classList\.toggle\('ads', Boolean\(canZoomView/);
     expect(hud).toContain('data-ref="weaponName">MK-4 CARBINE');
     expect(hud).toContain('data-ref="weaponRole">ASSAULT RIFLE');
+    expect(hud).toContain("case 'moab': return 'M.O.A.B.';");
     // Existing classes engine and browser scripts toggle must remain.
     for (const cls of ['bu-hud', 'bu-hud-main', 'bu-labels', 'bu-briefing', 'bu-pause', 'bu-scope', 'bu-dev-badge']) {
       expect(hud).toContain(cls);

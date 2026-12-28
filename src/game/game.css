@@ -443,10 +443,19 @@
 .bu-roster-row.dead { opacity: 0.44; }
 .bu-roster-row.dead .bu-rr-kd { color: #ff8a78; }
 .bu-rr-emblem {
-  width: 14px;
-  text-align: center;
-  font-size: 11px;
+  width: 17px;
+  height: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
+  color: inherit;
+}
+.bu-rr-emblem svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  filter: drop-shadow(0 0 4px currentColor);
 }
 .bu-rr-name {
   flex: 1 1 auto;
@@ -906,7 +915,9 @@
   letter-spacing: 0.12em;
   color: #f2fcff;
 }
-.bu-emblem { font-size: 13px; text-shadow: 0 0 8px currentColor; }
+.bu-emblem { display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 19px; flex: 0 0 auto; text-shadow: 0 0 8px currentColor; }
+.bu-emblem svg { width: 18px; height: 18px; display: block; filter: drop-shadow(0 0 5px currentColor); }
+.bu-hud.skybike .bu-veh-hint { color: rgba(242, 214, 170, 0.9); }
 .bu-player-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -979,6 +990,9 @@
 .bu-gear-item b { color: #ffffff; margin-left: 2px; }
 .bu-gear-item.empty { opacity: 0.38; }
 .bu-gear-item kbd { font-size: 9px; min-width: 16px; padding: 0 4px; margin-right: 2px; }
+.bu-gear-moab { display: none; color: #ffd9a0; }
+.bu-hud.skybike .bu-gear-item.bu-gear-frag { display: none; }
+.bu-hud.skybike .bu-gear-item.bu-gear-moab { display: inline-flex; align-items: center; }
 
 .bu-radar-wrap {
   width: 154px;
@@ -1536,6 +1550,9 @@
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
 }
 .bu-np-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 1px 6px 2px;
   font-size: 12px;
   font-weight: 700;
@@ -1547,6 +1564,9 @@
 }
 .bu-nameplate.enemy .bu-np-name { color: #ffc0ad; }
 .bu-nameplate.ally .bu-np-name { color: #bdf4ff; }
+.bu-np-emblem { display: inline-flex; flex: 0 0 auto; width: 13px; height: 13px; }
+.bu-np-emblem svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 0 3px currentColor); }
+.bu-np-name-text { line-height: 1.15; }
 .bu-np-bars { width: 64px; }
 .bu-np-bar {
   height: 3px;

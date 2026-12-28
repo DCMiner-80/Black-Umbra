@@ -32,6 +32,7 @@ import {
 } from '../../shared/weapons';
 import type { CareerData, Progress } from './progression';
 import { getProgress } from './progression';
+import { EMBLEM_NAMES, emblemSvg } from './emblemArt';
 import { EmblemBadge, Modal, ModeGlyph, RangeField, Toggle, formatClock } from './ui';
 
 // ---------- Profile editor ----------
@@ -182,20 +183,33 @@ export function ProfileEditorModal({
         </div>
 
         <div className="field">
-          <span className="field-label">Emblem</span>
-          <div className="emblem-grid">
-            {EMBLEMS.map((e) => (
-              <button
-                key={e}
-                type="button"
-                className={`emblem-option${emblem === e ? ' is-active' : ''}`}
-                onClick={() => setEmblem(e)}
-                aria-pressed={emblem === e}
-                style={{ '--emblem-color': color } as CSSProperties}
-              >
-                {e}
-              </button>
-            ))}
+          <span className="field-label">
+            Emblem <em>{EMBLEM_NAMES[emblem] ?? 'CREST'}</em>
+          </span>
+          <div className="emblem-grid" role="group" aria-label="Choose an emblem crest">
+            {EMBLEMS.map((e) => {
+              const active = emblem === e;
+              const name = EMBLEM_NAMES[e] ?? 'Emblem';
+              return (
+                <button
+                  key={e}
+                  type="button"
+                  className={`emblem-option${active ? ' is-active' : ''}`}
+                  onClick={() => setEmblem(e)}
+                  aria-label={name}
+                  aria-pressed={active}
+                  title={name}
+                  style={{ '--emblem-color': color } as CSSProperties}
+                >
+                  <span
+                    className="emblem-option-art"
+                    aria-hidden="true"
+                    dangerouslySetInnerHTML={{ __html: emblemSvg(e, 'emblem-art emblem-option-svg') }}
+                  />
+                  <span className="emblem-option-name" aria-hidden="true">{name}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -470,7 +484,7 @@ const CONTROLS: [string, string][] = [
   ['MOUSE', 'Aim · aim tank 120mm turret · steer Raider, Skybike, Gunship, Goliath or Prowler'],
   ['MOUSE (STOPPED)', 'Aim the turret (or Skybike missiles) with the mouse while the vehicle is not moving'],
   ['LEFT CLICK', 'Fire weapon · tank 120mm cannon · 30mm chain gun & seeking missiles · vehicle guns'],
-  ['RIGHT CLICK', 'Throw frag grenade'],
+  ['RIGHT CLICK', 'Throw frag grenade / Skybike M.O.A.B.'],
   ['SHIFT / MIDDLE CLICK', 'Zoom / scope'],
   ['SHIFT (SKYBIKE)', 'Boost · ground vehicles boost with SPACE'],
   ['R', 'Reload'],

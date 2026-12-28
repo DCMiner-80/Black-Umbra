@@ -39,6 +39,7 @@ import {
   TEAM_COLORS,
   TEAM_NAMES,
 } from '../../shared/weapons';
+import { emblemSvg } from '../app/emblemArt';
 import { clearFilms, deleteFilm, loadFilms } from './filmStore';
 
 const SPEEDS = [0.5, 1, 2, 4] as const;
@@ -1139,9 +1140,12 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
                   {selectedMeta && selectedFramePlayer ? (
                     <div className="theater-player-card" style={{ '--p-color': selectedMeta.color } as CSSProperties}>
                       <div className="theater-player-head">
-                        <span className="theater-player-emblem" style={{ background: selectedMeta.color }}>
-                          {selectedMeta.emblem}
-                        </span>
+                        <span
+                          className="theater-player-emblem"
+                          style={{ '--emblem-color': selectedMeta.color } as CSSProperties}
+                          aria-hidden="true"
+                          dangerouslySetInnerHTML={{ __html: emblemSvg(selectedMeta.emblem, 'emblem-art theater-player-emblem-svg') }}
+                        />
                         <div>
                           <b>{selectedMeta.name}</b>
                           <em style={{ color: teamColorFor(selectedMeta.team, selected.mode) }}>
@@ -1375,7 +1379,12 @@ export default function TheaterView({ onExit }: TheaterViewProps) {
                               >
                                 <span className="theater-score-name">
                                   <i className="theater-score-swatch" style={{ background: p.color }} />
-                                  <em>{p.emblem}</em>
+                                  <span
+                                    className="theater-score-emblem"
+                                    style={{ '--emblem-color': p.color } as CSSProperties}
+                                    aria-hidden="true"
+                                    dangerouslySetInnerHTML={{ __html: emblemSvg(p.emblem, 'emblem-art theater-score-svg') }}
+                                  />
                                   <b title={p.name}>{truncate(p.name, 13)}</b>
                                 </span>
                                 <span>{p.kills}</span>

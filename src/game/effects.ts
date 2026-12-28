@@ -682,6 +682,57 @@ interface ProjectileView {
   spin: number;
 }
 
+interface MoabLayerSprite {
+  sprite: THREE.Sprite;
+  angle: number;
+  radial: number;
+  yJitter: number;
+  size: number;
+  frac: number;
+  speed: number;
+  spin: number;
+}
+
+interface MoabCloud {
+  group: THREE.Group;
+  x: number;
+  y: number;
+  z: number;
+  age: number;
+  life: number;
+  radius: number;
+  height: number;
+  capRadius: number;
+  stemRadius: number;
+  nearScale: number;
+  mats: THREE.SpriteMaterial[];
+  flash: THREE.Sprite;
+  flashMat: THREE.SpriteMaterial;
+  halo: THREE.Sprite;
+  haloMat: THREE.SpriteMaterial;
+  capFireMat: THREE.SpriteMaterial;
+  capSmokeMat: THREE.SpriteMaterial;
+  stemFireMat: THREE.SpriteMaterial;
+  stemSmokeMat: THREE.SpriteMaterial;
+  skirtMat: THREE.SpriteMaterial;
+  capFire: MoabLayerSprite[];
+  capSmoke: MoabLayerSprite[];
+  stemFire: MoabLayerSprite[];
+  stemSmoke: MoabLayerSprite[];
+  skirt: MoabLayerSprite[];
+  burstIndex: number;
+  lightIndex: number;
+  fireTimer: number;
+  smokeTimer: number;
+}
+
+const MOAB_LIFE = 12.5;
+const MOAB_LIGHT_AGES = [0.35, 1.15, 2.6];
+const MOAB_BURST_AGES = [0.45, 1.15, 2.1, 3.3, 5.0];
+const _moabSmokeWarm = new THREE.Color('#a07e5e');
+const _moabSmokeCool = new THREE.Color('#38373d');
+const _moabSkirtWarm = new THREE.Color('#9b8872');
+
 const BUBBLE_VERT = /* glsl */ `
   varying vec3 vNormalW;
   varying vec3 vViewDir;
@@ -736,6 +787,7 @@ export class FxSystem {
   private ringCursor = 0;
   private ringGeo: THREE.PlaneGeometry;
   private explosions: Explosion[] = [];
+  private moabClouds: MoabCloud[] = [];
   private bubbles = new Map<string, BubbleView>();
   private projectiles = new Map<string, ProjectileView>();
   private projSeen = new Set<string>();
@@ -1475,6 +1527,346 @@ export class FxSystem {
     this.lightPool.flash(x, y + 0.4, z, color, Math.min(38, 26 + radius * 5) * lightNear, radius * 5.5, 0.36);
   }
 
+  /**
+   * M.O.A.B. nuclear mushroom cloud: blinding flash, fireball, thick stem and
+   * rolling cap, a ground dust skirt, shockwave rings, embers and a lingering
+   * ash cloud. Uses a small bounded set of shared-material sprites per blast
+   * and cleans itself up after ~12 seconds. Kept separate from the normal
+   * 5-explosion cap so a M.O.A.B. never evicts ordinary blasts.
+   */
+  moab(x: number, y: number, z: number, radius: number): void {
+    const R = Math.max(24, radius);
+    while (this.moabClouds.length >= 2) {
+      const old = this.moabClouds.shift()!;
+      this.disposeMoabCloud(old);
+    }
+    const baseY = Math.max(0.4, Math.min(y, 1.6));
+    const height = Math.min(88, Math.max(38, R * 0.95));
+    const capRadius = Math.min(46, Math.max(18, R * 0.52));
+    const stemRadius = Math.min(12, Math.max(5.5, R * 0.17));
+    const group = new THREE.Group();
+    group.name = 'fx-moab';
+    group.position.set(x, baseY, z);
+    this.root.add(group);
+
+    const mats: THREE.SpriteMaterial[] = [];
+    const makeMat = (map: THREE.Texture, color: string, brightness: number, blending: THREE.Blending): THREE.SpriteMaterial => {
+      const mat = new THREE.SpriteMaterial({
+        map,
+        color: new THREE.Color(color).multiplyScalar(brightness),
+        transparent: true,
+        opacity: 0,
+        blending,
+        depthWrite: false,
+        fog: false,
+      });
+      mats.push(mat);
+      return mat;
+    };
+    const TAU = Math.PI * 2;
+    const rnd = (min: number, max: number): number => min + Math.random() * (max - min);
+    const addSprites = (
+      mat: THREE.SpriteMaterial,
+      count: number,
+      order: number,
+      seed: () => Omit<MoabLayerSprite, 'sprite'>,
+    ): MoabLayerSprite[] => {
+      const out: MoabLayerSprite[] = [];
+      for (let i = 0; i < count; i++) {
+        const sprite = new THREE.Sprite(mat);
+        sprite.renderOrder = order;
+        sprite.scale.setScalar(0.01);
+        group.add(sprite);
+        out.push({ sprite, ...seed() });
+      }
+      return out;
+    };
+
+    const cam = this.sceneCamera();
+    const camDist = cam ? cam.position.distanceTo(_v1.set(x, baseY + 2, z)) : 999;
+    const nearScale = camDist < R * 2.6 ? Math.max(0.12, camDist / (R * 2.6)) : 1;
+
+    const flashMat = makeMat(this.tex.flare, '#fff7dc', 3.4, THREE.AdditiveBlending);
+    flashMat.opacity = 1;
+    const flash = new THREE.Sprite(flashMat);
+    flash.position.set(0, 1.5, 0);
+    flash.renderOrder = 14;
+    flash.scale.setScalar(R * 2.2 * nearScale);
+    group.add(flash);
+
+    const haloMat = makeMat(this.tex.glow, '#ffb14e', 1.6, THREE.AdditiveBlending);
+    haloMat.opacity = 0.9;
+    const halo = new THREE.Sprite(haloMat);
+    halo.position.set(0, R * 0.12, 0);
+    halo.renderOrder = 11;
+    halo.scale.setScalar(R * 3.4 * nearScale);
+    group.add(halo);
+
+    const capFireMat = makeMat(this.tex.glow, '#ffcf80', 2.4, THREE.AdditiveBlending);
+    const capSmokeMat = makeMat(this.tex.smoke, '#8a6c52', 1.0, THREE.NormalBlending);
+    const stemFireMat = makeMat(this.tex.glow, '#ff9e42', 2.0, THREE.AdditiveBlending);
+    const stemSmokeMat = makeMat(this.tex.smoke, '#7c6552', 1.0, THREE.NormalBlending);
+    const skirtMat = makeMat(this.tex.smoke, '#8c7b68', 1.0, THREE.NormalBlending);
+
+    const capFire = addSprites(capFireMat, 12, 10, () => ({
+      angle: rnd(0, TAU), radial: rnd(0.18, 0.82), yJitter: rnd(-0.12, 0.34),
+      size: rnd(0.5, 0.95), frac: 0, speed: rnd(0.14, 0.28), spin: rnd(0, TAU),
+    }));
+    const capSmoke = addSprites(capSmokeMat, 28, 8, () => ({
+      angle: rnd(0, TAU), radial: rnd(0.42, 1.05), yJitter: rnd(-0.34, 0.52),
+      size: rnd(0.9, 1.65), frac: 0, speed: rnd(0.06, 0.15), spin: rnd(0, TAU),
+    }));
+    const stemFire = addSprites(stemFireMat, 8, 9, () => ({
+      angle: rnd(0, TAU), radial: rnd(0.15, 0.62), yJitter: 0,
+      size: rnd(0.75, 1.25), frac: rnd(0.08, 0.9), speed: rnd(0.3, 0.7), spin: rnd(0, TAU),
+    }));
+    const stemSmoke = addSprites(stemSmokeMat, 20, 7, () => ({
+      angle: rnd(0, TAU), radial: rnd(0.25, 0.95), yJitter: 0,
+      size: rnd(0.85, 1.45), frac: rnd(0.03, 0.95), speed: rnd(0.25, 0.6), spin: rnd(0, TAU),
+    }));
+    const skirt = addSprites(skirtMat, 16, 6, () => ({
+      angle: rnd(0, TAU), radial: rnd(0.45, 1.05), yJitter: rnd(0, 1),
+      size: rnd(0.16, 0.3), frac: 0, speed: rnd(0.16, 0.34), spin: rnd(0, TAU),
+    }));
+
+    this.moabClouds.push({
+      group, x, y: baseY, z, age: 0, life: MOAB_LIFE, radius: R, height, capRadius, stemRadius,
+      nearScale, mats, flash, flashMat, halo, haloMat,
+      capFireMat, capSmokeMat, stemFireMat, stemSmokeMat, skirtMat,
+      capFire, capSmoke, stemFire, stemSmoke, skirt,
+      burstIndex: 0, lightIndex: 0, fireTimer: 0.08, smokeTimer: 0.05,
+    });
+
+    // Ignition: fireball, layered shockwaves, ground dust, fire ring and debris.
+    this.explosion(x, Math.max(0.8, baseY + 0.8), z, Math.min(34, R * 0.5), '#ffb659');
+    this.shockwave({ x, y: baseY + 0.5, z }, '#fff2d2', R * 1.55, 2.6);
+    this.shockwave({ x, y: baseY + 0.5, z }, '#ffd391', R * 1.08, 1.8);
+    this.shockwave({ x, y: baseY + 0.5, z }, '#ffb45e', R * 0.66, 1.1);
+    this.shockwave({ x, y: baseY + 0.5, z }, '#ffe0a8', R * 0.34, 0.7);
+    this.lightPool.flash(x, baseY + 1.5, z, '#fff0cf', Math.min(60, 32 + R * 0.34), R * 6, 1.4);
+
+    for (let i = 0; i < 44; i++) {
+      const a = Math.random() * TAU;
+      const sp = R * rnd(0.35, 0.9);
+      this.smokePool.spawn({
+        x: x + Math.cos(a) * R * 0.18, y: baseY + 0.6 + Math.random() * 2.2, z: z + Math.sin(a) * R * 0.18,
+        vx: Math.cos(a) * sp, vy: rnd(1.5, 6), vz: Math.sin(a) * sp,
+        life: rnd(2.2, 4.2), size: R * rnd(0.07, 0.12), sizeEnd: R * rnd(0.2, 0.34),
+        color: Math.random() > 0.5 ? '#8a755d' : '#6f604e', brightness: 1.0, alpha: 0.55,
+        gravity: -0.25, drag: 1.15, rotVel: rnd(-0.25, 0.25), fadeIn: 0.06, fadePow: 1.3,
+      });
+    }
+    for (let i = 0; i < 30; i++) {
+      const a = Math.random() * TAU;
+      const sp = R * rnd(0.25, 0.7);
+      this.firePool.spawn({
+        x: x + Math.cos(a) * R * 0.14, y: baseY + 0.8 + Math.random() * 2.5, z: z + Math.sin(a) * R * 0.14,
+        vx: Math.cos(a) * sp, vy: rnd(1.2, 5.5), vz: Math.sin(a) * sp,
+        life: rnd(0.8, 1.7), size: R * rnd(0.09, 0.17), sizeEnd: R * rnd(0.24, 0.4),
+        color: Math.random() > 0.45 ? '#ffb04d' : '#ffe2ad', brightness: rnd(1.9, 2.6), alpha: 0.85,
+        gravity: -1.1, drag: 1.7, rotVel: rnd(-0.6, 0.6), fadePow: 1.25,
+      });
+    }
+    for (let i = 0; i < 80; i++) {
+      const a = Math.random() * TAU;
+      const u = Math.random() * 2 - 1;
+      const rr = Math.sqrt(Math.max(0, 1 - u * u));
+      const sp = R * rnd(0.5, 1.05);
+      this.sparkPool.spawn({
+        x: x + Math.cos(a) * rr * R * 0.08, y: baseY + 1 + Math.max(0, u) * 3, z: z + Math.sin(a) * rr * R * 0.08,
+        vx: Math.cos(a) * rr * sp, vy: Math.abs(u) * sp * 0.75 + rnd(4, 14), vz: Math.sin(a) * rr * sp,
+        life: rnd(1.1, 2.8), size: rnd(0.3, 0.75), sizeEnd: 0.08,
+        color: Math.random() > 0.4 ? '#ffb347' : '#fff0cf', brightness: 3.1,
+        gravity: 9, drag: 0.45, fadePow: 1.2, bounce: true,
+      });
+    }
+  }
+
+  private spawnMoabBurst(c: MoabCloud, index: number, capY: number, capR: number): void {
+    const cx = c.x, cy = c.y + capY, cz = c.z;
+    if (index === 0 || index === 1) {
+      const fireCount = index === 0 ? 18 : 12;
+      for (let i = 0; i < fireCount; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = capR * (0.25 + Math.random() * 0.75);
+        this.firePool.spawn({
+          x: cx + Math.cos(a) * r, y: cy + (Math.random() - 0.3) * capR * 0.5, z: cz + Math.sin(a) * r,
+          vx: Math.cos(a) * (3 + Math.random() * 8), vy: 2 + Math.random() * 6, vz: Math.sin(a) * (3 + Math.random() * 8),
+          life: 0.7 + Math.random() * 0.9, size: capR * (0.22 + Math.random() * 0.26), sizeEnd: capR * (0.55 + Math.random() * 0.35),
+          color: Math.random() > 0.45 ? '#ffb04a' : '#ffe3b0', brightness: 2.0 + Math.random() * 0.7, alpha: 0.6,
+          gravity: -1.2, drag: 1.5, rotVel: (Math.random() - 0.5) * 0.8, fadePow: 1.3,
+        });
+      }
+      const sparkCount = index === 0 ? 46 : 34;
+      for (let i = 0; i < sparkCount; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = capR * (0.5 + Math.random() * 0.6);
+        const out = 8 + Math.random() * 18;
+        this.sparkPool.spawn({
+          x: cx + Math.cos(a) * r, y: cy + (Math.random() - 0.4) * capR * 0.5, z: cz + Math.sin(a) * r,
+          vx: Math.cos(a) * out, vy: -4 + Math.random() * 12, vz: Math.sin(a) * out,
+          life: 0.8 + Math.random() * 1.2, size: 0.35 + Math.random() * 0.45, sizeEnd: 0.06,
+          color: Math.random() > 0.4 ? '#ffb347' : '#fff2d0', brightness: 3.2, gravity: 7, drag: 0.5, fadePow: 1.25,
+        });
+      }
+    } else {
+      const smokeCount = index === 2 ? 22 : 14;
+      for (let i = 0; i < smokeCount; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = capR * (0.35 + Math.random() * 0.7);
+        const sp = capR * (0.03 + Math.random() * 0.09);
+        this.smokePool.spawn({
+          x: cx + Math.cos(a) * r, y: cy + (Math.random() - 0.35) * capR * 0.7, z: cz + Math.sin(a) * r,
+          vx: Math.cos(a) * sp, vy: 0.5 + Math.random() * 1.6, vz: Math.sin(a) * sp,
+          life: 3.4 + Math.random() * 2.2, size: capR * (0.3 + Math.random() * 0.32), sizeEnd: capR * (0.8 + Math.random() * 0.45),
+          color: Math.random() > 0.45 ? '#4c443f' : '#35343a', brightness: 1.0, alpha: 0.4,
+          gravity: -0.5, drag: 0.7, rotVel: (Math.random() - 0.5) * 0.5, fadeIn: 0.14, fadePow: 1.35,
+        });
+      }
+      if (index >= 2) {
+        const sparkCount = index === 3 ? 26 : 14;
+        for (let i = 0; i < sparkCount; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = capR * (0.25 + Math.random() * 0.7);
+          this.sparkPool.spawn({
+            x: cx + Math.cos(a) * r, y: cy + (Math.random() - 0.5) * capR * 0.5, z: cz + Math.sin(a) * r,
+            vx: (Math.random() - 0.5) * 4, vy: -6 - Math.random() * 8, vz: (Math.random() - 0.5) * 4,
+            life: 1.4 + Math.random() * 1.8, size: 0.3 + Math.random() * 0.35, sizeEnd: 0.05,
+            color: Math.random() > 0.5 ? '#ff9e42' : '#ffd9a0', brightness: 2.8, gravity: 5, drag: 0.4, fadePow: 1.4,
+          });
+        }
+      }
+    }
+  }
+
+  private updateMoabClouds(step: number): void {
+    for (let i = this.moabClouds.length - 1; i >= 0; i--) {
+      const c = this.moabClouds[i];
+      c.age += step;
+      const t = c.age / c.life;
+      if (t >= 1) {
+        this.moabClouds.splice(i, 1);
+        this.disposeMoabCloud(c);
+        continue;
+      }
+      const R = c.radius;
+      const rise = smooth(0.015, 0.34, t);
+      const riseEase = 1 - Math.pow(1 - rise, 2.4);
+      const settle = smooth(0.35, 1, t);
+      const capY = c.height * (0.12 + 0.88 * riseEase) * (1 + 0.04 * settle);
+      const capR = c.capRadius * (0.1 + 0.9 * riseEase) * (1 + 0.2 * settle);
+      const stemTop = Math.max(0.6, capY - capR * 0.18);
+
+      const flashT = clamp01(c.age / 1.05);
+      c.flashMat.opacity = Math.pow(1 - flashT, 2.0);
+      c.flash.scale.setScalar(R * (2.0 + 2.6 * (1 - Math.pow(1 - flashT, 3))) * c.nearScale);
+      c.flashMat.rotation = c.age * 0.3;
+      const haloT = clamp01(c.age / 3.2);
+      c.haloMat.opacity = 0.88 * Math.pow(1 - haloT, 2.1);
+      c.halo.scale.setScalar(R * (2.4 + 2.8 * (1 - Math.pow(1 - haloT, 3))) * c.nearScale);
+
+      const heat = 1 - smooth(0.1, 0.52, t);
+      c.capFireMat.opacity = smooth(0, 0.05, t) * (1 - smooth(0.16, 0.46, t)) * 0.95;
+      c.stemFireMat.opacity = smooth(0, 0.04, t) * (1 - smooth(0.1, 0.3, t)) * 0.9;
+      c.capSmokeMat.opacity = smooth(0.005, 0.1, t) * (1 - smooth(0.6, 1, t)) * 0.88;
+      c.stemSmokeMat.opacity = smooth(0.005, 0.08, t) * (1 - smooth(0.52, 0.84, t)) * 0.78;
+      c.skirtMat.opacity = smooth(0, 0.03, t) * (1 - smooth(0.13, 0.42, t)) * 0.6;
+      c.capSmokeMat.color.copy(_moabSmokeCool).lerp(_moabSmokeWarm, heat * 0.85);
+      c.stemSmokeMat.color.copy(_moabSmokeCool).lerp(_moabSmokeWarm, heat * 0.7);
+      c.skirtMat.color.copy(_moabSmokeCool).lerp(_moabSkirtWarm, 0.35 + heat * 0.5);
+      c.capSmokeMat.rotation = c.age * 0.035;
+      c.stemSmokeMat.rotation = -c.age * 0.02;
+
+      const capGrow = 0.4 + 0.6 * riseEase;
+      for (const p of c.capFire) {
+        const ang = p.angle + c.age * p.speed;
+        const r = capR * p.radial * (0.85 + 0.15 * riseEase);
+        const wob = Math.sin(c.age * 1.1 + p.spin) * capR * 0.06;
+        p.sprite.position.set(Math.cos(ang) * r, capY + p.yJitter * capR * 0.72 + wob, Math.sin(ang) * r);
+        const breathe = 0.92 + 0.14 * Math.sin(c.age * 1.7 + p.spin * 1.3);
+        p.sprite.scale.setScalar(Math.max(0.2, p.size * capR * capGrow * breathe));
+      }
+      for (const p of c.capSmoke) {
+        const ang = p.angle + c.age * p.speed;
+        const r = capR * p.radial;
+        const wob = Math.sin(c.age * 0.9 + p.spin) * capR * 0.055;
+        p.sprite.position.set(Math.cos(ang) * r, capY + p.yJitter * capR * 0.66 + wob, Math.sin(ang) * r);
+        const breathe = 0.9 + 0.13 * Math.sin(c.age * 0.8 + p.spin * 1.6);
+        p.sprite.scale.setScalar(Math.max(0.2, p.size * capR * (0.48 + 0.52 * riseEase) * breathe));
+      }
+      const stemGrow = 0.7 + 0.4 * riseEase;
+      for (const p of c.stemSmoke) {
+        const f = Math.min(1, p.frac + c.age * 0.011 * p.speed);
+        const rr = c.stemRadius * p.radial * (1.15 - 0.5 * f) * stemGrow;
+        const sway = Math.sin(c.age * 0.75 + f * 5.5 + p.spin) * c.stemRadius * 0.32;
+        const ang = p.angle + c.age * p.speed * 0.12;
+        p.sprite.position.set(Math.cos(ang) * rr + sway, 0.8 + f * Math.max(0.4, stemTop - 0.8), Math.sin(ang) * rr + sway * 0.6);
+        p.sprite.scale.setScalar(Math.max(0.3, c.stemRadius * p.size * (1.0 + 0.45 * f) * (0.8 + 0.4 * riseEase)));
+      }
+      for (const p of c.stemFire) {
+        const f = Math.min(1, p.frac + c.age * 0.03);
+        const rr = c.stemRadius * p.radial * (1.0 - 0.45 * f);
+        const ang = p.angle + c.age * 0.2;
+        p.sprite.position.set(Math.cos(ang) * rr, 0.6 + f * Math.max(0.4, stemTop * 0.92), Math.sin(ang) * rr);
+        p.sprite.scale.setScalar(Math.max(0.25, c.stemRadius * p.size * (0.85 + 0.4 * f) * riseEase));
+      }
+      const skirtEase = 1 - Math.pow(1 - clamp01(c.age / 2.8), 2.4);
+      for (const p of c.skirt) {
+        const ang = p.angle + c.age * p.speed;
+        const rr = R * (0.16 + 0.78 * skirtEase) * p.radial;
+        p.sprite.position.set(Math.cos(ang) * rr, 0.7 + p.yJitter * (1.6 + 5.5 * skirtEase), Math.sin(ang) * rr);
+        p.sprite.scale.setScalar(Math.max(0.3, R * p.size * (0.55 + 0.75 * skirtEase)));
+      }
+
+      c.fireTimer -= step;
+      if (c.fireTimer <= 0 && c.age < 2.2) {
+        c.fireTimer = 0.14;
+        for (let k = 0; k < 2; k++) {
+          const a = Math.random() * Math.PI * 2;
+          const rr = capR * (0.35 + Math.random() * 0.57);
+          this.firePool.spawn({
+            x: c.x + Math.cos(a) * rr, y: c.y + capY + (-0.25 + Math.random() * 0.6) * capR, z: c.z + Math.sin(a) * rr,
+            vx: Math.cos(a) * (2 + Math.random() * 5), vy: 2 + Math.random() * 4, vz: Math.sin(a) * (2 + Math.random() * 5),
+            life: 0.7 + Math.random() * 0.6, size: capR * (0.22 + Math.random() * 0.2), sizeEnd: capR * (0.5 + Math.random() * 0.34),
+            color: Math.random() > 0.4 ? '#ffb250' : '#ffe0a6', brightness: 1.8 + Math.random() * 0.7, alpha: 0.55,
+            gravity: -1.6, drag: 1.4, rotVel: (Math.random() - 0.5) * 0.8, fadePow: 1.35,
+          });
+        }
+      }
+      c.smokeTimer -= step;
+      if (c.smokeTimer <= 0 && c.age < 7.5) {
+        c.smokeTimer = 0.24;
+        for (let k = 0; k < 2; k++) {
+          const a = Math.random() * Math.PI * 2;
+          const rr = capR * (0.5 + Math.random() * 0.58);
+          this.smokePool.spawn({
+            x: c.x + Math.cos(a) * rr, y: c.y + capY + (-0.3 + Math.random() * 0.72) * capR, z: c.z + Math.sin(a) * rr,
+            vx: Math.cos(a) * (1.5 + Math.random() * 3.5), vy: 0.8 + Math.random() * 2, vz: Math.sin(a) * (1.5 + Math.random() * 3.5),
+            life: 3.2 + Math.random() * 2, size: capR * (0.28 + Math.random() * 0.22), sizeEnd: capR * (0.7 + Math.random() * 0.45),
+            color: Math.random() > 0.5 ? '#5a4f48' : '#39363a', brightness: 1.0, alpha: 0.42,
+            gravity: -0.45, drag: 0.75, rotVel: (Math.random() - 0.5) * 0.7, fadeIn: 0.12, fadePow: 1.35,
+          });
+        }
+      }
+
+      while (c.lightIndex < MOAB_LIGHT_AGES.length && c.age >= MOAB_LIGHT_AGES[c.lightIndex]) {
+        const stage = c.lightIndex++;
+        const ly = c.y + (stage === 0 ? capY * 0.35 : capY * 0.9);
+        this.lightPool.flash(c.x, ly, c.z, stage === 0 ? '#ffd08a' : '#ffb45e', stage === 0 ? 30 : 20, R * 4.4, 0.9);
+      }
+      while (c.burstIndex < MOAB_BURST_AGES.length && c.age >= MOAB_BURST_AGES[c.burstIndex]) {
+        this.spawnMoabBurst(c, c.burstIndex++, capY, capR);
+      }
+    }
+  }
+
+  private disposeMoabCloud(c: MoabCloud): void {
+    c.group.removeFromParent();
+    c.group.clear();
+    for (const m of c.mats) m.dispose();
+    c.mats.length = 0;
+  }
+
   private disposeExplosion(e: Explosion): void {
     e.group.removeFromParent();
     e.coreMat.dispose();
@@ -1584,6 +1976,18 @@ export class FxSystem {
       f.part(group, 'box', dark, [0, 0, 0.18], [0.02, 0.2, 0.13], [0, 0, 0], false);
       f.part(group, 'cylinder', dark, [0, 0, 0.22], [0.042, 0.08, 0.042], [Math.PI / 2, 0, 0], false);
       addGlow('#ffb45e', 2.0, 0.7, [0, 0, 0.44]);
+    } else if (p.kind === 'moab') {
+      // M.O.A.B. gravity bomb: oversized olive casing with steel band, heavy cross fins and a hot tail glow.
+      const dark = f.mat('dark');
+      const olive = f.mat('olive');
+      const steel = f.mat('steel');
+      f.part(group, 'cylinder', olive, [0, 0, 0.08], [0.24, 1.3, 0.24], [Math.PI / 2, 0, 0], false);
+      f.part(group, 'cone', f.accent('#ffd696', 1.35), [0, 0, -0.78], [0.25, 0.42, 0.25], [-Math.PI / 2, 0, 0], false);
+      f.part(group, 'cylinder', steel, [0, 0, -0.4], [0.265, 0.16, 0.265], [Math.PI / 2, 0, 0], false);
+      f.part(group, 'cylinder', f.accent('#d4a763', 1.0), [0, 0, 0.38], [0.255, 0.09, 0.255], [Math.PI / 2, 0, 0], false);
+      f.part(group, 'box', dark, [0, 0, 0.56], [0.95, 0.07, 0.46], [0, 0, 0], false);
+      f.part(group, 'box', dark, [0, 0, 0.56], [0.07, 0.95, 0.46], [0, 0, 0], false);
+      addGlow('#ffb45e', 2.6, 2.6, [0, 0, 0.9]);
     } else if (p.kind === 'rocket') {
       const dark = f.mat('dark');
       const olive = f.mat('olive');
@@ -1771,6 +2175,9 @@ export class FxSystem {
       e.ringMat.opacity = 0.86 * (1 - t) * (1 - t);
     }
 
+    // M.O.A.B. mushroom clouds (separate from the normal explosion cap).
+    this.updateMoabClouds(step);
+
     // Bubbles.
     for (const [id, b] of this.bubbles) {
       if (nowPerf - b.lastSeen > 600 || nowMs > b.expiresAt + 150) {
@@ -1807,6 +2214,7 @@ export class FxSystem {
       // Rockets, seeking missiles and sniper bolts fly flat; shells and grenades arc under gravity.
       if (v.kind === 'shell') ty -= 0.5 * 4.5 * t * t;
       else if (v.kind === 'grenade40') ty -= 0.5 * 14 * t * t;
+      else if (v.kind === 'moab') ty -= 0.5 * 12 * t * t;
       else if (v.kind !== 'rocket' && v.kind !== 'missile' && !v.isBolt) ty -= 0.5 * 23 * t * t;
       _v1.set(v.serverX + v.vx * t, ty, v.serverZ + v.vz * t);
       v.smooth.lerp(_v1, 1 - Math.exp(-28 * step));
@@ -1889,6 +2297,62 @@ export class FxSystem {
         if (v.lightTimer <= 0) {
           v.lightTimer = 0.055;
           this.lightPool.flash(v.smooth.x, v.smooth.y, v.smooth.z, '#ffb35c', 13, 9, 0.09);
+        }
+      } else if (v.kind === 'moab') {
+        _v2.set(v.vx, v.vy, v.vz);
+        if (_v2.lengthSq() > 0.01) {
+          _v2.normalize();
+          _q.setFromUnitVectors(_fwd, _v2);
+          v.group.quaternion.slerp(_q, 0.4);
+        }
+        v.fireTimer -= step;
+        if (v.fireTimer <= 0) {
+          v.fireTimer = 0.028;
+          this.firePool.spawn({
+            x: v.smooth.x - v.vx * 0.012 + (Math.random() - 0.5) * 0.2,
+            y: v.smooth.y - v.vy * 0.012 + (Math.random() - 0.5) * 0.2,
+            z: v.smooth.z - v.vz * 0.012 + (Math.random() - 0.5) * 0.2,
+            vx: -v.vx * 0.05 + (Math.random() - 0.5) * 1.2,
+            vy: 0.6 + Math.random() * 1.6,
+            vz: -v.vz * 0.05 + (Math.random() - 0.5) * 1.2,
+            life: 0.26 + Math.random() * 0.14,
+            size: 0.32,
+            sizeEnd: 0.75,
+            color: Math.random() > 0.5 ? '#ffd08a' : '#ff9f43',
+            brightness: 2.4 + Math.random() * 0.7,
+            alpha: 0.9,
+            gravity: -0.9,
+            drag: 2.2,
+            fadePow: 1.3,
+          });
+        }
+        v.smokeTimer -= step;
+        if (v.smokeTimer <= 0) {
+          v.smokeTimer = 0.065;
+          this.smokePool.spawn({
+            x: v.smooth.x - v.vx * 0.02 + (Math.random() - 0.5) * 0.18,
+            y: v.smooth.y - v.vy * 0.02 + (Math.random() - 0.5) * 0.18,
+            z: v.smooth.z - v.vz * 0.02 + (Math.random() - 0.5) * 0.18,
+            vx: -v.vx * 0.03 + (Math.random() - 0.5) * 0.8,
+            vy: 0.4 + Math.random() * 0.8,
+            vz: -v.vz * 0.03 + (Math.random() - 0.5) * 0.8,
+            life: 0.9 + Math.random() * 0.5,
+            size: 0.34,
+            sizeEnd: 1.3,
+            color: Math.random() > 0.5 ? '#4a423b' : '#655a50',
+            brightness: 1.0,
+            alpha: 0.45,
+            gravity: -0.5,
+            drag: 1.3,
+            rotVel: (Math.random() - 0.5) * 0.9,
+            fadeIn: 0.1,
+            fadePow: 1.5,
+          });
+        }
+        v.lightTimer -= step;
+        if (v.lightTimer <= 0) {
+          v.lightTimer = 0.055;
+          this.lightPool.flash(v.smooth.x, v.smooth.y, v.smooth.z, '#ffb35c', 20, 16, 0.1);
         }
       } else if (v.kind === 'rocket' || v.kind === 'shell') {
         _v2.set(v.vx, v.vy, v.vz);
@@ -2035,6 +2499,8 @@ export class FxSystem {
     for (const id of [...this.projectiles.keys()]) this.removeProjectile(id);
     for (const e of this.explosions) this.disposeExplosion(e);
     this.explosions = [];
+    for (const c of this.moabClouds) this.disposeMoabCloud(c);
+    this.moabClouds = [];
     for (const tr of this.tracers) {
       tr.active = false;
       tr.core.visible = false;

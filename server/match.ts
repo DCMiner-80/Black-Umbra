@@ -141,6 +141,14 @@ import {
   segmentBlocked,
 } from '../shared/collision';
 import { TUNING_CONFIG } from '../shared/tuning';
+import {
+  MOAB_BLAST_RADIUS_MIN,
+  MOAB_BLAST_RADIUS_RATIO,
+  MOAB_DAMAGE,
+  MOAB_FALL_SPEED,
+  MOAB_FIRE_INTERVAL,
+  MOAB_FUSE_MS,
+} from '../shared/moab';
 import { raycastColliders3D, resolveCircleAtHeight, segmentBlocked3D } from '../shared/combatCollision';
 import {
   createMoveState,
@@ -156,7 +164,7 @@ import {
 import { BotController } from './bots';
 import type { BotThinkContext } from './bots';
 
-export type KillWeapon = WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble' | 'missile' | 'shell' | 'grenade40';
+export type KillWeapon = WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble' | 'missile' | 'shell' | 'grenade40' | 'moab';
 
 export interface InternalPlayer {
   id: string;
@@ -216,6 +224,7 @@ export interface InternalPlayer {
   pendingInfected: boolean;
   vehicleId: string | null;
   lastShotAt: number;
+  lastMoabAt: number;
   lastMeleeAt: number;
   nextGrenadeAt: number;
   lastDamageAt: number;
@@ -237,6 +246,7 @@ export interface PendingEdges {
   interact: boolean;
   equipment: boolean;
   drop: boolean;
+  moab: boolean;
 }
 
 /** Developer Mode is active only for a connected, human-controlled player in this match. */
@@ -298,7 +308,7 @@ interface VehicleInternal {
 
 interface ProjectileInternal {
   id: string;
-  kind: 'rocket' | 'frag' | 'plasma' | 'bolt' | 'missile' | 'shell' | 'grenade40';
+  kind: 'rocket' | 'frag' | 'plasma' | 'bolt' | 'missile' | 'shell' | 'grenade40' | 'moab';
   /** Weapon that fired a physical bolt (sniper). */
   weapon?: WeaponId;
   /** Locked enemy player id for a seeking missile. */
@@ -599,6 +609,7 @@ export class Match {
       pendingInfected: false,
       vehicleId: null,
       lastShotAt: 0,
+      lastMoabAt: 0,
       lastMeleeAt: 0,
       nextGrenadeAt: 0,
       lastDamageAt: 0,
@@ -771,6 +782,7 @@ export class Match {
     const yaw = normalizeAngle(num(raw.yaw, p.yaw));
     const pitch = clamp(num(raw.pitch, p.pitch), -1.45, 1.45);
     const grenade: GrenadeId | null = raw.grenade === 'frag' || raw.grenade === 'plasma' ? raw.grenade : null;
+    const moab = Boolean(raw.moab);
     const fire = Boolean(raw.fire);
     const zoom = Boolean(raw.zoom);
     const reload = Boolean(raw.reload);
@@ -797,11 +809,12 @@ export class Match {
       interact: Boolean(raw.interact),
       equipment: Boolean(raw.equipment),
       drop: Boolean(raw.drop),
+      moab,
     };
     if (seqOverride !== undefined) p.lastInputSeq = seqOverride;
     p.lastInputAt = this.now;
     p.input = clean;
-    if (clean.melee || clean.grenade || clean.swap || clean.interact || clean.equipment || clean.drop) {
+    if (clean.melee || clean.grenade || clean.swap || clean.interact || clean.equipment || clean.drop || clean.moab) {
       if (p.edgeQueue.length >= 12) p.edgeQueue.shift();
       p.edgeQueue.push({
         melee: clean.melee,
@@ -810,6 +823,7 @@ export class Match {
         interact: clean.interact,
         equipment: clean.equipment,
         drop: clean.drop,
+        moab: Boolean(clean.moab),
       });
     }
   }
@@ -977,6 +991,7 @@ export class Match {
     p.lastDamageAt = 0;
     p.lastDamageFrom = null;
     p.lastShotAt = 0;
+    p.lastMoabAt = 0;
     p.lastMeleeAt = 0;
     p.nextGrenadeAt = 0;
 
@@ -1126,6 +1141,7 @@ export class Match {
       const e = p.edgeQueue.shift()!;
       if (e.drop) this.handleDrop(p, now);
       if (inVehicle || p.vehicleId) {
+        if (e.moab) this.launchMoab(p, now);
         if (e.interact) this.handleInteract(p);
         continue;
       }
@@ -2278,6 +2294,41 @@ export class Match {
     }
   }
 
+  /** Release the Skybike's unlimited M.O.A.B. secondary (RMB edge). */
+  private launchMoab(p: InternalPlayer, now: number): void {
+    if (!p.alive || !p.vehicleId) return;
+    const v = this.vehicles.get(p.vehicleId);
+    if (!v || v.destroyedAt !== null) return;
+    if (normalizeVehicleKind(v.kind) !== 'skybike') return;
+    if (now - p.lastMoabAt < MOAB_FIRE_INTERVAL) return;
+    if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
+    p.lastMoabAt = now;
+    const origin: Vec3 = [n3(v.x), n3(Math.max(0.6, v.y - 0.6)), n3(v.z)];
+    this.projectiles.push({
+      id: randomId('mb-'),
+      kind: 'moab',
+      ownerId: p.id,
+      team: p.team,
+      x: origin[0],
+      y: origin[1],
+      z: origin[2],
+      vx: n3(v.vx * 0.5),
+      vy: -MOAB_FALL_SPEED,
+      vz: n3(v.vz * 0.5),
+      stickyTarget: null,
+      createdAt: now,
+      fuseAt: now + MOAB_FUSE_MS,
+      dead: false,
+    });
+    this.pushEvent({ type: 'moab', playerId: p.id, origin });
+    this.pushEvent({
+      type: 'announce',
+      text: 'M.O.A.B. INBOUND',
+      subtitle: 'MOTHER OF ALL BOMBS',
+      tone: 'bad',
+    });
+  }
+
   private processInVehicleFire(p: InternalPlayer, now: number): void {
     if (!p.alive || !p.vehicleId) return;
     const v = this.vehicles.get(p.vehicleId);
@@ -2492,18 +2543,19 @@ export class Match {
     ownerTeam: Team,
     radius: number,
     maxDmg: number,
-    kind: 'rocket' | 'grenade' | 'missile' | 'shell' | 'grenade40',
+    kind: 'rocket' | 'grenade' | 'missile' | 'shell' | 'grenade40' | 'moab',
     now: number,
     sticky: boolean,
   ): void {
     const owner = this.players.get(ownerId) ?? null;
-    const centerInBubble = this.isPointInBubble(x, y, z, now);
+    const ignoreBubbles = kind === 'moab';
+    const centerInBubble = ignoreBubbles || this.isPointInBubble(x, y, z, now);
 
     for (const v of [...this.vehicles.values()]) {
       if (v.destroyedAt !== null) continue;
       const driver = v.driverId ? this.players.get(v.driverId) : null;
       if (driver && owner && driver.id !== owner.id && driver.team === ownerTeam) continue;
-      if ((kind === 'missile' || kind === 'shell') && owner && v.driverId === owner.id) continue;
+      if ((kind === 'missile' || kind === 'shell' || kind === 'moab') && owner && v.driverId === owner.id) continue;
       const vSpec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
       // Goliath is wider and Prowler narrower; the other hulls keep the legacy 1 m reach.
       const hullReach =
@@ -2514,37 +2566,40 @@ export class Match {
       if (d > radius + hullReach) continue;
       const vHeight = vehicleHitHeight(v.kind);
       if (y < v.y - radius * 0.5 || y > v.y + vHeight + radius * 0.5) continue;
-      if (!centerInBubble && this.isPointInBubble(v.x, v.y + 1, v.z, now)) continue;
+      if (!ignoreBubbles && !centerInBubble && this.isPointInBubble(v.x, v.y + 1, v.z, now)) continue;
       const dmg = maxDmg * (1 - 0.5 * clamp(d / radius, 0, 1));
       this.damageVehicle(v, dmg, owner, now);
     }
 
     for (const target of [...this.players.values()]) {
       if (!target.alive || target.vehicleId) continue;
-      if ((kind === 'missile' || kind === 'shell') && target.id === ownerId) continue;
+      if ((kind === 'missile' || kind === 'shell' || kind === 'moab') && target.id === ownerId) continue;
       const d = dist2D(target.x, target.z, x, z);
       if (d > radius) continue;
       if (owner && target.id !== owner.id && target.team === owner.team) continue;
-      if (kind === 'missile' && (y < target.y - radius * 0.5 || y > target.y + PLAYER_HEIGHT + radius * 0.5)) continue;
-      if (!centerInBubble && this.isPointInBubble(target.x, target.y + 1.0, target.z, now)) continue;
+      if ((kind === 'missile' || kind === 'moab') && (y < target.y - radius * 0.5 || y > target.y + PLAYER_HEIGHT + radius * 0.5)) continue;
+      if (!ignoreBubbles && !centerInBubble && this.isPointInBubble(target.x, target.y + 1.0, target.z, now)) continue;
       const dmg = maxDmg * (1 - 0.6 * clamp(d / radius, 0, 1));
       this.applyDamage(target, dmg, owner, { kind, headshot: false, multiplier: 1, sticky }, now);
     }
   }
 
   private explodeProjectile(proj: ProjectileInternal, x: number, y: number, z: number, now: number, sticky: boolean): void {
-    if (proj.kind === 'rocket' || proj.kind === 'missile' || proj.kind === 'shell' || proj.kind === 'grenade40') {
+    if (proj.kind === 'rocket' || proj.kind === 'missile' || proj.kind === 'shell' || proj.kind === 'grenade40' || proj.kind === 'moab') {
+      const moabRadius = Math.max(MOAB_BLAST_RADIUS_MIN, this.map.halfSize * MOAB_BLAST_RADIUS_RATIO);
       const radius =
-        proj.kind === 'missile' ? SKYBIKE_MISSILE_SPLASH_RADIUS
+        proj.kind === 'moab' ? moabRadius
+        : proj.kind === 'missile' ? SKYBIKE_MISSILE_SPLASH_RADIUS
         : proj.kind === 'shell' ? TANK_SHELL_SPLASH_RADIUS
         : proj.kind === 'grenade40' ? WEAPONS.gl.explosionRadius
         : WEAPONS.rocket.explosionRadius;
       const damage =
-        proj.kind === 'missile' ? SKYBIKE_MISSILE_DAMAGE
+        proj.kind === 'moab' ? MOAB_DAMAGE
+        : proj.kind === 'missile' ? SKYBIKE_MISSILE_DAMAGE
         : proj.kind === 'shell' ? TANK_SHELL_DAMAGE
         : proj.kind === 'grenade40' ? WEAPONS.gl.damage
         : WEAPONS.rocket.damage;
-      const kind: 'rocket' | 'missile' | 'shell' | 'grenade40' = proj.kind;
+      const kind: 'rocket' | 'missile' | 'shell' | 'grenade40' | 'moab' = proj.kind;
       this.pushEvent({ type: 'explosion', kind, x: n3(x), y: n3(y), z: n3(z), radius, ownerId: proj.ownerId, team: proj.team });
       this.applyBlast(x, y, z, proj.ownerId, proj.team, radius, damage, kind, now, false);
     } else if (proj.kind === 'frag' || proj.kind === 'plasma') {
@@ -2852,11 +2907,13 @@ export class Match {
         continue;
       }
 
-      if (proj.kind === 'rocket' || proj.kind === 'missile' || proj.kind === 'shell' || proj.kind === 'grenade40') {
+      if (proj.kind === 'rocket' || proj.kind === 'missile' || proj.kind === 'shell' || proj.kind === 'grenade40' || proj.kind === 'moab') {
         if (proj.kind === 'grenade40') {
           proj.vy -= 14 * dt;
         } else if (proj.kind === 'shell') {
           proj.vy -= 4.5 * dt;
+        } else if (proj.kind === 'moab') {
+          proj.vy -= 12 * dt;
         }
         if (proj.kind === 'missile' && now - proj.createdAt >= 200) {
           // Brief straight launch run before the seeker starts turning.
@@ -2895,7 +2952,8 @@ export class Match {
 
         // Height-aware swept world hit.
         const rocketRadius =
-          proj.kind === 'missile' ? 0.2
+          proj.kind === 'moab' ? 0.35
+          : proj.kind === 'missile' ? 0.2
           : proj.kind === 'shell' ? 0.16
           : proj.kind === 'grenade40' ? 0.14
           : TUNING_CONFIG.weapons.rocket.projectileRadius;
@@ -2929,13 +2987,15 @@ export class Match {
           const f = (-half - proj.z) / (proj.vz * dt);
           if (f >= 0 && f < bestFrac) { bestFrac = f; hit = true; }
         }
-        for (const b of this.bubbles) {
-          if (b.expiresAt <= now) continue;
-          if (Math.hypot(proj.x - b.x, proj.y - b.y, proj.z - b.z) <= b.radius - 0.05) continue;
-          const t = raySphereDistance(proj.x, proj.y, proj.z, ux, uy, uz, b.x, b.y, b.z, b.radius);
-          if (t !== null && t >= 0 && t <= step) {
-            const f = Math.max(0, (t - 0.45) / step);
-            if (f < bestFrac) { bestFrac = f; hit = true; }
+        if (proj.kind !== 'moab') {
+          for (const b of this.bubbles) {
+            if (b.expiresAt <= now) continue;
+            if (Math.hypot(proj.x - b.x, proj.y - b.y, proj.z - b.z) <= b.radius - 0.05) continue;
+            const t = raySphereDistance(proj.x, proj.y, proj.z, ux, uy, uz, b.x, b.y, b.z, b.radius);
+            if (t !== null && t >= 0 && t <= step) {
+              const f = Math.max(0, (t - 0.45) / step);
+              if (f < bestFrac) { bestFrac = f; hit = true; }
+            }
           }
         }
         for (const target of this.players.values()) {
@@ -2947,7 +3007,7 @@ export class Match {
           const len2 = ex * ex + ey * ey + ez * ez;
           const s = len2 > 1e-9 ? clamp(((cx - proj.x) * ex + (cy - proj.y) * ey + (cz - proj.z) * ez) / len2, 0, 1) : 0;
           const qx = proj.x + ex * s, qy = proj.y + ey * s, qz = proj.z + ez * s;
-          const hitRadius = proj.kind === 'missile' ? 2.0 : 1.0;
+          const hitRadius = proj.kind === 'missile' ? 2.0 : proj.kind === 'moab' ? 2.5 : 1.0;
           if (Math.hypot(qx - cx, qy - cy, qz - cz) <= hitRadius && s < bestFrac) { bestFrac = s; hit = true; }
         }
         for (const v of this.vehicles.values()) {
@@ -2964,7 +3024,9 @@ export class Match {
           // Missiles keep the generous 2 m proximity fuse; solid rounds use each hull's own size.
           const vehicleHitRadius = proj.kind === 'missile'
             ? 2.0
-            : sky ? 1.3
+            : proj.kind === 'moab'
+              ? 2.5
+              : sky ? 1.3
               : v.kind === 'tank' ? 2.0
                 : v.kind === 'gunship' ? 1.65
                   : v.kind === 'raider' ? 1.65
@@ -2972,7 +3034,8 @@ export class Match {
           if (Math.hypot(qx - cx, qy - cy, qz - cz) <= vehicleHitRadius && s < bestFrac) { bestFrac = s; hit = true; }
         }
         const maxLifeMs =
-          proj.kind === 'missile' ? SKYBIKE_MISSILE_LIFETIME_MS
+          proj.kind === 'moab' ? MOAB_FUSE_MS
+          : proj.kind === 'missile' ? SKYBIKE_MISSILE_LIFETIME_MS
           : proj.kind === 'shell' ? TANK_SHELL_LIFETIME_MS
           : proj.kind === 'grenade40' ? 3800
           : 4000;

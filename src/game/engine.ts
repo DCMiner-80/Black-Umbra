@@ -167,9 +167,10 @@ interface PendingEdges {
   interact: boolean;
   equipment: boolean;
   drop: boolean;
+  moab: boolean;
 }
 
-const ZERO_EDGES = (): PendingEdges => ({ melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false });
+const ZERO_EDGES = (): PendingEdges => ({ melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false, moab: false });
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
@@ -1337,6 +1338,28 @@ export class GameEngine {
         }
         break;
       }
+      case 'moab': {
+        const local = ev.playerId === youId;
+        const nowPerf = performance.now();
+        if (local) {
+          this.lastLocalShotPerf = nowPerf;
+          this.muzzleUntil = nowPerf + 120;
+          this.rig.addShot('rocket', !this.local?.vehicleId);
+          this.shake = Math.min(1.3, this.shake + 0.24);
+          this.hud.popup('M.O.A.B. RELEASED');
+        } else {
+          const r = this.runners.get(ev.playerId);
+          if (r) r.firingUntil = nowPerf + 220;
+        }
+        const moabDist = this.camera.position.distanceTo(_a.set(ev.origin[0], ev.origin[1], ev.origin[2]));
+        if (local || moabDist < 140) {
+          this.audio.moabLaunch(ev.origin[0], ev.origin[1], ev.origin[2], nowPerf);
+        }
+        if (ev.playerId !== youId) {
+          this.revealed.set(ev.playerId, now + 2400);
+        }
+        break;
+      }
       case 'hit': {
         const target = this.runners.get(ev.target);
         const targetPos = this.entityPos(ev.target);
@@ -1408,10 +1431,23 @@ export class GameEngine {
       }
       case 'explosion': {
         const pos = { x: ev.x, y: Math.max(0.8, ev.y), z: ev.z };
-        const blastColor = ev.kind === 'plasma' ? '#67e8ff' : ev.kind === 'shell' ? '#ff8e38' : ev.kind === 'grenade40' ? '#ffaa50' : '#ff9a4b';
-        fx?.explosion(pos.x, pos.y, pos.z, ev.radius, blastColor);
+        const isMoab = ev.kind === 'moab';
+        const blastColor = isMoab ? '#ffd27a' : ev.kind === 'plasma' ? '#67e8ff' : ev.kind === 'shell' ? '#ff8e38' : ev.kind === 'grenade40' ? '#ffaa50' : '#ff9a4b';
         const dist = Math.hypot(this.camera.position.x - ev.x, this.camera.position.y - pos.y, this.camera.position.z - ev.z);
         const nowPerf = performance.now();
+        if (isMoab) {
+          // Nuclear-scale mushroom cloud, flash and long shockwave replace the normal blast.
+          fx?.moab(pos.x, pos.y, pos.z, ev.radius);
+          this.audio.moabAt(ev.x, pos.y, ev.z, nowPerf);
+          const closeness = clamp(1 - dist / Math.max(4, ev.radius * 3.6), 0, 1);
+          this.empPulse = Math.max(this.empPulse, 0.35 + closeness * 0.65);
+          const side = Math.random() < 0.5 ? -1 : 1;
+          this.punchX = clamp(this.punchX + side * (0.35 + closeness * 0.75), -1.2, 1.2);
+          this.punchY = clamp(this.punchY + 0.4 + closeness * 0.75, -0.4, 1.2);
+          this.shake = Math.min(1.5, this.shake + 0.5 + closeness * 0.95);
+          break;
+        }
+        fx?.explosion(pos.x, pos.y, pos.z, ev.radius, blastColor);
         this.audio.explosionAt(ev.x, pos.y, ev.z, nowPerf);
         const closeness = clamp(1 - dist / Math.max(4, ev.radius * 4.2), 0, 1);
         this.empPulse = Math.max(this.empPulse, closeness * 0.92);
@@ -1919,10 +1955,19 @@ export class GameEngine {
       this.fireHeld = true;
       e.preventDefault();
     } else if (e.button === 2) {
-      // Right mouse button quick-throws a frag grenade (one edge per click, never auto-repeats).
-      const canThrow = !this.paused && !this.briefingOpen && !this.isTypingTarget(e)
-        && this.snapshot?.phase === 'playing' && Boolean(this.local?.alive) && !this.local?.vehicleId;
-      if (canThrow) this.edges.grenade = 'frag';
+      // Right mouse button quick-throws a frag grenade on foot, or releases the Skybike
+      // M.O.A.B. secondary (one edge per click, never auto-repeats).
+      const canAct = !this.paused && !this.briefingOpen && !this.isTypingTarget(e)
+        && this.snapshot?.phase === 'playing' && Boolean(this.local?.alive);
+      if (canAct) {
+        const vehicleId = this.local?.vehicleId;
+        if (vehicleId) {
+          const veh = this.vehicles.get(vehicleId);
+          if (veh && normalizeVehicleKind(veh.kind) === 'skybike') this.edges.moab = true;
+        } else {
+          this.edges.grenade = 'frag';
+        }
+      }
       e.preventDefault();
     } else if (e.button === 1) {
       // Zoom / ADS moved to middle mouse button; right mouse button is the grenade control.
@@ -1966,7 +2011,7 @@ export class GameEngine {
         forward: 0, strafe: 0, steer: 0, yaw, pitch,
         sprint: false,
         jump: false, crouch: false, fire: false, zoom: false, reload: false,
-        melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false,
+        melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false, moab: false,
       };
     }
     const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
@@ -1992,6 +2037,7 @@ export class GameEngine {
       interact: this.edges.interact,
       equipment: this.edges.equipment,
       drop: this.edges.drop,
+      moab: this.edges.moab,
     };
     this.edges = ZERO_EDGES();
     return input;

@@ -9,6 +9,7 @@ import type {
   VehicleKind,
 } from '../../shared/types';
 import { MODES, WEAPONS, HILL_RADIUS, VEHICLE_SPECS, normalizeVehicleKind } from '../../shared/weapons';
+import { emblemSvg } from '../app/emblemArt';
 
 // Tactical HUD palette: muted steel for Alpha, muted copper for Bravo.
 // These are display colours only; gameplay team identity stays unchanged.
@@ -16,7 +17,7 @@ const HUD_TEAM_COLORS: Record<Team, string> = { alpha: '#8db4c4', bravo: '#d9915
 const HUD_INFECTION_COLORS: Record<Team, string> = { alpha: '#c9b486', bravo: '#b47b93' };
 const HUD_WEAPON_ACCENT = '#d6b37a';
 const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
-const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STILL</kbd>+<kbd>MOUSE</kbd> AIM MISSILES <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>E</kbd> EXIT';
+const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STILL</kbd>+<kbd>MOUSE</kbd> AIM MISSILES <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>RMB</kbd> M.O.A.B. ∞ <kbd>E</kbd> EXIT';
 const TANK_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> DRIVE <kbd>A</kbd><kbd>D</kbd> TURN HULL <kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> 120MM CANNON <kbd>SPACE</kbd> OVERDRIVE <kbd>E</kbd> EXIT';
 const GUNSHIP_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THRUST <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> YAW <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> 30MM + ROCKETS <kbd>E</kbd> EXIT';
 const GOLIATH_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> HEAVY CANNON <kbd>E</kbd> EXIT';
@@ -188,7 +189,8 @@ const HUD_HTML = /* html */ `
       <div class="bu-bar-row"><span class="bu-bar-label">SHIELD</span><div class="bu-bar shield"><i data-ref="shieldFill"></i></div><span class="bu-bar-num" data-ref="shieldNum">70</span></div>
       <div class="bu-bar-row"><span class="bu-bar-label">HEALTH</span><div class="bu-bar health"><i data-ref="healthFill"></i></div><span class="bu-bar-num" data-ref="healthNum">70</span></div>
       <div class="bu-gear-row">
-        <span class="bu-gear-item"><kbd>RMB</kbd> FRAG <b data-ref="fragCount">5</b></span>
+        <span class="bu-gear-item bu-gear-frag"><kbd>RMB</kbd> FRAG <b data-ref="fragCount">5</b></span>
+        <span class="bu-gear-item bu-gear-moab"><kbd>RMB</kbd> M.O.A.B. <b>∞</b></span>
         <span class="bu-gear-item"><kbd>G</kbd> PLASMA <b data-ref="plasmaCount">1</b></span>
         <span class="bu-gear-item"><kbd>X</kbd> BUBBLE <b data-ref="bubbleCount">1</b></span>
       </div>
@@ -241,7 +243,7 @@ const HUD_HTML = /* html */ `
 
   <div class="bu-scoreboard" data-ref="scoreboard"></div>
   <div class="bu-controls-hint" data-ref="controlsHint">
-    <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG</span><span><kbd>SHIFT</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span><span><kbd>G</kbd> PLASMA</span><span><kbd>F</kbd> MELEE</span><span><kbd>E</kbd> VEHICLE</span><span><kbd>X</kbd> BUBBLE</span><span><kbd>TAB</kbd> SCORES</span>
+    <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG / SKYBIKE M.O.A.B.</span><span><kbd>SHIFT</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span><span><kbd>G</kbd> PLASMA</span><span><kbd>F</kbd> MELEE</span><span><kbd>E</kbd> VEHICLE</span><span><kbd>X</kbd> BUBBLE</span><span><kbd>TAB</kbd> SCORES</span>
   </div>
   <div class="bu-fps" data-ref="fps"></div>
   <div class="bu-muted-tag" data-ref="mutedTag">AUDIO MUTED · [M]</div>
@@ -277,7 +279,7 @@ const HUD_HTML = /* html */ `
         <div class="bu-ctl"><kbd>W A S D</kbd><span>Move · hold forward to tactical sprint</span></div>
         <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim · steer vehicle while driving · aim turret when stopped</span></div>
         <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon · vehicle weapons</span></div>
-        <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade</span></div>
+        <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade · Skybike launches M.O.A.B.</span></div>
         <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim · Shift boosts Skybike only</span></div>
         <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike (hold altitude) / boost Raider, Goliath or Prowler</span></div>
         <div class="bu-ctl"><kbd>C</kbd><span>Crouch / slide · descend Skybike</span></div>
@@ -306,7 +308,7 @@ const HUD_HTML = /* html */ `
     <div class="bu-pause-title">PAUSED</div>
     <div class="bu-pause-sub">Your controls are released. The battle continues without your input.</div>
     <div class="bu-pause-controls">
-      <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG</span><span><kbd>SHIFT</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span>
+      <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG / SKYBIKE M.O.A.B.</span><span><kbd>SHIFT</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span>
       <span><kbd>Q</kbd> FRAG</span><span><kbd>G</kbd> PLASMA</span><span><kbd>F</kbd> MELEE</span><span><kbd>E</kbd> VEHICLE</span>
       <span><kbd>X</kbd> BUBBLE</span><span><kbd>1</kbd>/<kbd>2</kbd> SWAP</span><span><kbd>Z</kbd> DROP</span><span><kbd>M</kbd> MUTE</span>
     </div>
@@ -334,6 +336,7 @@ function weaponKillLabel(weapon: string): string {
     case 'infection': return 'INFECTION';
     case 'vehicle': return 'VEHICLE';
     case 'missile': return 'SKYBIKE MISSILE';
+    case 'moab': return 'M.O.A.B.';
     case 'shell': return '120MM CANNON';
     case 'grenade40': return '40MM GRENADE';
     case 'bubble': return 'BUBBLE';
@@ -811,10 +814,10 @@ export class Hud {
         rows.set(p.id, row);
       }
       row.epoch = epoch;
-      const emblemText = p.emblem || '▲';
-      if (row.emblemText !== emblemText) {
-        row.emblemText = emblemText;
-        row.emblem.textContent = emblemText;
+      const emblemMarkup = emblemSvg(p.emblem || '▲', 'bu-emblem-svg');
+      if (row.emblemText !== emblemMarkup) {
+        row.emblemText = emblemMarkup;
+        row.emblem.innerHTML = emblemMarkup;
       }
       if (row.emblemColor !== p.color) {
         row.emblemColor = p.color;
@@ -988,10 +991,10 @@ export class Hud {
     }
     this.refs.devBadge.classList.toggle('show', Boolean(local.developerMode));
     const c = this.vitalsCache;
-    const emblemText = local.emblem || '▲';
-    if (c.emblem !== emblemText) {
-      c.emblem = emblemText;
-      this.refs.emblem.textContent = emblemText;
+    const emblemMarkup = emblemSvg(local.emblem || '▲', 'bu-emblem-svg');
+    if (c.emblem !== emblemMarkup) {
+      c.emblem = emblemMarkup;
+      this.refs.emblem.innerHTML = emblemMarkup;
     }
     if (c.emblemColor !== local.color) {
       c.emblemColor = local.color;

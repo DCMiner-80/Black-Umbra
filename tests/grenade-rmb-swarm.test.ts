@@ -142,15 +142,16 @@ describe('Worker B — RMB and zoom input mapping (source contract)', () => {
   const engine = readFileSync(`${process.cwd()}/src/game/engine.ts`, 'utf8');
   const hud = readFileSync(`${process.cwd()}/src/game/hud.ts`, 'utf8');
 
-  it('binds right mouse down to a one-shot frag edge and not to zoom', () => {
+  it('binds right mouse down to a one-shot frag edge on foot and the Skybike MOAB edge, not zoom', () => {
     const rmbStart = engine.indexOf('} else if (e.button === 2) {');
     const mmbStart = engine.indexOf('} else if (e.button === 1) {', rmbStart);
     expect(rmbStart).toBeGreaterThan(-1);
     expect(mmbStart).toBeGreaterThan(rmbStart);
     const rmbBlock = engine.slice(rmbStart, mmbStart);
 
-    expect(rmbBlock).toMatch(/canThrow[\s\S]*this\.paused[\s\S]*this\.briefingOpen[\s\S]*isTypingTarget[\s\S]*phase === 'playing'[\s\S]*local\?\.alive[\s\S]*!this\.local\?\.vehicleId/);
-    expect(rmbBlock).toMatch(/if \(canThrow\) this\.edges\.grenade = 'frag'/);
+    expect(rmbBlock).toMatch(/const canAct = !this\.paused && !this\.briefingOpen && !this\.isTypingTarget\(e\)[\s\S]*phase === 'playing'[\s\S]*Boolean\(this\.local\?\.alive\)/);
+    expect(rmbBlock).toMatch(/if \(veh && normalizeVehicleKind\(veh\.kind\) === 'skybike'\) this\.edges\.moab = true/);
+    expect(rmbBlock).toMatch(/this\.edges\.grenade = 'frag'/);
     expect(rmbBlock).toMatch(/e\.preventDefault\(\)/);
     expect(rmbBlock, 'RMB must no longer start zoom').not.toMatch(/zoomHeld\s*=\s*true/);
   });
@@ -177,24 +178,25 @@ describe('Worker B — RMB and zoom input mapping (source contract)', () => {
     expect(engine).toMatch(/const zoomHeld = this\.isZoomActive\(\);/);
   });
 
-  it('HUD shows RMB frag with starting count 5 and Shift/MMB zoom hints everywhere', () => {
+  it('HUD shows RMB frag with starting count 5, Skybike MOAB, and Shift/MMB zoom hints everywhere', () => {
     expect(hud).toMatch(/<kbd>RMB<\/kbd> FRAG <b data-ref="fragCount">5<\/b>/);
+    expect(hud).toMatch(/<kbd>RMB<\/kbd> M\.O\.A\.B\. <b>∞<\/b>/);
     expect(hud).toMatch(/<kbd>G<\/kbd> PLASMA <b data-ref="plasmaCount">1<\/b>/);
-    expect(hud).toMatch(/<kbd>RMB<\/kbd> FRAG<\/span><span><kbd>SHIFT<\/kbd>\/<kbd>MMB<\/kbd> ZOOM/);
-    expect(hud).toMatch(/<kbd>RMB<\/kbd><span>Throw frag grenade<\/span>/);
+    expect(hud).toMatch(/<kbd>RMB<\/kbd> FRAG \/ SKYBIKE M\.O\.A\.B\.<\/span><span><kbd>SHIFT<\/kbd>\/<kbd>MMB<\/kbd> ZOOM/);
+    expect(hud).toMatch(/<kbd>RMB<\/kbd><span>Throw frag grenade · Skybike launches M\.O\.A\.B\.<\/span>/);
     expect(hud).toMatch(/<kbd>SHIFT \/ MMB<\/kbd><span>Zoom \/ aim · Shift boosts Skybike only<\/span>/);
-    expect(hud).toMatch(/<kbd>RMB<\/kbd> FRAG<\/span><span><kbd>SHIFT<\/kbd>\/<kbd>MMB<\/kbd> ZOOM<\/span><span><kbd>R<\/kbd> RELOAD/);
+    expect(hud).toMatch(/<kbd>RMB<\/kbd> FRAG \/ SKYBIKE M\.O\.A\.B\.<\/span><span><kbd>SHIFT<\/kbd>\/<kbd>MMB<\/kbd> ZOOM<\/span><span><kbd>R<\/kbd> RELOAD/);
     expect(hud, 'old RMB-zoom labels must be gone').not.toMatch(/<kbd>RMB<\/kbd>\s*(?:ZOOM|<\/kbd><span>Zoom)/);
   });
 
   it('How to Play, lobby notes, and local ADS HUD state match the new bindings', () => {
     const modal = readFileSync(`${process.cwd()}/src/app/Modals.tsx`, 'utf8');
     const lobby = readFileSync(`${process.cwd()}/src/app/Lobby.tsx`, 'utf8');
-    expect(modal).toContain("['RIGHT CLICK', 'Throw frag grenade']");
+    expect(modal).toContain("['RIGHT CLICK', 'Throw frag grenade / Skybike M.O.A.B.']");
     expect(modal).toContain("['SHIFT / MIDDLE CLICK', 'Zoom / scope']");
     expect(modal).not.toContain("['RIGHT CLICK', 'Zoom / scope']");
     expect(modal).toContain("['Q', 'Throw frag grenade (alternate)']");
-    expect(lobby).toMatch(/<kbd>RMB<\/kbd> Frag/);
+    expect(lobby).toMatch(/<kbd>RMB<\/kbd> Frag \/ M\.O\.A\.B\./);
     expect(lobby).toMatch(/<kbd>Shift<\/kbd> Zoom/);
     expect(lobby).not.toMatch(/<kbd>Q<\/kbd> Frag/);
     // HUD ADS must follow the client's predicted zoom, not lag behind server snapshots.
