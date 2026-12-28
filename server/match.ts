@@ -64,6 +64,11 @@ import {
   GUNSHIP_SEAT_HEIGHT,
   GUNSHIP_SPEED,
   GUNSHIP_VERTICAL_ACCEL,
+  VEHICLE_COLLISION_SCRUB,
+  VEHICLE_STEER_RESPONSE,
+  VEHICLE_STEER_RETURN,
+  VEHICLE_YAW_RESPONSE,
+  VEHICLE_YAW_RETURN,
   HILL_RADIUS,
   HILL_ROTATE_MS,
   MAX_HEALTH,
@@ -95,21 +100,11 @@ import {
   TANK_SHELL_SPLASH_RADIUS,
   TANK_SPEED,
   TEAM_NAMES,
-  SKYBIKE_ACCEL,
   SKYBIKE_ASCEND_SPEED,
-  SKYBIKE_BOOST_ACCEL,
-  SKYBIKE_BOOST_SPEED,
-  SKYBIKE_BRAKE,
-  SKYBIKE_COAST_DRAG,
-  SKYBIKE_COLLISION_HEIGHT,
   SKYBIKE_COLLISION_PROBES,
-  SKYBIKE_COLLISION_SCRUB,
   SKYBIKE_DESCEND_SPEED,
-  SKYBIKE_ENTER_VERTICAL_TOLERANCE,
   SKYBIKE_HOVER_HEIGHT,
   SKYBIKE_MAX_ALTITUDE,
-  SKYBIKE_MAX_HEALTH,
-  SKYBIKE_MAX_YAW_RATE,
   SKYBIKE_MISSILE_CLOSE_LOCK_RANGE,
   SKYBIKE_MISSILE_DAMAGE,
   SKYBIKE_MISSILE_FIRE_INTERVAL,
@@ -120,38 +115,16 @@ import {
   SKYBIKE_MISSILE_SPEED,
   SKYBIKE_MISSILE_SPLASH_RADIUS,
   SKYBIKE_MISSILE_TURN_RATE,
-  SKYBIKE_RADIUS,
-  SKYBIKE_REVERSE_ACCEL,
+  SKYBIKE_NOSE_EXTENT,
   SKYBIKE_RIDER_HEIGHT,
   SKYBIKE_SEAT_HEIGHT,
-  SKYBIKE_NOSE_EXTENT,
-  SKYBIKE_SPEED,
-  SKYBIKE_STEER_RESPONSE,
-  SKYBIKE_STEER_RETURN,
   SKYBIKE_TAIL_EXTENT,
   SKYBIKE_VERTICAL_ACCEL,
-  SKYBIKE_YAW_RESPONSE,
-  SKYBIKE_YAW_RETURN,
-  VEHICLE_ACCEL,
-  VEHICLE_BOOST_ACCEL,
-  VEHICLE_BOOST_SPEED,
-  VEHICLE_BRAKE,
-  VEHICLE_COAST_DRAG,
-  VEHICLE_COLLISION_HEIGHT,
-  VEHICLE_COLLISION_SCRUB,
   VEHICLE_ENTER_RANGE,
-  VEHICLE_ENTER_VERTICAL_TOLERANCE,
-  VEHICLE_MAX_HEALTH,
-  VEHICLE_MAX_YAW_RATE,
-  VEHICLE_RADIUS,
-  VEHICLE_REVERSE_ACCEL,
-  VEHICLE_SEAT_HEIGHT,
-  VEHICLE_SPEED,
-  VEHICLE_STEER_RESPONSE,
-  VEHICLE_STEER_RETURN,
-  VEHICLE_YAW_RESPONSE,
-  VEHICLE_YAW_RETURN,
+  VEHICLE_SPECS,
+  VEHICLE_TURRET_AIM_MAX_SPEED,
   WEAPONS,
+  normalizeVehicleKind,
 } from '../shared/weapons';
 import {
   circleFreeAtHeight,
@@ -302,7 +275,6 @@ interface VehicleInternal {
   vy: number;
   pitch: number;
   yaw: number;
-  turretYaw: number;
   vx: number;
   vz: number;
   speed: number;
@@ -318,6 +290,10 @@ interface VehicleInternal {
   nextMissileSide: -1 | 1;
   lastRocketAt: number;
   lockTargetId: string | null;
+  /** Parked turret aim offset from hull forward (radians). */
+  turretYaw: number;
+  /** Turret elevation (radians, positive up). */
+  turretPitch: number;
 }
 
 interface ProjectileInternal {
@@ -385,20 +361,14 @@ function forwardFrom(yaw: number, pitch: number): Vec3 {
   return [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
 }
 
-/** Hit box half extents in XZ for each vehicle kind (Raider keeps its legacy box). */
+/** Hit box half extent in XZ for a vehicle kind. */
 function vehicleHitHalfExtent(kind: VehicleKind): number {
-  if (kind === 'skybike') return 1.35;
-  if (kind === 'tank') return 1.95;
-  if (kind === 'gunship') return 1.75;
-  return 1.5;
+  return VEHICLE_SPECS[normalizeVehicleKind(kind)].hitHalfExtent;
 }
 
-/** Hit box height for each vehicle kind (Raider keeps its legacy 2.4 m box). */
+/** Hit box height for a vehicle kind. */
 function vehicleHitHeight(kind: VehicleKind): number {
-  if (kind === 'skybike') return SKYBIKE_RIDER_HEIGHT;
-  if (kind === 'tank') return 2.6;
-  if (kind === 'gunship') return 2.55;
-  return 2.4;
+  return VEHICLE_SPECS[normalizeVehicleKind(kind)].hitHeight;
 }
 
 /**
@@ -663,27 +633,16 @@ export class Match {
 
   private initVehicles(): void {
     for (const def of this.map.vehicles) {
-      const kind: VehicleKind =
-        def.kind === 'skybike' ? 'skybike'
-        : def.kind === 'tank' ? 'tank'
-        : def.kind === 'gunship' ? 'gunship'
-        : 'raider';
-      const radius =
-        kind === 'skybike' ? SKYBIKE_RADIUS
-        : kind === 'tank' ? TANK_RADIUS
-        : kind === 'gunship' ? GUNSHIP_RADIUS
-        : VEHICLE_RADIUS;
+      const kind = normalizeVehicleKind(def.kind);
+      const spec = VEHICLE_SPECS[kind];
+      const radius = spec.radius;
       const spawnSupport = supportHeightAt(def.x, def.z, radius, this.map.colliders, 0.8, this.map.ramps);
       const hoverOffset =
         kind === 'skybike' ? SKYBIKE_HOVER_HEIGHT
         : kind === 'gunship' ? GUNSHIP_HOVER_HEIGHT
         : 0;
       const spawnY = spawnSupport + hoverOffset;
-      const maxHealth =
-        kind === 'skybike' ? SKYBIKE_MAX_HEALTH
-        : kind === 'tank' ? TANK_MAX_HEALTH
-        : kind === 'gunship' ? GUNSHIP_MAX_HEALTH
-        : VEHICLE_MAX_HEALTH;
+      const maxHealth = spec.maxHealth;
       this.vehicles.set(def.id, {
         id: def.id,
         kind,
@@ -693,7 +652,6 @@ export class Match {
         vy: 0,
         pitch: 0,
         yaw: def.yaw,
-        turretYaw: def.yaw,
         vx: 0,
         vz: 0,
         speed: 0,
@@ -709,6 +667,8 @@ export class Match {
         nextMissileSide: -1,
         lastRocketAt: 0,
         lockTargetId: null,
+        turretYaw: 0,
+        turretPitch: 0,
       });
     }
   }
@@ -1694,10 +1654,7 @@ export class Match {
     let bestD = VEHICLE_ENTER_RANGE;
     for (const v of this.vehicles.values()) {
       if (v.destroyedAt !== null || v.driverId) continue;
-      const verticalTolerance =
-        v.kind === 'skybike' ? SKYBIKE_ENTER_VERTICAL_TOLERANCE
-        : v.kind === 'gunship' ? GUNSHIP_ENTER_VERTICAL_TOLERANCE
-        : VEHICLE_ENTER_VERTICAL_TOLERANCE;
+      const verticalTolerance = VEHICLE_SPECS[normalizeVehicleKind(v.kind)].enterVerticalTolerance;
       if (Math.abs(v.y - p.y) > verticalTolerance) continue;
       const d = dist2D(p.x, p.z, v.x, v.z);
       if (d <= bestD) {
@@ -1715,14 +1672,10 @@ export class Match {
     v.yawVel = 0;
     p.x = v.x;
     p.z = v.z;
-    const seatY =
-      v.kind === 'skybike' ? SKYBIKE_SEAT_HEIGHT
-      : v.kind === 'tank' ? TANK_SEAT_HEIGHT
-      : v.kind === 'gunship' ? GUNSHIP_SEAT_HEIGHT
-      : VEHICLE_SEAT_HEIGHT;
-    p.y = v.y + seatY;
+    p.y = v.y + VEHICLE_SPECS[normalizeVehicleKind(v.kind)].seatHeight;
     p.yaw = v.yaw;
-    if (v.kind === 'tank') v.turretYaw = v.yaw;
+    v.turretYaw = 0;
+    v.turretPitch = 0;
     p.pitch = 0;
     p.vx = 0;
     p.vy = 0;
@@ -1745,40 +1698,51 @@ export class Match {
    */
   private vehicleExitSpot(v: VehicleInternal): { x: number; z: number; y: number } {
     const lim = this.map.halfSize - PLAYER_RADIUS - 0.02;
+    const spec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
     const sky = v.kind === 'skybike';
     const air = sky || v.kind === 'gunship';
-    const vehRadius =
-      sky ? SKYBIKE_RADIUS
-      : v.kind === 'tank' ? TANK_RADIUS
-      : v.kind === 'gunship' ? GUNSHIP_RADIUS
-      : VEHICLE_RADIUS;
+    const vehRadius = spec.radius;
     const fx = -Math.sin(v.yaw);
     const fz = -Math.cos(v.yaw);
     const rx = Math.cos(v.yaw);
     const rz = -Math.sin(v.yaw);
-    // A Skybike rider must step clear of the long fork tips and rear tail.
-    const sideBase = v.kind === 'tank' ? 2.65 : v.kind === 'gunship' ? 2.45 : 2.0;
-    const frontNear = sky ? SKYBIKE_NOSE_EXTENT + PLAYER_RADIUS + 0.35 : v.kind === 'tank' ? 3.1 : 2.15;
-    const frontFar = sky ? frontNear + 0.55 : frontNear + 0.6;
-    const frontRing = sky ? frontNear + 0.65 : frontNear + 1.3;
-    const rearNear = sky ? SKYBIKE_TAIL_EXTENT + PLAYER_RADIUS + 0.25 : v.kind === 'tank' ? 2.8 : 2.15;
+    // A Skybike rider must step clear of the long fork tips and rear tail. Ground hulls
+    // keep the legacy Raider offsets and widen only for larger chassis such as the Goliath,
+    // Tank and Gunship.
+    const sideBase =
+      v.kind === 'tank' ? 2.65
+      : v.kind === 'gunship' ? 2.45
+      : Math.max(2.0, vehRadius + 0.55);
+    const frontNear =
+      sky ? SKYBIKE_NOSE_EXTENT + PLAYER_RADIUS + 0.35
+      : v.kind === 'tank' ? 3.1
+      : Math.max(2.15, vehRadius + PLAYER_RADIUS + 0.28);
+    const frontFar = sky ? frontNear + 0.55 : Math.max(2.7, frontNear + 0.55);
+    const frontRing = sky ? frontNear + 0.65 : Math.max(3.5, frontNear + 1.2);
+    const rearNear =
+      sky ? SKYBIKE_TAIL_EXTENT + PLAYER_RADIUS + 0.25
+      : v.kind === 'tank' ? 2.8
+      : Math.max(2.15, vehRadius + PLAYER_RADIUS + 0.15);
     const rearFar = Math.max(2.7, rearNear);
     const rearRing = Math.max(3.5, rearNear + 0.65);
+    const sideNear = sideBase;
+    const sideFar = sideBase + 0.6;
+    const sideRing = sideBase + 1.4;
     const candidates: [number, number][] = [
-      [rx * sideBase, rz * sideBase],
-      [-rx * sideBase, -rz * sideBase],
+      [rx * sideNear, rz * sideNear],
+      [-rx * sideNear, -rz * sideNear],
       [-fx * rearNear, -fz * rearNear],
       [fx * frontNear, fz * frontNear],
-      [rx * (sideBase + 0.6), rz * (sideBase + 0.6)],
-      [-rx * (sideBase + 0.6), -rz * (sideBase + 0.6)],
+      [rx * sideFar, rz * sideFar],
+      [-rx * sideFar, -rz * sideFar],
       [-fx * rearFar, -fz * rearFar],
       [fx * frontFar, fz * frontFar],
-      [rx * sideBase - fx * rearNear, rz * sideBase - fz * rearNear],
-      [-rx * sideBase - fx * rearNear, -rz * sideBase - fz * rearNear],
-      [rx * sideBase + fx * frontNear, rz * sideBase + fz * frontNear],
-      [-rx * sideBase + fx * frontNear, -rz * sideBase + fz * frontNear],
-      [rx * (sideBase + 1.4), rz * (sideBase + 1.4)],
-      [-rx * (sideBase + 1.4), -rz * (sideBase + 1.4)],
+      [rx * sideNear - fx * rearNear, rz * sideNear - fz * rearNear],
+      [-rx * sideNear - fx * rearNear, -rz * sideNear - fz * rearNear],
+      [rx * sideNear + fx * frontNear, rz * sideNear + fz * frontNear],
+      [-rx * sideNear + fx * frontNear, -rz * sideNear + fz * frontNear],
+      [rx * sideRing, rz * sideRing],
+      [-rx * sideRing, -rz * sideRing],
       [-fx * rearRing, -fz * rearRing],
       [fx * frontRing, fz * frontRing],
     ];
@@ -1839,6 +1803,8 @@ export class Match {
       v.steer = 0;
       v.yawVel = 0;
       v.boost = 0;
+      v.turretYaw = 0;
+      v.turretPitch = 0;
       const spot = this.vehicleExitSpot(v);
       p.x = spot.x;
       p.z = spot.z;
@@ -1931,10 +1897,10 @@ export class Match {
     }
   }
 
-  /** Nearest enemy pilot target for the Skybike's automatic missile lock. */
-  private findSkybikeLockTarget(v: VehicleInternal, owner: InternalPlayer): InternalPlayer | null {
-    const fx = -Math.sin(v.yaw);
-    const fz = -Math.cos(v.yaw);
+  /** Nearest enemy pilot target for the Skybike's automatic missile lock along the current aim yaw. */
+  private findSkybikeLockTarget(v: VehicleInternal, owner: InternalPlayer, aimYaw = v.yaw): InternalPlayer | null {
+    const fx = -Math.sin(aimYaw);
+    const fz = -Math.cos(aimYaw);
     let front: InternalPlayer | null = null;
     let frontDist = Infinity;
     let close: InternalPlayer | null = null;
@@ -1963,25 +1929,30 @@ export class Match {
   private updateVehicles(now: number, dt: number): void {
     for (const v of this.vehicles.values()) {
       v.lockTargetId = null;
+      const spec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
       const sky = v.kind === 'skybike';
       const gunship = v.kind === 'gunship';
       const tank = v.kind === 'tank';
       const air = sky || gunship;
-      const radius = sky ? SKYBIKE_RADIUS : gunship ? GUNSHIP_RADIUS : tank ? TANK_RADIUS : VEHICLE_RADIUS;
-      const bodyHeight = sky ? SKYBIKE_RIDER_HEIGHT : gunship ? GUNSHIP_COLLISION_HEIGHT : tank ? TANK_COLLISION_HEIGHT : VEHICLE_COLLISION_HEIGHT;
-      const topSpeed = sky ? SKYBIKE_SPEED : gunship ? GUNSHIP_SPEED : tank ? TANK_SPEED : VEHICLE_SPEED;
-      const topBoostSpeed = sky ? SKYBIKE_BOOST_SPEED : gunship ? GUNSHIP_BOOST_SPEED : tank ? TANK_BOOST_SPEED : VEHICLE_BOOST_SPEED;
-      const accel = sky ? SKYBIKE_ACCEL : gunship ? GUNSHIP_ACCEL : tank ? TANK_ACCEL : VEHICLE_ACCEL;
-      const reverseAccel = sky ? SKYBIKE_REVERSE_ACCEL : gunship ? GUNSHIP_REVERSE_ACCEL : tank ? TANK_REVERSE_ACCEL : VEHICLE_REVERSE_ACCEL;
-      const boostAccel = sky ? SKYBIKE_BOOST_ACCEL : gunship ? GUNSHIP_BOOST_ACCEL : tank ? TANK_BOOST_ACCEL : VEHICLE_BOOST_ACCEL;
-      const brake = sky ? SKYBIKE_BRAKE : gunship ? GUNSHIP_BRAKE : tank ? TANK_BRAKE : VEHICLE_BRAKE;
-      const coastDrag = sky ? SKYBIKE_COAST_DRAG : gunship ? GUNSHIP_COAST_DRAG : tank ? TANK_COAST_DRAG : VEHICLE_COAST_DRAG;
-      const steerResponse = sky ? SKYBIKE_STEER_RESPONSE : VEHICLE_STEER_RESPONSE;
-      const steerReturn = sky ? SKYBIKE_STEER_RETURN : VEHICLE_STEER_RETURN;
-      const maxYawRate = sky ? SKYBIKE_MAX_YAW_RATE : gunship ? GUNSHIP_MAX_YAW_RATE : tank ? TANK_MAX_YAW_RATE : VEHICLE_MAX_YAW_RATE;
-      const yawResponse = sky ? SKYBIKE_YAW_RESPONSE : VEHICLE_YAW_RESPONSE;
-      const yawReturn = sky ? SKYBIKE_YAW_RETURN : VEHICLE_YAW_RETURN;
-      const collisionScrub = sky ? SKYBIKE_COLLISION_SCRUB : VEHICLE_COLLISION_SCRUB;
+      const radius = spec.radius;
+      const bodyHeight =
+        sky ? SKYBIKE_RIDER_HEIGHT
+        : gunship ? GUNSHIP_COLLISION_HEIGHT
+        : tank ? TANK_COLLISION_HEIGHT
+        : spec.collisionHeight;
+      const topSpeed = tank ? TANK_SPEED : gunship ? GUNSHIP_SPEED : spec.speed;
+      const topBoostSpeed = tank ? TANK_BOOST_SPEED : gunship ? GUNSHIP_BOOST_SPEED : spec.boostSpeed;
+      const accel = tank ? TANK_ACCEL : gunship ? GUNSHIP_ACCEL : spec.accel;
+      const reverseAccel = tank ? TANK_REVERSE_ACCEL : gunship ? GUNSHIP_REVERSE_ACCEL : spec.reverseAccel;
+      const boostAccel = tank ? TANK_BOOST_ACCEL : gunship ? GUNSHIP_BOOST_ACCEL : spec.boostAccel;
+      const brake = tank ? TANK_BRAKE : gunship ? GUNSHIP_BRAKE : spec.brake;
+      const coastDrag = tank ? TANK_COAST_DRAG : gunship ? GUNSHIP_COAST_DRAG : spec.coastDrag;
+      const steerResponse = tank || gunship ? VEHICLE_STEER_RESPONSE : spec.steerResponse;
+      const steerReturn = tank || gunship ? VEHICLE_STEER_RETURN : spec.steerReturn;
+      const maxYawRate = tank ? TANK_MAX_YAW_RATE : gunship ? GUNSHIP_MAX_YAW_RATE : spec.maxYawRate;
+      const yawResponse = tank || gunship ? VEHICLE_YAW_RESPONSE : spec.yawResponse;
+      const yawReturn = tank || gunship ? VEHICLE_YAW_RETURN : spec.yawReturn;
+      const collisionScrub = tank || gunship ? VEHICLE_COLLISION_SCRUB : spec.collisionScrub;
       const supportRadius = air ? radius : radius * 1.6;
 
       if (v.destroyedAt !== null) {
@@ -1991,6 +1962,8 @@ export class Match {
         v.steer = 0;
         v.yawVel = 0;
         v.boost = 0;
+        v.turretYaw = 0;
+        v.turretPitch = 0;
         this.settleUnmannedVehicle(v, sky, radius, dt);
         continue;
       }
@@ -2007,12 +1980,15 @@ export class Match {
         v.steer = 0;
         v.yawVel = 0;
         v.boost = 0;
+        v.turretYaw = 0;
+        v.turretPitch = 0;
         this.settleUnmannedVehicle(v, sky, radius, dt);
         continue;
       }
-      v.lockTargetId = air ? (this.findSkybikeLockTarget(v, driver)?.id ?? null) : null;
       const inp = driver.input;
       const throttle = Number.isFinite(inp.forward) ? clamp(inp.forward, -1, 1) : 0;
+      const lockAimYaw = Number.isFinite(inp.yaw) ? normalizeAngle(inp.yaw) : v.yaw;
+      v.lockTargetId = sky ? (this.findSkybikeLockTarget(v, driver, lockAimYaw)?.id ?? null) : null;
       const rawSteer = inp.steer ?? inp.strafe;
       const steerTarget = Number.isFinite(rawSteer) ? clamp(rawSteer, -1, 1) : 0;
       const wantsBoost = (air ? Boolean(inp.zoom || inp.sprint) : Boolean(inp.jump || inp.sprint)) && throttle > 0;
@@ -2258,7 +2234,7 @@ export class Match {
         v.pitch = approach(v.pitch, targetPitch, 9 * dt);
       }
 
-      const seatY = sky ? SKYBIKE_SEAT_HEIGHT : gunship ? GUNSHIP_SEAT_HEIGHT : tank ? TANK_SEAT_HEIGHT : VEHICLE_SEAT_HEIGHT;
+      const seatY = sky ? SKYBIKE_SEAT_HEIGHT : gunship ? GUNSHIP_SEAT_HEIGHT : spec.seatHeight;
       driver.x = v.x;
       driver.z = v.z;
       driver.y = v.y + seatY;
@@ -2269,14 +2245,22 @@ export class Match {
       driver.crouching = false;
       driver.yaw = normalizeAngle(inp.yaw);
       driver.pitch = Number.isFinite(inp.pitch) ? clamp(inp.pitch, -1.25, 1.25) : 0;
-
-      if (tank) {
-        const diff = normalizeAngle(driver.yaw - v.turretYaw);
+      // Parked vehicles may swing their aim with the mouse like a turret. Shots already
+      // follow the driver yaw/pitch, so the snapshot only mirrors the turret pose.
+      const parkedForAim = Math.abs(v.speed) < VEHICLE_TURRET_AIM_MAX_SPEED && Math.abs(throttle) < 0.01;
+      const rawAim = normalizeAngle(driver.yaw - v.yaw);
+      const targetAimYaw = clamp(rawAim, -spec.turretTraverse, spec.turretTraverse);
+      if (parkedForAim) {
+        v.turretYaw = Math.abs(rawAim) < 0.02 ? 0 : targetAimYaw;
+      } else if (tank) {
+        // Tank turret keeps independent 360-degree tracking while the hull moves.
+        const diff = normalizeAngle(targetAimYaw - v.turretYaw);
         const maxStep = 4.2 * dt;
         v.turretYaw = normalizeAngle(v.turretYaw + clamp(diff, -maxStep, maxStep));
       } else {
-        v.turretYaw = v.yaw;
+        v.turretYaw = 0;
       }
+      v.turretPitch = clamp(driver.pitch, -0.6, 0.6);
 
       if (Math.abs(v.speed) > (tank ? 4.5 : 6)) {
         for (const victim of this.players.values()) {
@@ -2285,7 +2269,9 @@ export class Match {
           if (victim.y > v.y + bodyHeight + 0.15 || victim.y + PLAYER_HEIGHT < v.y - 0.15) continue;
           if (now < (v.ram.get(victim.id) ?? 0)) continue;
           v.ram.set(victim.id, now + 750);
-          const ramDmg = tank ? 78 + Math.abs(v.speed) * 2.2 : 55 + Math.abs(v.speed) * 1.4;
+          const ramDmg = tank
+            ? 78 + Math.abs(v.speed) * 2.2
+            : (55 + Math.abs(v.speed) * 1.4) * spec.ramMultiplier;
           this.applyDamage(victim, ramDmg, driver, { kind: 'vehicle', headshot: false, multiplier: 1 }, now);
         }
       }
@@ -2298,12 +2284,13 @@ export class Match {
     if (!v || v.destroyedAt !== null) return;
     p.zoomed = Boolean(p.input.zoom);
     if (!p.input.fire) return;
-    if (v.kind === 'skybike') {
+    const spec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
+    if (spec.kind === 'skybike') {
       // Unlimited seeking missiles: dual pods launch alternately and auto-lock.
       if (now - p.lastShotAt < SKYBIKE_MISSILE_FIRE_INTERVAL * 1000) return;
       if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
       p.lastShotAt = now;
-      const target = this.findSkybikeLockTarget(v, p);
+      const target = this.findSkybikeLockTarget(v, p, p.yaw);
       const targetId = target?.id ?? null;
       v.lockTargetId = targetId;
       const side = v.nextMissileSide;
@@ -2346,7 +2333,7 @@ export class Match {
       p.lastShotAt = now;
       const aimPitch = clamp(p.pitch, -0.35, 0.65);
       const dir = forwardFrom(p.yaw, aimPitch);
-      v.turretYaw = p.yaw;
+      v.turretYaw = clamp(normalizeAngle(p.yaw - v.yaw), -spec.turretTraverse, spec.turretTraverse);
       const origin: Vec3 = [
         n3(v.x + dir[0] * 2.4),
         n3(v.y + 1.85 + dir[1] * 2.0),
@@ -2396,7 +2383,7 @@ export class Match {
       }
       if (now - v.lastRocketAt >= GUNSHIP_ROCKET_INTERVAL * 1000) {
         v.lastRocketAt = now;
-        const target = this.findSkybikeLockTarget(v, p);
+        const target = this.findSkybikeLockTarget(v, p, p.yaw);
         const targetId = target?.id ?? null;
         v.lockTargetId = targetId;
         const side = v.nextMissileSide;
@@ -2432,7 +2419,8 @@ export class Match {
       }
       return;
     }
-    const def = WEAPONS.turret;
+    const def = spec.cannon;
+    if (!def) return;
     if (now - p.lastShotAt < 1000 / def.fireRate) return;
     if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
     p.lastShotAt = now;
@@ -2440,7 +2428,7 @@ export class Match {
     const yaw = p.yaw + (Math.random() + Math.random() - 1) * spread;
     const pitch = clamp(p.pitch + (Math.random() + Math.random() - 1) * spread, -1.45, 1.45);
     const dir = forwardFrom(yaw, pitch);
-    const origin: Vec3 = [n3(p.x), n3(p.y + 1.15), n3(p.z)];
+    const origin: Vec3 = [n3(p.x), n3(p.y + def.originHeight), n3(p.z)];
     const res = this.traceHitscan(p, origin, dir, def.range, now, def.damage, 1, 'turret');
     this.pushEvent({ type: 'shot', playerId: p.id, weapon: 'turret', origin, dir, hit: res.connected, ...(res.targetId ? { targetId: res.targetId } : {}) });
   }
@@ -2464,6 +2452,8 @@ export class Match {
     v.yawVel = 0;
     v.boost = 0;
     v.vy = 0;
+    v.turretYaw = 0;
+    v.turretPitch = 0;
     const driver = v.driverId ? this.players.get(v.driverId) : null;
     v.driverId = null;
     if (driver && driver.vehicleId === v.id) {
@@ -2514,8 +2504,14 @@ export class Match {
       const driver = v.driverId ? this.players.get(v.driverId) : null;
       if (driver && owner && driver.id !== owner.id && driver.team === ownerTeam) continue;
       if ((kind === 'missile' || kind === 'shell') && owner && v.driverId === owner.id) continue;
+      const vSpec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
+      // Goliath is wider and Prowler narrower; the other hulls keep the legacy 1 m reach.
+      const hullReach =
+        vSpec.kind === 'goliath' || vSpec.kind === 'prowler'
+          ? vSpec.radius * 0.7
+          : 1.0;
       const d = dist2D(v.x, v.z, x, z);
-      if (d > radius + 1.0) continue;
+      if (d > radius + hullReach) continue;
       const vHeight = vehicleHitHeight(v.kind);
       if (y < v.y - radius * 0.5 || y > v.y + vHeight + radius * 0.5) continue;
       if (!centerInBubble && this.isPointInBubble(v.x, v.y + 1, v.z, now)) continue;
@@ -2959,12 +2955,20 @@ export class Match {
           const driver = v.driverId ? this.players.get(v.driverId) : null;
           if (driver && (driver.team === proj.team || driver.id === proj.ownerId)) continue;
           const sky = v.kind === 'skybike';
-          const cx = v.x, cy = v.y + (sky ? 1.0 : 1.15), cz = v.z;
+          const gunship = v.kind === 'gunship';
+          const cx = v.x, cy = v.y + (sky || gunship ? 1.0 : 1.15), cz = v.z;
           const ex = nx - proj.x, ey = ny - proj.y, ez = nz - proj.z;
           const len2 = ex * ex + ey * ey + ez * ez;
           const s = len2 > 1e-9 ? clamp(((cx - proj.x) * ex + (cy - proj.y) * ey + (cz - proj.z) * ez) / len2, 0, 1) : 0;
           const qx = proj.x + ex * s, qy = proj.y + ey * s, qz = proj.z + ez * s;
-          const vehicleHitRadius = proj.kind === 'missile' ? 2.0 : (sky ? 1.3 : v.kind === 'tank' ? 2.0 : 1.65);
+          // Missiles keep the generous 2 m proximity fuse; solid rounds use each hull's own size.
+          const vehicleHitRadius = proj.kind === 'missile'
+            ? 2.0
+            : sky ? 1.3
+              : v.kind === 'tank' ? 2.0
+                : v.kind === 'gunship' ? 1.65
+                  : v.kind === 'raider' ? 1.65
+                    : VEHICLE_SPECS[normalizeVehicleKind(v.kind)].hitHalfExtent + 0.1;
           if (Math.hypot(qx - cx, qy - cy, qz - cz) <= vehicleHitRadius && s < bestFrac) { bestFrac = s; hit = true; }
         }
         const maxLifeMs =
@@ -3775,7 +3779,6 @@ export class Match {
         vy: n3(v.vy),
         pitch: n3(v.pitch),
         yaw: n3(v.yaw),
-        ...(v.kind === 'tank' ? { turretYaw: n3(v.turretYaw) } : {}),
         yawVel: n2(v.yawVel),
         vx: n3(v.vx),
         vz: n3(v.vz),
@@ -3787,6 +3790,8 @@ export class Match {
         boost: n2(v.boost),
         wheelSpin: n2(v.wheelSpin),
         lockTargetId: v.lockTargetId,
+        turretYaw: n3(v.turretYaw),
+        turretPitch: n3(v.turretPitch),
         destroyedAt: v.destroyedAt,
       })),
       bubbles: this.bubbles.map((b) => ({ ...b })),

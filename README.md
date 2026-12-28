@@ -1,16 +1,20 @@
 # BLACK UMBRA
 
-BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more players. You play as a modern Special Forces operator on 3D maps and fight with rifles, snipers, grenades, Raider and Skybike vehicles, and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
+Created by Doug Cimini (a.k.a. ~Z3r0~Divisi0n~3rr0r~). GitHub: https://github.com/DCMiner-80/Black-Umbra
+
+BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more players. You play as a modern Special Forces operator on 3D maps and fight with rifles, snipers, grenades, Raider, Skybike, Goliath and Prowler vehicles, and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
 
 ## Features
 
 - Original modern tactical style: tactical sprint with a weapon-lowered carry pose, compass HUD, restrained military color grade, and modern weapon models.
 - Modern weapon names: MK-4 Carbine, P9 Sidearm, M12 Breacher, SR-7 Longshot, LAW Launcher, Tactical Knife and Raider Twin Cannon.
-- Drivable Raider ground vehicle with mouse and keyboard steering, boost, cannon fire and hull damage, plus the flying Skybike with unlimited seeking dual missiles, automatic target lock, altitude hold and a twin-jet turbo boost.
+- 4 drivable vehicles: the Raider ground vehicle (twin cannon, boost and ram), the flying Skybike (unlimited seeking dual missiles, automatic target lock, altitude hold and a twin-jet turbo boost), the Goliath heavy siege tank (slow, 460 hull points and a hard-hitting heavy cannon) and the Prowler fast attack buggy (light armor, high speed and rapid pulse repeaters). All have mouse and keyboard steering, boost and hull damage. Stop a vehicle and move the mouse to aim its turret around the hull (the Skybike aims its missile launch direction); drive again to return it forward.
 - 5 game modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
-- 4 arenas (Umbra Basin, Citadel Nine, Frostline and Umbra Depths) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles.
+- The main menu shows at once: a slow or offline game server never blocks the landing page. The top bar shows CONNECTING, RECONNECTING or OFFLINE, and playlists unlock when the server connects.
+- 6 arenas (Umbra Basin, Citadel Nine, Frostline, Umbra Depths, Cinder Reach and Harbor Zero) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles. Cinder Reach and Harbor Zero add smelter and canal tunnels, raised decks and 10 vehicles each, including Goliath and Prowler spawns.
 - 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available. High-quality ambient occlusion skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show clean explosions.
+- Procedural background battle music during matches: a 124 BPM D minor groove with synthesized drums, bass and lead layers over the ambient pad. The mix grows louder and adds the lead layer in the final 30 seconds. No audio files are loaded, and the Music Volume slider in Settings controls it.
 - Theater mode that saves your matches and plays them back.
 - Server-verified Developer Mode for testing, locked by a private server key.
 - Performance work for both GPU and CPU: batched world geometry, lighter shadows and post-processing, adaptive render resolution, HUD DOM reuse, fewer per-frame allocations, lighter audio voice handling and server bot/snapshot optimizations.
@@ -22,7 +26,7 @@ The look and feel are an original take on modern tactical shooters. The game doe
 
 Public fixed link: https://black-umbra.dcminer80.dpdns.org/
 
-This link uses the Cloudflare named tunnel `black-umbra` on the domain `dcminer80.dpdns.org`. It works from any normal browser while the game server and tunnel are running on your Windows PC. It uses HTTPS and WSS, so voice chat and multiplayer work through the tunnel.
+This link uses the Cloudflare named tunnel `black-umbra` on the domain `dcminer80.dpdns.org`. It works from any normal browser while the game server and tunnel are running on your Windows PC. It uses HTTPS and WSS, so multiplayer and voice signalling work through the tunnel. Voice audio itself travels peer-to-peer between browsers and can fail on strict networks.
 
 Permanent background mode on Windows:
 
@@ -40,21 +44,28 @@ npm run tunnel:autostart:off # remove the Windows task
 
 Run `npm run tunnel:autostart` in the folder that should stay permanent. That folder gets the scheduled task, and its `.tools/watch.log` and `.tools/tunnel.log` hold the restart and tunnel logs. Tunnel scripts in a worktree or other folder control only that folder's copy, so do not start a second game server on port 3010 while the permanent server runs. To set up the link on a fresh copy, run `npm run tunnel:setup` once to sign in to Cloudflare, install packages, build the game, then run `npm run tunnel:stay`. This works while your Windows user is signed in, the computer is on, and the internet works.
 
-To publish newer game changes to the stable folder, run this in your game project folder:
+To publish newer game changes to the stable folder, get the latest code in your game project folder, then publish from PowerShell or a terminal on your Windows PC:
 
 ```bash
+git fetch origin
+git switch freebuff/halo-3-hybrid-shooter-orchestration-plan
+git pull
 npm run tunnel:publish
 ```
 
-This command builds the game when needed, copies `dist/`, `server/`, and `shared/` into `C:\Users\Dcimi\Black-Umbra-Public`, stops the stable server and tunnel, starts them again from the stable folder, and checks the public link and built game file. Run it from the project folder, not from the stable folder.
+Do not publish from `main` or an old checkout. Those folders still have the old 4-map build (no Cinder Reach or Harbor Zero), so publishing there would copy an old game and server. Always fetch, switch to and pull `freebuff/halo-3-hybrid-shooter-orchestration-plan` first. If `git switch` says the branch already exists locally, run `git switch freebuff/halo-3-hybrid-shooter-orchestration-plan` and then `git pull`.
+
+Before it stops anything, `tunnel:publish` checks the project source for `cinder_reach`, `harbor_zero`, Goliath and Prowler. If they are missing, it stops with a clear message and leaves the stable server unchanged. It then builds the game when needed, prints the old and new `assets/index-<hash>.js` game file, copies `dist/`, `server/`, and `shared/` into `C:\Users\Dcimi\Black-Umbra-Public`, stops the stable server and tunnel, and starts them again from the stable folder.
+
+After the restart, `tunnel:publish` checks the public link itself. It fetches the public home page fresh, confirms it points at the new `assets/index-<hash>.js` file, then downloads that game file and confirms it contains `cinder_reach` and `harbor_zero`. If the public page still serves an old file, or the new map ids are missing, it fails with the old and new file names and points to `.tools\watch.log` and `.tools\tunnel.log` in `C:\Users\Dcimi\Black-Umbra-Public`. Reload the public link with `Ctrl+F5` to drop a cached page. Run `tunnel:publish` from the project folder, not from the stable folder.
 
 Freebuff community page: https://freebuff.com/community/p/black-umbra-orions-descent
 
-This page shows the game copy hosted by Freebuff Sites at https://black-umbra-orions-descent-my57cf.freebuff.site. Freebuff Sites serves static files only, so it cannot run the game's WebSocket server. On that host the game tries its own link first, then connects to the public game server at `wss://black-umbra.dcminer80.dpdns.org/ws`. The community page works while the public tunnel is online. The files `freebuff-site.json` and `scripts/site-worker.js` are the Freebuff Sites publish setup for that copy. After a new build, publish the site again from Freebuff Desktop (Publish) to update the community page.
+This page shows the game copy hosted by Freebuff Sites at https://black-umbra-orions-descent-my57cf.freebuff.site. Freebuff Sites serves static files only, so it cannot run the game's WebSocket server. On that host the game tries its own link first, then connects to the public game server at `wss://black-umbra.dcminer80.dpdns.org/ws`. The community page works while the public tunnel is online. The main menu shows right away, even when the server is offline; the top bar shows the link state, and playlists unlock when the server connects. The files `freebuff-site.json` and `scripts/site-worker.js` are the Freebuff Sites publish setup for that copy. After a new build, publish the site again from Freebuff Desktop (Publish) to update the community page. Online rooms on the community page use the public PC server, so if that server is still on an old build, new arenas (Cinder Reach and Harbor Zero) revert to Umbra Basin there until the PC publishes. The new client shows an out-of-date server warning when that happens, and the warning goes away once the public server is updated.
 
-Play the current Freebuff preview here: https://pv-c4ce09157fbd-agent37-0920ac91-e67d-42c8-a979-536a500ff778.freebuff.site/
+Play the current Freebuff preview here: https://pv-c4ce09157fbd-agent37-dca201b7-d7ca-4d78-bb70-b190a19e5a85.freebuff.site/
 
-This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. To run the new build on your own computer, use the local steps below.
+This is a private Freebuff preview. Open it from the Browser panel in Freebuff while signed in as the project owner. A normal browser tab shows a private-preview 403 page. The preview link changes when the preview server restarts; if this link does not load, open the Browser panel in Freebuff to get the current one. This preview runs the game server and client together, so the custom lobby lists all 6 arenas and new maps work there. To run the new build on your own computer, use the local steps below.
 
 For local play, the new build uses `http://localhost:3010`. `npm start` rebuilds the game when files changed, then serves it on port 3010. Port 3001 is the old port. If a localhost link shows the old game, an old local server is still running there. Stop it, pull the latest code, then run `npm start` or `start-local.cmd`. The Freebuff preview stays on its reserved port 3000. Local runs use port 3010, so they do not conflict with the old game on port 3001.
 
@@ -95,7 +106,7 @@ npm start
 
 If you are on Windows, the game folder has a launcher for you. You do not need to type the npm commands yourself.
 
-1. Open the game folder. If you already have the project, run `git pull` first to get the newest files.
+1. Open the game folder. If you already have the project, switch to the updated branch (`freebuff/halo-3-hybrid-shooter-orchestration-plan`) and run `git pull` first to get the newest files. `main` may still have an old build.
 2. Double-click `start-local.cmd`. Or, in PowerShell inside the game folder, run `.\start-local.cmd`.
 3. The launcher installs packages if needed and asks for a private Developer Mode key the first time. The key input is hidden. You can leave it blank to play with Developer Mode locked.
 4. When a key is entered, the launcher saves it to `.env.local` in the project folder. That file is gitignored, and later launches load the key automatically without asking again.
@@ -115,29 +126,39 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 ## Controls
 
 - `W A S D` — move. Hold forward on the ground while not aiming, firing, or reloading to build into a tactical sprint.
-- Mouse — aim. While driving the Raider or Skybike, mouse X steers the vehicle and mouse Y keeps the camera pitch.
-- `Left click` — fire weapon. In the Raider, fires the twin cannon. In the Skybike, fires unlimited seeking dual missiles that lock on automatically and launch one after another.
+- Mouse — aim. While driving the Raider, Skybike, Goliath or Prowler, mouse X steers the vehicle and mouse Y keeps the camera pitch. When the vehicle is not moving, mouse X aims the turret left and right around the hull instead of steering, and the camera orbits behind the aim. Moving again returns the aim to the front.
+- `Left click` — fire weapon. In the Raider, fires the twin cannon. In the Goliath, fires the heavy cannon. In the Prowler, fires the rapid pulse repeaters. In the Skybike, fires unlimited seeking dual missiles that lock on automatically and launch one after another.
 - `Right click` — throw a frag grenade. You start with 5 frags, and each throw has a 650 ms cooldown.
-- `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights on foot. `Shift` boosts the Skybike. `Shift` does not boost the Raider; the Raider boosts with `Space`.
+- `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights on foot. `Shift` boosts the Skybike. `Shift` does not boost ground vehicles; the Raider, Goliath and Prowler boost with `Space`.
 - `Q` — alternate frag grenade key.
 - `G` — throw a plasma grenade.
 - `R` — reload.
-- `Space` — jump on foot, rise in the Skybike, or boost in the Raider. Release it in the Skybike to hold your current altitude.
+- `Space` — jump on foot, rise in the Skybike, or boost in the Raider, Goliath or Prowler. Release it in the Skybike to hold your current altitude.
 - `C` — crouch. Press it while moving to slide. Hold it in the Skybike to descend, then release it to hold your altitude.
 - `F` — melee strike.
-- `E` — enter or exit the Raider or Skybike vehicle.
+- `E` — enter or exit the Raider, Skybike, Goliath or Prowler vehicle.
 - `X` — deploy bubble shield.
 - `1` / `2` / mouse wheel — swap weapons.
 - `Z` — drop the flag or skull.
-- `V` (hold) — push-to-talk for voice chat.
-- `M` — mute or unmute audio.
+- `V` (hold) — push-to-talk for voice chat when **Push-to-Talk** is on in Settings. Click **ENABLE VOICE** in a lobby or the mic button in a match first.
+- `M` — mute or unmute game audio. It does not mute or unmute your microphone.
 - `Tab` — scoreboard.
 - `Esc` — pause or release the mouse.
 - Skybike HUD — shows an altitude readout in meters, a flight state (`HOVER`, `CLIMB`, or `DESCEND`), the current missile lock target (`SCANNING` when no enemy is locked), and a boost row that turns orange and shows `TURBO` while the turbo boost is active.
 
-Raider driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the cannon, and `E` exits.
+Raider driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the cannon, and `E` exits. Stop the Raider, then move the mouse to aim its twin cannon turret around the hull; the camera orbits behind the aim and shots follow it. Drive again to return the turret forward.
 
-Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires unlimited seeking dual missiles that lock on automatically and launch one after another from alternating pods, and `E` exits. Once the Skybike takes off, releasing `Space` or `C` holds its current altitude so it stays in the air. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`. Hold `W` + `Shift` for the Skybike turbo boost: top speed rises from 18 m/s to 27 m/s, twin rear boost cones and exhaust jets light up, the camera widens, and the HUD boost row turns orange and shows `TURBO`.
+Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires unlimited seeking dual missiles that lock on automatically and launch one after another from alternating pods, and `E` exits. Once the Skybike takes off, releasing `Space` or `C` holds its current altitude so it stays in the air. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`. The Goliath and Prowler also boost with `Space`. Hold `W` + `Shift` for the Skybike turbo boost: top speed rises from 18 m/s to 27 m/s, twin rear boost cones and exhaust jets light up, the camera widens, and the HUD boost row turns orange and shows `TURBO`. When the Skybike is hovering still, move the mouse to aim the missile launch direction around the bike; moving again returns the aim forward.
+
+Goliath driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the heavy cannon, and `E` exits. The Goliath is a heavy siege tank with 460 hull points, a top speed of 10 m/s (14.5 m/s with boost), a slow cannon that hits hard (80 damage per shot), a wider hull and 1.5x ram damage. Stop the Goliath, then move the mouse to swing its turret and heavy cannon around the hull like a tank turret; drive again to return it forward.
+
+Prowler driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the twin pulse repeaters, and `E` exits. The Prowler is a fast attack buggy with 150 hull points, a top speed of 20 m/s (29 m/s with boost), rapid pulse repeaters (9 damage per shot at 6.5 shots per second), a small hull and 0.75x ram damage. Stop the Prowler, then move the mouse to aim its twin repeater pods around the hull; drive again to return them forward.
+
+## Voice chat
+
+Voice chat is opt-in and uses WebRTC. Open a lobby or start a match, click **ENABLE VOICE** in the lobby voice panel (or the microphone button in the match), and allow microphone access in your browser. After voice is active, the microphone button mutes and unmutes you. With **Push-to-Talk** on in **Settings → Voice**, hold `V` to talk; with it off, voice chat uses an open mic. `M` only mutes game audio.
+
+Voice works on `https://` pages and on `http://localhost` or `http://127.0.0.1`. Plain `http://` on another host cannot use the microphone. If the game runs inside another page (for example the Freebuff community page or a preview panel) and the browser blocks microphone capture there, open the game in its own browser tab. Voice audio goes peer-to-peer between browsers, so strict NAT, VPN or office networks can block audio even when signalling connects.
 
 ## Developer Mode
 
@@ -226,6 +247,8 @@ Extra browser playtests cover the operator model, HUD controls, right-click frag
 - `scripts/browser-devmode.mjs`
 - `scripts/browser-perf.mjs`
 
+Unit suites also cover the new vehicles (`tests/vehicle-kinds-swarm.test.ts`) and the battle music (`tests/battle-music-swarm.test.ts`).
+
 Run a playtest against a served build with `BASE_URL=<your-server-url> node scripts/browser-grenades.mjs` after `npm run build && npm start` (use the same pattern for the other scripts that accept `BASE_URL`). The Developer Mode playtest starts its own temporary server with a random key, so it needs no key setup:
 
 ```bash
@@ -244,6 +267,15 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 - **Developer Mode stays locked:** check that the running server has `DEVELOPER_MODE_KEY` set or that `.env.local` contains `DEVELOPER_MODE_KEY=your-private-key`, then restart the server. Enter the same key in **Settings → Developer** with no extra spaces. The Freebuff preview stays locked until the project owner sets a key on its server.
 - **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.
 - **Public tunnel link does not load:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `.tools/watch.log` and `.tools/tunnel.log` there. The link only works while this PC is on, the user is signed in, and the internet works. If the domain sign-in expired, run `npm run tunnel:setup` again.
-- **New game changes do not show on the public link:** run `npm run tunnel:publish` in the project folder, then reload the page with `Ctrl+F5`. Check `.tools/watch.log` and `.tools/tunnel.log` in `C:\Users\Dcimi\Black-Umbra-Public`.
-- **Community page stays on LINKING TO BATTLE / ESTABLISHING UPLINK:** the page needs the public tunnel. In `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `https://black-umbra.dcminer80.dpdns.org/api/health`. If the page shows an old build, publish the site again from Freebuff Desktop, then reload the page with `Ctrl+F5`.
+- **The public link lists only the 4 old arenas in the custom lobby, new maps revert to Umbra Basin in a lobby, or new game changes do not show on the public link:** the public server is still on an old build. The Freebuff community page runs the new client but uses that same public PC server for online rooms, so picking Cinder Reach or Harbor Zero there reverts to Umbra Basin until the PC publishes; the new client shows an out-of-date server warning banner when a chosen arena is reverted. The Browser preview runs its own new server and works now. To update the public link, run these commands in your game project folder on the PC, not in the stable folder, and not on `main`:
+  ```bash
+  git fetch origin
+  git switch freebuff/halo-3-hybrid-shooter-orchestration-plan
+  git pull
+  npm run tunnel:publish
+  ```
+  Reload the public link with `Ctrl+F5`. The publish command now stops before copying if the folder lacks the new maps, and it fails unless the public home page serves the new `assets/index-<hash>.js` file with `cinder_reach` and `harbor_zero` inside. If publish fails, check `.tools/watch.log` and `.tools/tunnel.log` in `C:\Users\Dcimi\Black-Umbra-Public`.
+- **Microphone or voice chat does not work:** voice is opt-in. Click **ENABLE VOICE** in the lobby voice panel (or the mic button in a match), then allow microphone permission in the browser address bar. Voice needs HTTPS or localhost. If the game is open inside the Freebuff community page, preview panel or another iframe and the browser blocks mic capture, open the game in its own browser tab (for example the Freebuff site URL directly). On Windows, check **Settings → Privacy & security → Microphone** allows the browser, and check the input device and **Microphone Gain** in **Settings → Voice**. Hold `V` works only when **Push-to-Talk** is on in Settings; `M` mutes game audio, not the mic. Use the mic button in the voice panel to mute or unmute. Voice audio is peer-to-peer WebRTC; strict NAT, VPN or office firewalls can block audio even when the panel shows linked.
+- **No music or sound:** click or press a key once in the game to unlock browser audio, then check **Settings → Music Volume** and **Master Volume**. Music starts when a match begins and adds a lead layer in the final 30 seconds.
+- **Community page shows CONNECTING or RECONNECTING:** the menu still shows, but online play needs the public tunnel. In `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `https://black-umbra.dcminer80.dpdns.org/api/health`. If the page shows an old build, publish the site again from Freebuff Desktop, then reload the page with `Ctrl+F5`. If new arenas revert to Umbra Basin on the community page, the public PC server is still old; run `npm run tunnel:publish` on the PC as shown above. If the microphone is blocked inside the community page frame, open the site in its own tab.
 - **Autostart task is missing:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:autostart` again. If Windows blocks it, run PowerShell as administrator.

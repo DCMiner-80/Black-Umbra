@@ -23,6 +23,9 @@ import {
   VEHICLE_ENTER_VERTICAL_TOLERANCE,
   SKYBIKE_ENTER_VERTICAL_TOLERANCE,
   GUNSHIP_ENTER_VERTICAL_TOLERANCE,
+  VEHICLE_SPECS,
+  VEHICLE_TURRET_AIM_MAX_SPEED,
+  normalizeVehicleKind,
 } from '../../shared/weapons';
 import { TUNING_CONFIG } from '../../shared/tuning';
 import {
@@ -62,6 +65,8 @@ import {
   createGunshipModel,
   createRaiderModel,
   createSkybikeModel,
+  createGoliathModel,
+  createProwlerModel,
   createTankModel,
   createWeaponModel,
   disposeModelGeometry,
@@ -112,7 +117,6 @@ interface VehicleSample {
   vy: number;
   pitch: number;
   yaw: number;
-  turretYaw: number;
   yawVel: number;
   vx: number;
   vz: number;
@@ -122,9 +126,12 @@ interface VehicleSample {
   health: number;
   wheelSpin: number;
   driverId: string | null;
+  turretYaw: number;
+  turretPitch: number;
 }
 
 interface VehicleRunner {
+  id: string;
   model: RaiderModel;
   kind: VehicleKind;
   samples: VehicleSample[];
@@ -134,7 +141,6 @@ interface VehicleRunner {
   vy: number;
   pitch: number;
   yaw: number;
-  turretYaw: number;
   yawVel: number;
   vx: number;
   vz: number;
@@ -145,6 +151,10 @@ interface VehicleRunner {
   maxHealth: number;
   wheelSpin: number;
   driverId: string | null;
+  turretYaw: number;
+  turretPitch: number;
+  turretAimYaw: number;
+  turretAimPitch: number;
   smokeTimer: number;
   boostTimer: number;
   current: VehicleSnapshot;
@@ -167,6 +177,62 @@ const _v = new THREE.Vector3();
 /** Mouse steering gain relative to look sensitivity, and how fast the virtual wheel re-centers. */
 const VEHICLE_MOUSE_STEER_GAIN = 2.4;
 const VEHICLE_MOUSE_STEER_RETURN = 3.2;
+
+/** Builds the right vehicle model for a vehicle kind (unknown kinds fall back to the Raider). */
+function createVehicleModel(kind: VehicleKind, factory: ModelFactory): RaiderModel {
+  switch (normalizeVehicleKind(kind)) {
+    case 'skybike': return createSkybikeModel(factory);
+    case 'goliath': return createGoliathModel(factory);
+    case 'prowler': return createProwlerModel(factory);
+    case 'tank': return createTankModel(factory);
+    case 'gunship': return createGunshipModel(factory);
+    default: return createRaiderModel(factory);
+  }
+}
+
+interface VehicleViewSpec {
+  flying: boolean;
+  markerHeight: number;
+  enterVerticalTolerance: number;
+  turretTraverse: number;
+  boostJets: boolean;
+  camera: { distance: number; height: number; minPitch: number; maxPitch: number; bank: number; bob: number };
+}
+
+/** Fallback view tuning for legacy tank/gunship kinds if the shared spec table does not list them. */
+const VEHICLE_VIEW_FALLBACKS: Record<string, VehicleViewSpec> = {
+  raider: {
+    flying: false, markerHeight: 0.8, enterVerticalTolerance: VEHICLE_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI * 0.75, boostJets: false,
+    camera: { distance: 6.4, height: 3.15, minPitch: -0.28, maxPitch: 0.42, bank: 0, bob: 0.02 },
+  },
+  skybike: {
+    flying: true, markerHeight: 0.85, enterVerticalTolerance: SKYBIKE_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI, boostJets: true,
+    camera: { distance: 7.2, height: 2.6, minPitch: -0.85, maxPitch: 0.65, bank: 0.52, bob: 0.035 },
+  },
+  tank: {
+    flying: false, markerHeight: 1.25, enterVerticalTolerance: VEHICLE_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI, boostJets: false,
+    camera: { distance: 8.4, height: 3.6, minPitch: -0.18, maxPitch: 0.36, bank: 0, bob: 0.012 },
+  },
+  gunship: {
+    flying: true, markerHeight: 1.15, enterVerticalTolerance: GUNSHIP_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI, boostJets: false,
+    camera: { distance: 9.6, height: 3.8, minPitch: -0.85, maxPitch: 0.65, bank: 0.34, bob: 0.035 },
+  },
+  goliath: {
+    flying: false, markerHeight: 1.1, enterVerticalTolerance: VEHICLE_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI, boostJets: false,
+    camera: { distance: 8.8, height: 4.3, minPitch: -0.34, maxPitch: 0.38, bank: 0, bob: 0.02 },
+  },
+  prowler: {
+    flying: false, markerHeight: 0.75, enterVerticalTolerance: VEHICLE_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI / 2, boostJets: true,
+    camera: { distance: 5.6, height: 2.4, minPitch: -0.3, maxPitch: 0.4, bank: 0.14, bob: 0.025 },
+  },
+};
+
+/** Reads the shared vehicle spec, with safe view fallbacks for every supported kind. */
+function vehicleViewSpec(kind: VehicleKind): VehicleViewSpec {
+  const normalized = normalizeVehicleKind(kind);
+  const fromShared = (VEHICLE_SPECS as unknown as Record<string, VehicleViewSpec | undefined>)[normalized];
+  return fromShared ?? VEHICLE_VIEW_FALLBACKS[normalized] ?? VEHICLE_VIEW_FALLBACKS.raider;
+}
 
 // Adaptive internal resolution keeps weak GPUs fluid without changing CSS/HUD size.
 const MIN_RENDER_SCALE = 0.65;
@@ -310,6 +376,8 @@ export class GameEngine {
   private vehiclePitch = 0.04;
   /** Self-centering virtual steering wheel driven by mouse X while driving. */
   private vehicleMouseSteer = 0;
+  /** Parked vehicle aim offset from hull forward (radians), driven by mouse X. */
+  private vehicleTurretAim = 0;
   private vehicleCamYaw = 0;
   private vehicleCamX = 0;
   private vehicleCamY = 3.15;
@@ -317,6 +385,12 @@ export class GameEngine {
   private vehicleCamReady = false;
   private vehicleLookCeil = Infinity;
   private vehicleRoll = 0;
+  /** Cached wall and bounds probe for the parked aim orbit camera boom. */
+  private parkedBoomDist = 0;
+  private parkedBoomAt = -1;
+  private parkedBoomX = NaN;
+  private parkedBoomZ = NaN;
+  private parkedBoomYaw = NaN;
   private pred: MoveState = createMoveState();
   private readonly moveCmd: MoveCommand = { forward: 0, strafe: 0, yaw: 0, jump: false, crouch: false, sprint: false };
   private readonly moveCtx: MoveContext = { colliders: [], halfSize: 0, speedMultiplier: 1 };
@@ -938,23 +1012,18 @@ export class GameEngine {
     seen.clear();
     for (const v of snapshot.vehicles) {
       seen.add(v.id);
-      const kind: VehicleKind = v.kind === 'skybike' || v.kind === 'tank' || v.kind === 'gunship' ? v.kind : 'raider';
+      const kind: VehicleKind = normalizeVehicleKind(v.kind);
       const y = typeof v.y === 'number' && Number.isFinite(v.y) ? v.y : 0;
       const vy = typeof v.vy === 'number' && Number.isFinite(v.vy) ? v.vy : 0;
       const pitch = typeof v.pitch === 'number' && Number.isFinite(v.pitch) ? v.pitch : 0;
-      const turretYaw = typeof v.turretYaw === 'number' && Number.isFinite(v.turretYaw) ? v.turretYaw : v.yaw;
+      const turretYaw = typeof v.turretYaw === 'number' && Number.isFinite(v.turretYaw) ? normalizeAngle(v.turretYaw) : 0;
+      const turretPitch = typeof v.turretPitch === 'number' && Number.isFinite(v.turretPitch) ? v.turretPitch : 0;
       let r = this.vehicles.get(v.id);
       if (!r) {
-        const model =
-          kind === 'skybike'
-            ? createSkybikeModel(this.factory)
-            : kind === 'tank'
-              ? createTankModel(this.factory)
-              : kind === 'gunship'
-                ? createGunshipModel(this.factory)
-                : createRaiderModel(this.factory);
+        const model = createVehicleModel(kind, this.factory);
         this.scene.add(model.group);
         r = {
+          id: v.id,
           model,
           kind,
           samples: [],
@@ -964,7 +1033,6 @@ export class GameEngine {
           vy,
           pitch,
           yaw: v.yaw,
-          turretYaw,
           yawVel: v.yawVel,
           vx: v.vx,
           vz: v.vz,
@@ -975,6 +1043,10 @@ export class GameEngine {
           maxHealth: v.maxHealth,
           wheelSpin: v.wheelSpin,
           driverId: v.driverId,
+          turretYaw,
+          turretPitch,
+          turretAimYaw: turretYaw,
+          turretAimPitch: turretPitch,
           smokeTimer: 0,
           boostTimer: 0,
           current: v,
@@ -992,7 +1064,6 @@ export class GameEngine {
           vy,
           pitch,
           yaw: v.yaw,
-          turretYaw,
           yawVel: v.yawVel,
           vx: v.vx,
           vz: v.vz,
@@ -1002,6 +1073,8 @@ export class GameEngine {
           health: v.health,
           wheelSpin: v.wheelSpin,
           driverId: v.driverId,
+          turretYaw,
+          turretPitch,
         });
         if (r.samples.length > 20) r.samples.shift();
       }
@@ -1029,6 +1102,7 @@ export class GameEngine {
       this.localPitch = 0;
       this.vehiclePitch = 0.04;
       this.vehicleMouseSteer = 0;
+      this.vehicleTurretAim = 0;
       this.vehicleRoll = 0;
       this.vehicleCamReady = false;
       this.vehicleLookCeil = Infinity;
@@ -1092,6 +1166,7 @@ export class GameEngine {
     if (local.vehicleId && !this.prevVehicleId) {
       this.vehiclePitch = 0.04;
       this.vehicleMouseSteer = 0;
+      this.vehicleTurretAim = 0;
       this.vehicleRoll = 0;
       this.vehicleCamReady = false;
       this.vehicleLookCeil = Infinity;
@@ -1103,6 +1178,7 @@ export class GameEngine {
       this.rig.reset();
     } else if (!local.vehicleId && this.prevVehicleId) {
       this.vehicleMouseSteer = 0;
+      this.vehicleTurretAim = 0;
       this.vehicleRoll = 0;
       this.vehicleCamReady = false;
       this.vehicleLookCeil = Infinity;
@@ -1503,10 +1579,7 @@ export class GameEngine {
     if (this.snapshot && id === this.snapshot.youId && this.local) {
       if (this.local.vehicleId) {
         const v = this.vehicles.get(this.local.vehicleId);
-        if (v) {
-          const yOff = v.kind === 'tank' ? 1.25 : v.kind === 'gunship' ? 1.15 : v.kind === 'skybike' ? 0.85 : 0.8;
-          return { x: v.x, y: v.y + yOff, z: v.z };
-        }
+        if (v) return { x: v.x, y: v.y + vehicleViewSpec(v.kind).markerHeight, z: v.z };
       }
       return { x: this.pred.x, y: this.pred.y, z: this.pred.z };
     }
@@ -1788,6 +1861,16 @@ export class GameEngine {
     if (!heldByAlias) this.keys.delete(code);
   }
 
+  /** True when the local vehicle is still and no throttle key is held, so mouse X aims the turret. */
+  private vehicleParkedForAim(veh: VehicleRunner | null | undefined): boolean {
+    return Boolean(
+      veh &&
+      Math.abs(veh.speed) < VEHICLE_TURRET_AIM_MAX_SPEED &&
+      !this.keys.has('KeyW') &&
+      !this.keys.has('KeyS'),
+    );
+  }
+
   private onMouseMove(e: MouseEvent): void {
     if (!this.inputLive() || !this.snapshot || this.ended) return;
     if (this.paused || this.briefingOpen) return;
@@ -1799,22 +1882,25 @@ export class GameEngine {
     const invert = this.settings.invertY ? -1 : 1;
     const driving = Boolean(this.local?.vehicleId);
     if (driving) {
-      const drivingKind = this.vehicles.get(this.local?.vehicleId ?? '')?.kind;
-      if (drivingKind === 'tank') {
+      const veh = this.vehicles.get(this.local?.vehicleId ?? '');
+      const drivingKind = normalizeVehicleKind(veh?.kind);
+      const spec = vehicleViewSpec(drivingKind);
+      const parked = this.vehicleParkedForAim(veh);
+      if (parked) {
+        // Parked: mouse X swings the turret aim around the hull instead of steering.
+        this.vehicleTurretAim = clamp(this.vehicleTurretAim - dx * sens, -spec.turretTraverse, spec.turretTraverse);
+      } else if (drivingKind === 'tank') {
         // Tank mouse X rotates the 120mm turret independently while A/D steers the hull.
         this.localYaw -= dx * sens;
         if (this.localYaw > Math.PI * 3) this.localYaw -= Math.PI * 2;
         if (this.localYaw < -Math.PI * 3) this.localYaw += Math.PI * 2;
         this.vehicleMouseSteer = 0;
-        this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, -0.18, 0.36);
       } else {
         // Accumulate a virtual wheel from mouse X; it re-centers in the frame loop.
         this.vehicleMouseSteer = clamp(this.vehicleMouseSteer + dx * sens * VEHICLE_MOUSE_STEER_GAIN, -1, 1);
-        const air = drivingKind === 'skybike' || drivingKind === 'gunship';
-        const minPitch = air ? -0.85 : -0.28;
-        const maxPitch = air ? 0.65 : 0.42;
-        this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, minPitch, maxPitch);
       }
+      const camSpec = spec.camera;
+      this.vehiclePitch = clamp(this.vehiclePitch - dy * 0.0018 * this.settings.sensitivity * invert, camSpec.minPitch, camSpec.maxPitch);
     } else {
       this.localYaw -= dx * sens;
       const pitchLim = TUNING_CONFIG.player.pitchLimit;
@@ -1965,8 +2051,16 @@ export class GameEngine {
       // Center the virtual wheel with real elapsed time so low frame rates do not slow it down.
       this.vehicleMouseSteer *= Math.exp(-VEHICLE_MOUSE_STEER_RETURN * rawDt);
       if (Math.abs(this.vehicleMouseSteer) < 0.004) this.vehicleMouseSteer = 0;
+      // A moving or accelerating vehicle brings the turret back to hull forward and resumes mouse steering.
+      const localVeh = this.vehicles.get(this.local.vehicleId);
+      if (!this.vehicleParkedForAim(localVeh)) {
+        this.vehicleTurretAim *= Math.exp(-10 * rawDt);
+        if (Math.abs(this.vehicleTurretAim) < 0.004) this.vehicleTurretAim = 0;
+      }
     } else {
       this.vehicleMouseSteer = 0;
+      // Keep the parked aim while paused; clear it only after leaving the vehicle.
+      if (!this.local?.vehicleId) this.vehicleTurretAim = 0;
     }
 
     if (this.world) this.world.update(dt, this.time);
@@ -2300,7 +2394,6 @@ export class GameEngine {
       let vy = r.vy;
       let pitch = r.pitch;
       let yaw = r.yaw;
-      let turretYaw = r.turretYaw;
       let yawVel = r.yawVel;
       let vx = r.vx;
       let vz = r.vz;
@@ -2310,6 +2403,8 @@ export class GameEngine {
       let health = r.health;
       let wheelSpin = r.wheelSpin;
       let driverId = r.driverId;
+      let turretYaw = r.turretYaw;
+      let turretPitch = r.turretPitch;
       if (samples.length > 0) {
         let nextIdx = samples.findIndex((s) => s.t >= renderTime);
         if (nextIdx === -1) {
@@ -2325,11 +2420,13 @@ export class GameEngine {
           vx = latest.vx; vz = latest.vz;
           vy = latest.vy; pitch = latest.pitch;
           speed = latest.speed; steer = latest.steer; boost = latest.boost; health = latest.health; wheelSpin = latest.wheelSpin; driverId = latest.driverId;
+          turretYaw = latest.turretYaw; turretPitch = latest.turretPitch;
         } else if (nextIdx === 0) {
           const s = samples[0];
           x = s.x; y = s.y; z = s.z; yaw = s.yaw; turretYaw = s.turretYaw; yawVel = s.yawVel; vx = s.vx; vz = s.vz;
           vy = s.vy; pitch = s.pitch;
           speed = s.speed; steer = s.steer; boost = s.boost; health = s.health; wheelSpin = s.wheelSpin; driverId = s.driverId;
+          turretYaw = s.turretYaw; turretPitch = s.turretPitch;
         } else {
           const a = samples[nextIdx - 1];
           const b = samples[nextIdx];
@@ -2348,34 +2445,60 @@ export class GameEngine {
           health = a.health + (b.health - a.health) * alpha;
           wheelSpin = a.wheelSpin + (b.wheelSpin - a.wheelSpin) * alpha;
           driverId = b.driverId;
+          turretYaw = lerpAngle(a.turretYaw, b.turretYaw, alpha);
+          turretPitch = a.turretPitch + (b.turretPitch - a.turretPitch) * alpha;
         }
       }
       r.x = x; r.y = y; r.z = z; r.vy = vy; r.pitch = pitch; r.yaw = yaw; r.turretYaw = turretYaw; r.yawVel = yawVel; r.vx = vx; r.vz = vz;
       r.speed = speed; r.steer = steer; r.boost = boost; r.health = health; r.wheelSpin = wheelSpin; r.driverId = driverId;
+      r.turretYaw = turretYaw; r.turretPitch = turretPitch;
       const destroyed = health <= 0;
       const group = r.model.group;
       group.position.set(x, y + (destroyed ? -0.22 : 0), z);
       group.rotation.y = yaw;
-      const isAir = r.kind === 'skybike' || r.kind === 'gunship';
+      const spec = vehicleViewSpec(r.kind);
+      const flying = spec.flying;
       let targetRoll = 0.24;
       if (!destroyed) {
-        if (isAir) {
-          const bankMul = r.kind === 'gunship' ? 0.34 : 0.46;
-          const bank = clamp(-steer * bankMul - (Math.abs(speed) > 4 ? steer * 0.1 : 0), -0.52, 0.52);
+        if (spec.camera.bank > 0) {
+          const bank = clamp(-steer * (spec.camera.bank * 0.885) - (Math.abs(speed) > 4 ? steer * 0.12 : 0), -spec.camera.bank, spec.camera.bank);
           targetRoll = bank * Math.min(1, 0.35 + Math.abs(speed) / 14);
         } else {
           targetRoll = 0;
         }
       }
-      group.rotation.z += (targetRoll - group.rotation.z) * Math.min(1, dt * (isAir ? 6 : 4));
+      group.rotation.z += (targetRoll - group.rotation.z) * Math.min(1, dt * (flying ? 6 : 4));
       const targetPitch = destroyed ? -0.1 : pitch;
-      group.rotation.x += (targetPitch - group.rotation.x) * Math.min(1, dt * (isAir ? 8 : 10));
+      group.rotation.x += (targetPitch - group.rotation.x) * Math.min(1, dt * (flying ? 8 : 10));
+      // Turret aim: the local driver follows live aim; remote vehicles follow snapshots.
+      const localDriver = this.local?.vehicleId === r.id;
+      let targetTurretYaw = 0;
+      let targetTurretPitch = 0;
+      if (!destroyed) {
+        if (localDriver) {
+          targetTurretYaw = clamp(normalizeAngle(this.localYaw - yaw), -spec.turretTraverse, spec.turretTraverse);
+          targetTurretPitch = clamp(this.vehiclePitch, -0.6, 0.6);
+        } else {
+          targetTurretYaw = clamp(normalizeAngle(turretYaw), -spec.turretTraverse, spec.turretTraverse);
+          targetTurretPitch = clamp(turretPitch, -0.6, 0.6);
+        }
+      }
+      const turretFollow = 1 - Math.exp(-14 * dt);
+      r.turretAimYaw += normalizeAngle(targetTurretYaw - r.turretAimYaw) * turretFollow;
+      r.turretAimPitch += (targetTurretPitch - r.turretAimPitch) * turretFollow;
+      if (r.model.turrets) {
+        for (const turret of r.model.turrets) {
+          turret.rotation.y = r.turretAimYaw;
+          turret.rotation.x = r.turretAimPitch;
+        }
+      }
       for (const w of r.model.wheels) w.rotation.x = wheelSpin;
       // Independent Tank 120mm turret rotation relative to hull heading.
       const turret = r.model.turret;
       if (turret) {
-        const relTurret = normalizeAngle(turretYaw - yaw);
+        const relTurret = localDriver && !destroyed ? r.turretAimYaw : clamp(normalizeAngle(turretYaw), -spec.turretTraverse, spec.turretTraverse);
         turret.rotation.y = lerpAngle(turret.rotation.y, relTurret, Math.min(1, dt * 14));
+        turret.rotation.x += ((localDriver && !destroyed ? r.turretAimPitch : clamp(turretPitch, -0.6, 0.6)) - turret.rotation.x) * Math.min(1, dt * 14);
       }
       // Gunship spinning main & tail rotors (idle spin on pad, full RPM when piloted).
       const rotors = r.model.rotors;
@@ -2386,14 +2509,27 @@ export class GameEngine {
       }
       const boostingNow = !destroyed && boost > 0.15;
       const glowS = 0.8 + boost * 0.5 + Math.sin(nowPerf * 0.03) * 0.08;
-      const glowX = r.kind === 'skybike' ? 0.3 : r.kind === 'gunship' ? 0.26 : 0.32;
-      const glowY = r.kind === 'skybike' ? 1.3 : r.kind === 'gunship' ? 1.05 : 1.15;
+      let glowX = 0.32;
+      let glowY = 1.15;
+      if (r.kind === 'skybike') {
+        glowX = 0.3;
+        glowY = 1.3;
+      } else if (r.kind === 'gunship') {
+        glowX = 0.26;
+        glowY = 1.05;
+      } else if (r.kind === 'goliath') {
+        glowX = 0.44;
+        glowY = 1.5;
+      } else if (r.kind === 'prowler') {
+        glowX = 0.24;
+        glowY = 0.95;
+      }
       for (const glow of r.model.boostGlows) {
         glow.visible = boostingNow;
         if (boostingNow) glow.scale.set(glowX * glowS, glowY * glowS, glowX * glowS);
       }
-      // Twin turbo exhaust jets for a boosting Skybike.
-      if (r.kind === 'skybike') {
+      // Rear exhaust jets for boosting Skybike and Prowler models.
+      if (spec.boostJets) {
         r.boostTimer -= dt;
         if (boostingNow && this.fx && r.boostTimer <= 0) {
           r.boostTimer = 0.04;
@@ -2401,10 +2537,13 @@ export class GameEngine {
           const rearZ = Math.cos(yaw);
           const rightX = Math.cos(yaw);
           const rightZ = -Math.sin(yaw);
+          const jetRear = flying ? 1.62 : 1.94;
+          const jetSide = flying ? 0.18 : 0.34;
+          const jetY = flying ? 0.7 : 1.02;
           for (const side of [-1, 1]) {
-            const nx = x + rightX * side * 0.18 + rearX * 1.62;
-            const nz = z + rightZ * side * 0.18 + rearZ * 1.62;
-            this.fx.boostJet(nx, y + 0.7, nz, rearX, rearZ);
+            const nx = x + rightX * side * jetSide + rearX * jetRear;
+            const nz = z + rightZ * side * jetSide + rearZ * jetRear;
+            this.fx.boostJet(nx, y + jetY, nz, rearX, rearZ);
           }
         }
       }
@@ -2420,6 +2559,38 @@ export class GameEngine {
         }
       }
     }
+  }
+
+  /** Throttled wall and bounds probe for the parked aim orbit camera boom. */
+  private parkedCameraBoom(vehX: number, vehZ: number, yaw: number, probeY: number, maxDist: number): number {
+    const now = this.time;
+    const moved = this.parkedBoomAt < 0
+      || now - this.parkedBoomAt > 0.25
+      || Math.abs(vehX - this.parkedBoomX) + Math.abs(vehZ - this.parkedBoomZ) > 0.05
+      || Math.abs(normalizeAngle(yaw - this.parkedBoomYaw)) > 0.02;
+    if (moved) {
+      const fx = -Math.sin(yaw);
+      const fz = -Math.cos(yaw);
+      const map = this.map;
+      let cap = maxDist;
+      if (map) {
+        const half = Math.max(0.5, map.halfSize - 0.3);
+        if (fx > 1e-4) cap = Math.min(cap, (half - vehX) / fx);
+        else if (fx < -1e-4) cap = Math.min(cap, (-half - vehX) / fx);
+        if (fz > 1e-4) cap = Math.min(cap, (half - vehZ) / fz);
+        else if (fz < -1e-4) cap = Math.min(cap, (-half - vehZ) / fz);
+        cap = Math.max(0.8, cap);
+        const wall = raycastColliders(vehX, vehZ, fx, fz, cap, map.colliders, probeY);
+        this.parkedBoomDist = wall < cap ? Math.max(0.8, wall - 0.2) : cap;
+      } else {
+        this.parkedBoomDist = cap;
+      }
+      this.parkedBoomAt = now;
+      this.parkedBoomX = vehX;
+      this.parkedBoomZ = vehZ;
+      this.parkedBoomYaw = yaw;
+    }
+    return this.parkedBoomDist;
   }
 
   // =========================================================================
@@ -2462,40 +2633,59 @@ export class GameEngine {
       // Chase camera behind the active vehicle. Orbit, anchor position, height and body
       // roll are smoothed separately so 20 Hz snapshots and hard steering do not
       // snap or jitter the view. Skybike & Gunship flight follow chassis altitude;
-      // Tank chase camera orbits behind the independent 120mm turret aim yaw.
-      const isBike = veh.kind === 'skybike';
-      const isTank = veh.kind === 'tank';
-      const isGunship = veh.kind === 'gunship';
-      const isAir = isBike || isGunship;
-      const chaseDist = isGunship ? 9.6 : isTank ? 8.4 : isBike ? 7.2 : 6.4;
-      const camHeight = isGunship ? 3.8 : isTank ? 3.6 : isBike ? 2.6 : 3.15;
+      // Tank keeps its independent 120mm turret aim, and parked vehicles aim like a turret.
+      const drivingKind = normalizeVehicleKind(veh.kind);
+      const camSpec = vehicleViewSpec(drivingKind);
+      const isBike = camSpec.flying;
+      const isTank = drivingKind === 'tank';
+      const chaseDist = camSpec.camera.distance;
+      const camHeight = camSpec.camera.height;
       const minCeilBottom = veh.y > 0.2 ? veh.y + 1.6 : 1.4;
-      const targetYaw = isTank ? this.localYaw : veh.yaw;
+      // Parked vehicles aim with the mouse like a turret: the view orbits the vehicle
+      // behind the aim direction so the crosshair and shots stay aligned.
+      const parked = this.vehicleParkedForAim(veh);
+      const targetYaw = isTank && !parked ? this.localYaw : veh.yaw;
+      const aimOffset = clamp(this.vehicleTurretAim, -camSpec.turretTraverse, camSpec.turretTraverse);
+      const targetAimYaw = normalizeAngle(targetYaw + aimOffset);
+      // Keep the boom tied to the aim while parked and while the turret returns forward after moving off.
+      const orbitAim = parked || Math.abs(this.vehicleTurretAim) > 0.003;
       if (!this.vehicleCamReady) {
         this.vehicleCamReady = true;
-        this.vehicleCamYaw = targetYaw;
-        this.localYaw = targetYaw;
+        this.vehicleCamYaw = targetAimYaw;
+        this.localYaw = targetAimYaw;
         this.vehicleRoll = 0;
         this.vehicleLookCeil = Infinity;
-        const fx0 = -Math.sin(targetYaw);
-        const fz0 = -Math.cos(targetYaw);
+        const fx0 = -Math.sin(targetAimYaw);
+        const fz0 = -Math.cos(targetAimYaw);
         this.vehicleCamX = veh.x - fx0 * chaseDist;
         this.vehicleCamZ = veh.z - fz0 * chaseDist;
         this.vehicleCamY = veh.y + camHeight;
       }
-      this.vehicleCamYaw = lerpAngle(this.vehicleCamYaw, targetYaw, 1 - Math.exp(-(isTank ? 12 : 8.5) * dt));
-      if (!isTank) {
-        // Slightly faster aim yaw keeps the crosshair close to the authoritative vehicle heading.
+      if (orbitAim) {
+        // One shared yaw for aim and boom keeps shots on the crosshair while swinging or recentring.
+        this.localYaw = lerpAngle(this.localYaw, targetAimYaw, 1 - Math.exp(-(parked ? 26 : 18) * dt));
+        this.vehicleCamYaw = this.localYaw;
+      } else {
+        this.vehicleCamYaw = lerpAngle(this.vehicleCamYaw, targetYaw, 1 - Math.exp(-(isTank ? 12 : 8.5) * dt));
+        // Slightly faster aim yaw keeps the crosshair close to where the turret fires.
         this.localYaw = lerpAngle(this.localYaw, targetYaw, 1 - Math.exp(-16 * dt));
       }
       const posFx = -Math.sin(this.vehicleCamYaw);
       const posFz = -Math.cos(this.vehicleCamYaw);
       const aimFx = -Math.sin(this.localYaw);
       const aimFz = -Math.cos(this.localYaw);
-      const follow = 1 - Math.exp(-22 * dt);
-      this.vehicleCamX += (veh.x - posFx * chaseDist - this.vehicleCamX) * follow;
-      this.vehicleCamZ += (veh.z - posFz * chaseDist - this.vehicleCamZ) * follow;
-      const bobAmp = isAir ? 0.035 : isTank ? 0.012 : 0.02;
+      if (orbitAim) {
+        // Place the boom directly on the aim axis, pulled in ahead of walls and arena bounds.
+        const probeY = veh.y + camHeight - 0.35;
+        const boomDist = this.parkedCameraBoom(veh.x, veh.z, this.localYaw, probeY, chaseDist);
+        this.vehicleCamX = veh.x - posFx * boomDist;
+        this.vehicleCamZ = veh.z - posFz * boomDist;
+      } else {
+        const follow = 1 - Math.exp(-22 * dt);
+        this.vehicleCamX += (veh.x - posFx * chaseDist - this.vehicleCamX) * follow;
+        this.vehicleCamZ += (veh.z - posFz * chaseDist - this.vehicleCamZ) * follow;
+      }
+      const bobAmp = camSpec.camera.bob;
       const desiredCamY = veh.y + camHeight + Math.sin(this.time * 7) * bobAmp * Math.min(1, Math.abs(veh.speed) / 10);
       const camCeil = Math.min(
         this.ceilingLimitAt(this.vehicleCamX, this.vehicleCamZ, 0.35, minCeilBottom),
@@ -2544,10 +2734,10 @@ export class GameEngine {
       _a.set(lookX, lookY, lookZ);
       camera.up.set(0, 1, 0);
       camera.lookAt(_a);
-      const targetRoll = isTank ? 0 : -this.boostSteerVisual(veh) * (isAir ? 0.075 : 0.03);
+      const targetRoll = isTank ? 0 : -this.boostSteerVisual(veh) * (isBike ? 0.075 : 0.03);
       this.vehicleRoll += (targetRoll - this.vehicleRoll) * (1 - Math.exp(-7 * dt));
       camera.rotation.z += this.vehicleRoll + (Math.random() - 0.5) * this.shake * 0.02;
-      const boostFov = veh.boost > 0.15 ? (isAir ? 7.5 : isTank ? 3.5 : 5) : 0;
+      const boostFov = veh.boost > 0.15 ? (isBike ? 7.5 : isTank ? 3.5 : 5) : 0;
       const targetFov = Math.max(72, this.baseFov() * 0.92) + boostFov + Math.min(5, Math.abs(veh.speed) * 0.18);
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
       camera.updateProjectionMatrix();
@@ -2818,12 +3008,7 @@ export class GameEngine {
       let best = VEHICLE_ENTER_RANGE + 0.35;
       for (const r of this.vehicles.values()) {
         if (r.driverId || r.current.destroyedAt !== null) continue;
-        const verticalTolerance =
-          r.kind === 'skybike'
-            ? SKYBIKE_ENTER_VERTICAL_TOLERANCE
-            : r.kind === 'gunship'
-              ? GUNSHIP_ENTER_VERTICAL_TOLERANCE
-              : VEHICLE_ENTER_VERTICAL_TOLERANCE;
+        const verticalTolerance = vehicleViewSpec(r.kind).enterVerticalTolerance;
         if (Math.abs(r.y - this.pred.y) > verticalTolerance) continue;
         const d = Math.hypot(r.x - this.pred.x, r.z - this.pred.z);
         if (d <= best) {
@@ -2840,7 +3025,7 @@ export class GameEngine {
     info.inVehicle = Boolean(veh);
     info.nearVehicle = nearVehicle;
     info.nearVehicleKind = nearVehicleKind;
-    info.vehicleKind = veh ? veh.kind : 'raider';
+    info.vehicleKind = veh ? normalizeVehicleKind(veh.kind) : 'raider';
     info.vehicleSpeed = veh?.speed ?? 0;
     info.vehicleAltitude = veh?.y ?? 0;
     info.vehicleVerticalSpeed = veh?.vy ?? 0;

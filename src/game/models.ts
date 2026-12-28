@@ -1861,8 +1861,11 @@ export interface RaiderModel {
   group: THREE.Group;
   wheels: THREE.Object3D[];
   boostGlows: THREE.Mesh[];
+  /** Independent turret pivot (tank main gun). */
   turret?: THREE.Object3D;
   rotors?: THREE.Object3D[];
+  /** Rotating turret groups. Each group pivots at its mount; yaw turns, pitch tilts. */
+  turrets?: THREE.Group[];
 }
 
 export function createRaiderModel(f: ModelFactory): RaiderModel {
@@ -1963,23 +1966,35 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
   cylXAxis(f, group, nozzle, 0, 0.95, -1.5, 0.075, 0.44);
   R(steel, [0, 0.95, -1.42], [0.38, 0.14, 0.1], undefined, false);
 
-  // Roof-mounted twin autocannon turret with armored ballistic gun shield.
-  cylY(f, group, dark, 0, 1.42, -0.42, 0.32, 0.22);
+  // Turret ring stays bolted to the hull; the twin autocannon turret pivots above it
+  // so a parked Raider can aim with the mouse.
+  cylY(f, group, gun, 0, 1.42, -0.42, 0.3, 0.22);
   cylY(f, group, nozzle, 0, 1.55, -0.42, 0.22, 0.06, false);
-  R(armorOlive, [0, 1.6, -0.62], [0.6, 0.28, 0.48]);
-  // Angled frontal ballistic shield plates flanking barrels.
-  R(armorOlive, [-0.34, 1.66, -0.84], [0.24, 0.44, 0.06], [0, 0.24, 0]);
-  R(armorOlive, [0.34, 1.66, -0.84], [0.24, 0.44, 0.06], [0, -0.24, 0]);
-  R(dark, [0, 1.74, -0.6], [0.46, 0.06, 0.36]);
-  R(dark, [0, 1.58, -0.86], [0.46, 0.18, 0.1]);
-  cylX(f, group, dark, -0.16, 1.6, -1.36, 0.062, 1.26);
-  cylX(f, group, dark, 0.16, 1.6, -1.36, 0.062, 1.26);
-  cylX(f, group, gun, -0.16, 1.6, -0.98, 0.085, 0.26, false);
-  cylX(f, group, gun, 0.16, 1.6, -0.98, 0.085, 0.26, false);
-  cylX(f, group, steel, -0.16, 1.6, -1.97, 0.078, 0.12);
-  cylX(f, group, steel, 0.16, 1.6, -1.97, 0.078, 0.12);
-  R(armorSand, [0, 1.79, -0.58], [0.22, 0.035, 0.24], undefined, false);
-  // Twin side ammo boxes.
+  // Twin cannon turret: its own group pivots on the turret ring so parking lets it aim.
+  const turret = new THREE.Group();
+  turret.name = 'raider-turret';
+  turret.position.set(0, 1.42, -0.42);
+  turret.rotation.order = 'YXZ';
+  const TR = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, turret, mat, pos, size, rot, shadows);
+  // Armored twin autocannon housing with roof cover.
+  TR(gun, [0, 0.18, -0.2], [0.58, 0.26, 0.46]);
+  TR(dark, [0, 0.3, -0.18], [0.44, 0.06, 0.34]);
+  TR(dark, [0, 0.16, -0.44], [0.46, 0.18, 0.1]);
+  // Angled frontal ballistic shield plates flanking the barrels.
+  TR(armorOlive, [-0.34, 0.24, -0.42], [0.24, 0.44, 0.06], [0, 0.24, 0]);
+  TR(armorOlive, [0.34, 0.24, -0.42], [0.24, 0.44, 0.06], [0, -0.24, 0]);
+  cylX(f, turret, dark, -0.16, 0.18, -0.93, 0.062, 1.25);
+  cylX(f, turret, dark, 0.16, 0.18, -0.93, 0.062, 1.25);
+  cylX(f, turret, gun, -0.16, 0.18, -0.56, 0.085, 0.26, false);
+  cylX(f, turret, gun, 0.16, 0.18, -0.56, 0.085, 0.26, false);
+  cylX(f, turret, steel, -0.16, 0.18, -1.54, 0.078, 0.12);
+  cylX(f, turret, steel, 0.16, 0.18, -1.54, 0.078, 0.12);
+  TR(amber, [0, 0.36, -0.16], [0.2, 0.035, 0.24], undefined, false);
+  TR(amber, [-0.298, 0.18, -0.2], [0.018, 0.08, 0.24], undefined, false);
+  TR(amber, [0.298, 0.18, -0.2], [0.018, 0.08, 0.24], undefined, false);
+  mergeGroup(turret);
+  group.add(turret);
+  // Twin armored side ammo boxes on the hull.
   R(olive, [-0.42, 1.38, -0.4], [0.22, 0.24, 0.34]);
   R(olive, [0.42, 1.38, -0.4], [0.22, 0.24, 0.34]);
 
@@ -2050,7 +2065,310 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
   }
   mergeGroup(group);
 
-  return { group, wheels, boostGlows: [boostGlow] };
+  return { group, wheels, boostGlows: [boostGlow], turrets: [turret] };
+}
+
+// ---------------------------------------------------------------------------
+// Goliath: heavy tracked siege tank
+// Original design: wide olive and steel hull on twin track pods, low armored
+// turret with a long heavy cannon, twin rear exhaust stacks and warm accents.
+// ---------------------------------------------------------------------------
+
+export function createGoliathModel(f: ModelFactory): RaiderModel {
+  const group = new THREE.Group();
+  group.name = 'goliath';
+  const dark = f.mat('dark');
+  const gun = f.mat('gun');
+  const steel = f.mat('steel');
+  const rubber = f.mat('rubber');
+  const nozzle = f.mat('nozzle');
+  const olive = f.mat('olive');
+  const tan = f.mat('tan');
+  const accent = f.accent('#d98a3f', 0.35);
+  const glowCyan = f.glow('#cfe9f2', 0.9, false);
+  const glowRed = f.glow('#ff5a3c', 0.9, false);
+  const R = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, group, mat, pos, size, rot, shadows);
+
+  // Lower hull belly, upper hull and skirt plates. Forward is -Z.
+  R(dark, [0, 0.78, 0.05], [2.1, 0.44, 4.0]);
+  R(gun, [0, 1.06, 0.1], [2.34, 0.34, 3.7]);
+  R(olive, [0, 1.27, 0.2], [2.0, 0.14, 3.1]);
+  // Sloped front glacis and rear engine deck.
+  R(gun, [0, 1.12, -1.78], [2.2, 0.36, 0.86], [0.42, 0, 0]);
+  R(olive, [0, 1.34, -1.66], [1.86, 0.12, 0.62], [0.42, 0, 0], false);
+  R(dark, [0, 0.9, -2.08], [2.34, 0.4, 0.22]);
+  R(gun, [0, 1.28, 1.62], [2.16, 0.34, 0.9]);
+  R(dark, [0, 1.5, 1.68], [1.9, 0.1, 0.7]);
+  for (let i = 0; i < 5; i++) R(steel, [0, 1.56, 1.38 + i * 0.14], [1.5, 0.035, 0.07], undefined, false);
+  R(accent, [0, 1.57, 1.32], [1.2, 0.03, 0.04], undefined, false);
+
+  // Side skirt armour, stowage boxes, tow hooks and lights.
+  for (const side of [-1, 1]) {
+    R(steel, [side * 0.86, 0.86, -2.2], [0.18, 0.16, 0.14]);
+    R(dark, [side * 0.99, 1.02, 0.1], [0.28, 0.5, 3.56]);
+    R(olive, [side * 1.06, 1.24, 0.1], [0.08, 0.26, 3.24]);
+    R(accent, [side * 1.105, 1.29, 0.1], [0.018, 0.055, 1.5], undefined, false);
+    R(tan, [side * 1.02, 1.36, 1.44], [0.3, 0.26, 0.78]);
+    R(dark, [side * 1.02, 1.5, 1.44], [0.32, 0.05, 0.8], undefined, false);
+    R(dark, [side * 0.78, 1.05, -2.16], [0.3, 0.2, 0.1]);
+    R(glowCyan, [side * 0.78, 1.05, -2.22], [0.22, 0.12, 0.04], undefined, false);
+    R(dark, [side * 0.92, 1.1, 2.08], [0.22, 0.16, 0.08]);
+    R(glowRed, [side * 0.92, 1.1, 2.13], [0.16, 0.1, 0.035], undefined, false);
+    // Front and rear track guards.
+    R(dark, [side * 1.28, 1.12, -1.72], [0.78, 0.1, 0.86]);
+    R(dark, [side * 1.28, 1.12, 1.72], [0.78, 0.1, 0.86]);
+  }
+
+  // Twin rear vertical exhaust stacks with heat shields.
+  for (const side of [-1, 1]) {
+    cylY(f, group, steel, side * 0.72, 1.62, 1.98, 0.14, 0.72);
+    cylY(f, group, nozzle, side * 0.72, 1.99, 1.98, 0.1, 0.12, false);
+    R(dark, [side * 0.72, 1.62, 1.84], [0.36, 0.4, 0.08], undefined, false);
+  }
+
+  // Turret ring stays bolted to the hull; the angular armored turret pivots above it.
+  cylY(f, group, gun, 0, 1.5, -0.32, 0.92, 0.24);
+  cylY(f, group, nozzle, 0, 1.63, -0.32, 0.78, 0.08, false);
+  // Angular armored turret in its own group (pivots at the ring).
+  const turret = new THREE.Group();
+  turret.name = 'goliath-turret';
+  turret.position.set(0, 1.5, -0.32);
+  turret.rotation.order = 'YXZ';
+  const TR = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, turret, mat, pos, size, rot, shadows);
+  TR(gun, [0, 0.36, -0.02], [1.34, 0.5, 1.62]);
+  TR(olive, [0, 0.65, 0.06], [1.06, 0.12, 1.2]);
+  TR(dark, [0, 0.48, -0.84], [1.18, 0.34, 0.34], [0.24, 0, 0]);
+  TR(gun, [0, 0.38, 0.84], [1.2, 0.4, 0.36]);
+  TR(steel, [0, 0.22, 1.06], [0.9, 0.14, 0.18]);
+  TR(accent, [-0.48, 0.55, -0.72], [0.12, 0.07, 0.3], undefined, false);
+  TR(accent, [0.48, 0.55, -0.72], [0.12, 0.07, 0.3], undefined, false);
+  // Commander cupola, hatch, antenna and gunner sight.
+  cylY(f, turret, gun, -0.34, 0.8, 0.34, 0.26, 0.16);
+  TR(dark, [-0.34, 0.89, 0.34], [0.38, 0.05, 0.38]);
+  cylY(f, turret, steel, 0.4, 1.0, 0.5, 0.025, 0.72);
+  f.part(turret, 'sphere', accent, [0.4, 1.37, 0.5], [0.035, 0.035, 0.035], undefined, false);
+  TR(dark, [0.42, 0.78, -0.38], [0.3, 0.2, 0.34]);
+  TR(glowCyan, [0.42, 0.78, -0.56], [0.2, 0.1, 0.03], undefined, false);
+
+  // Long heavy cannon: mantlet, thermal sleeve, bore evacuator and muzzle brake.
+  TR(dark, [0, 0.4, -1.06], [0.62, 0.46, 0.36]);
+  cylX(f, turret, gun, 0, 0.4, -1.8, 0.13, 1.3);
+  cylX(f, turret, dark, 0, 0.4, -1.66, 0.17, 0.44);
+  cylX(f, turret, steel, 0, 0.4, -2.16, 0.15, 0.12);
+  cylX(f, turret, dark, 0, 0.4, -2.3, 0.2, 0.28);
+  cylX(f, turret, nozzle, 0, 0.4, -2.38, 0.14, 0.12, false);
+  for (const side of [-1, 1]) TR(steel, [side * 0.205, 0.4, -2.31], [0.045, 0.3, 0.22], undefined, false);
+  // Coaxial machine gun and smoke launchers.
+  cylX(f, turret, nozzle, 0.34, 0.36, -1.5, 0.052, 0.56, false);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      cylX(f, turret, nozzle, side * 0.62, 0.52, -0.76 + i * 0.09, 0.045, 0.18, false);
+    }
+  }
+  mergeGroup(turret);
+  group.add(turret);
+
+  // Boost glow cones behind the exhaust stacks.
+  const boostGlows: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const cone = f.part(group, 'cone', f.glow('#ffad5c', 0.9), [side * 0.72, 2.02, 2.04], [0.44, 1.45, 0.44], [Math.PI / 2, 0, 0], false);
+    cone.visible = false;
+    cone.userData.noMerge = true;
+    boostGlows.push(cone);
+  }
+
+  // Track pods with road wheels (wheel groups spin in the engine).
+  const wheels: THREE.Object3D[] = [];
+  for (const side of [-1, 1]) {
+    R(rubber, [side * 1.28, 0.62, 0.0], [0.68, 0.92, 4.1]);
+    R(dark, [side * 1.28, 1.12, 0.0], [0.78, 0.16, 4.24]);
+    R(gun, [side * 1.28, 0.28, 0.0], [0.74, 0.18, 4.18]);
+    for (let i = 0; i < 6; i++) {
+      R(dark, [side * 1.28, 1.22, -1.75 + i * 0.7], [0.8, 0.08, 0.34], undefined, false);
+    }
+    for (const wz of [-1.48, -0.5, 0.5, 1.48]) {
+      const wg = new THREE.Group();
+      wg.position.set(side * 1.28, 0.52, wz);
+      f.part(wg, 'cylinder', rubber, [0, 0, 0], [0.46, 0.72, 0.46], [0, 0, Math.PI / 2]);
+      f.part(wg, 'cylinder', dark, [0, 0, 0], [0.34, 0.76, 0.34], [0, 0, Math.PI / 2], false);
+      f.part(wg, 'cylinder', steel, [0, 0, 0], [0.2, 0.8, 0.2], [0, 0, Math.PI / 2]);
+      f.part(wg, 'cylinder', nozzle, [0, 0, 0], [0.1, 0.84, 0.1], [0, 0, Math.PI / 2], false);
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        f.part(wg, 'rbox', steel, [0, Math.cos(a) * 0.2, Math.sin(a) * 0.2], [0.74, 0.09, 0.05], [a, 0, 0], false);
+      }
+      mergeGroup(wg);
+      group.add(wg);
+      wheels.push(wg);
+    }
+  }
+
+  mergeGroup(group);
+
+  return { group, wheels, boostGlows, turrets: [turret] };
+}
+
+// ---------------------------------------------------------------------------
+// Prowler: fast attack buggy
+// Original design: low wide 4-wheel chassis, roll cage, twin pulse repeater
+// pods, rear engine block with boost pipes, dark steel and tan/ochre accents.
+// ---------------------------------------------------------------------------
+
+export function createProwlerModel(f: ModelFactory): RaiderModel {
+  const group = new THREE.Group();
+  group.name = 'prowler';
+  const dark = f.mat('dark');
+  const gun = f.mat('gun');
+  const light = f.mat('light');
+  const steel = f.mat('steel');
+  const rubber = f.mat('rubber');
+  const nozzle = f.mat('nozzle');
+  const tan = f.mat('tan');
+  const olive = f.mat('olive');
+  const accent = f.accent('#d98a3f', 0.4);
+  const glowCyan = f.glow('#cfe9f2', 0.9, false);
+  const glowRed = f.glow('#ff5a3c', 0.9, false);
+  const R = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, group, mat, pos, size, rot, shadows);
+
+  // Low skid chassis and belly plate. Forward is -Z.
+  R(dark, [0, 0.62, 0.05], [1.16, 0.28, 2.72]);
+  R(gun, [0, 0.82, 0.02], [1.34, 0.26, 2.42]);
+  R(tan, [0, 0.96, -0.82], [1.18, 0.14, 1.1], [0.06, 0, 0]);
+  // Pointed nose wedge and bumper bar.
+  R(tan, [0, 0.86, -1.46], [0.94, 0.22, 0.66], [0.2, 0, 0]);
+  R(olive, [0, 1.0, -1.34], [0.76, 0.08, 0.54], [0.2, 0, 0], false);
+  R(dark, [0, 0.7, -1.78], [1.24, 0.16, 0.16]);
+  cylXAxis(f, group, steel, 0, 0.82, -1.84, 0.055, 1.2);
+  for (const side of [-1, 1]) cylY(f, group, steel, side * 0.46, 0.82, -1.84, 0.04, 0.34, false);
+  R(accent, [0, 1.04, -1.26], [0.42, 0.02, 0.05], [0.2, 0, 0], false);
+
+  // Cockpit floor, seats, wheel and dashboard.
+  R(dark, [0, 1.0, 0.08], [1.02, 0.08, 1.4]);
+  R(rubber, [-0.26, 0.86, 0.3], [0.4, 0.12, 0.42]);
+  R(rubber, [-0.26, 1.12, 0.5], [0.4, 0.46, 0.12], [0.16, 0, 0]);
+  R(rubber, [0.26, 0.86, 0.3], [0.38, 0.12, 0.42]);
+  R(dark, [0.26, 1.08, 0.5], [0.36, 0.42, 0.12], [0.16, 0, 0]);
+  R(dark, [0, 1.08, -0.38], [0.88, 0.26, 0.16]);
+  R(glowCyan, [-0.24, 1.16, -0.47], [0.2, 0.09, 0.02], undefined, false);
+  f.part(group, 'torus', dark, [-0.26, 1.12, -0.12], [0.14, 0.14, 0.14], [0.56, 0, 0]);
+  cylY(f, group, nozzle, -0.26, 1.02, -0.1, 0.025, 0.24);
+
+  // Roll cage: front hoop, rear hoop, roof rails and windshield.
+  for (const side of [-1, 1]) {
+    R(dark, [side * 0.56, 1.46, -0.36], [0.07, 0.78, 0.07], [-0.3, 0, 0]);
+    R(dark, [side * 0.56, 1.42, 0.74], [0.07, 0.74, 0.07], [0.26, 0, 0]);
+    R(gun, [side * 0.56, 1.82, 0.18], [0.08, 0.075, 1.12]);
+    R(dark, [side * 0.56, 1.55, 0.18], [0.055, 0.05, 0.98]);
+  }
+  R(gun, [0, 1.82, -0.24], [1.18, 0.08, 0.09]);
+  R(gun, [0, 1.82, 0.66], [1.18, 0.075, 0.09]);
+  R(gun, [0, 1.84, 0.2], [0.075, 0.07, 1.0]);
+  R(f.mat('glass'), [0, 1.52, -0.4], [0.98, 0.5, 0.04], [-0.32, 0, 0], false);
+  // Roof light bar.
+  R(dark, [0, 1.88, -0.2], [0.52, 0.06, 0.12]);
+  for (const x of [-0.17, 0, 0.17]) R(glowCyan, [x, 1.88, -0.266], [0.11, 0.045, 0.03], undefined, false);
+
+  // Side pods, fenders and vents.
+  for (const side of [-1, 1]) {
+    R(tan, [side * 0.72, 0.86, 0.12], [0.22, 0.3, 1.72]);
+    R(olive, [side * 0.84, 0.72, 0.12], [0.08, 0.2, 1.5], undefined, false);
+    R(accent, [side * 0.842, 0.9, -0.18], [0.02, 0.045, 0.72], undefined, false);
+    for (const wz of [-1.24, 1.26]) {
+      R(dark, [side * 0.98, 1.0, wz], [0.42, 0.1, 1.02]);
+      R(gun, [side * 0.98, 1.06, wz], [0.3, 0.045, 0.7], undefined, false);
+    }
+  }
+
+  // Twin front pulse repeater pods beside the cockpit (each pod turns as its own turret).
+  const turrets: THREE.Group[] = [];
+  for (const side of [-1, 1]) {
+    const pod = new THREE.Group();
+    pod.name = side < 0 ? 'prowler-pod-left' : 'prowler-pod-right';
+    pod.position.set(side * 0.5, 1.24, -0.92);
+    pod.rotation.order = 'YXZ';
+    const PR = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, pod, mat, pos, size, rot, shadows);
+    PR(gun, [0, 0, 0], [0.3, 0.26, 0.66]);
+    PR(dark, [0, 0.15, 0.02], [0.24, 0.06, 0.5], undefined, false);
+    PR(accent, [side * 0.155, 0.02, 0.02], [0.02, 0.06, 0.34], undefined, false);
+    for (const off of [-0.075, 0.075]) {
+      cylX(f, pod, dark, off, 0, -0.6, 0.048, 0.92);
+      cylX(f, pod, steel, off, 0, -1.07, 0.058, 0.1);
+    }
+    PR(steel, [0, -0.14, 0.06], [0.2, 0.08, 0.34]);
+    mergeGroup(pod);
+    group.add(pod);
+    turrets.push(pod);
+  }
+
+  // Rear engine block, louvers, twin boost pipes and spoiler.
+  R(dark, [0, 1.08, 1.24], [1.06, 0.48, 0.72]);
+  R(gun, [0, 1.32, 1.16], [0.9, 0.14, 0.56]);
+  R(olive, [0, 1.16, 1.6], [0.86, 0.3, 0.12], undefined, false);
+  for (let i = 0; i < 4; i++) R(steel, [0, 1.06 + i * 0.09, 1.65], [0.66, 0.03, 0.04], undefined, false);
+  for (const side of [-1, 1]) {
+    cylX(f, group, steel, side * 0.34, 1.02, 1.64, 0.105, 0.44);
+    cylX(f, group, nozzle, side * 0.34, 1.02, 1.87, 0.085, 0.1, false);
+    R(glowRed, [side * 0.66, 1.16, 1.62], [0.16, 0.08, 0.035], undefined, false);
+  }
+  R(dark, [0, 1.68, 1.34], [1.3, 0.07, 0.36]);
+  for (const side of [-1, 1]) {
+    R(gun, [side * 0.66, 1.66, 1.34], [0.05, 0.26, 0.42], undefined, false);
+    R(steel, [side * 0.52, 1.5, 1.4], [0.055, 0.3, 0.1]);
+  }
+  // Antenna and headlights.
+  cylY(f, group, nozzle, -0.52, 2.1, 0.7, 0.012, 0.9, false);
+  f.part(group, 'sphere', accent, [-0.52, 2.56, 0.7], [0.026, 0.026, 0.026], undefined, false);
+  for (const side of [-1, 1]) {
+    R(dark, [side * 0.38, 0.94, -1.7], [0.26, 0.15, 0.1]);
+    R(glowCyan, [side * 0.38, 0.94, -1.76], [0.2, 0.09, 0.04], undefined, false);
+  }
+
+  // Twin boost glow cones behind the exhaust pipes.
+  const boostGlows: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const cone = f.part(group, 'cone', f.glow('#ffad5c', 0.9), [side * 0.34, 1.02, 2.06], [0.26, 1.1, 0.26], [Math.PI / 2, 0, 0], false);
+    cone.visible = false;
+    cone.userData.noMerge = true;
+    boostGlows.push(cone);
+  }
+
+  // Four oversized knobby wheels.
+  const wheels: THREE.Object3D[] = [];
+  const wheelPos: V3[] = [
+    [-0.98, 0.48, -1.24],
+    [0.98, 0.48, -1.24],
+    [-0.98, 0.48, 1.26],
+    [0.98, 0.48, 1.26],
+  ];
+  for (const [wx, wy, wz] of wheelPos) {
+    const wg = new THREE.Group();
+    wg.position.set(wx, wy, wz);
+    f.part(wg, 'cylinder', rubber, [0, 0, 0], [0.48, 0.4, 0.48], [0, 0, Math.PI / 2]);
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      f.part(wg, 'rbox', dark, [0, Math.cos(a) * 0.48, Math.sin(a) * 0.48], [0.42, 0.085, 0.16], [a, 0, 0], false);
+    }
+    f.part(wg, 'cylinder', dark, [0, 0, 0], [0.43, 0.43, 0.43], [0, 0, Math.PI / 2], false);
+    f.part(wg, 'cylinder', steel, [0, 0, 0], [0.25, 0.44, 0.25], [0, 0, Math.PI / 2]);
+    f.part(wg, 'cylinder', nozzle, [0, 0, 0], [0.19, 0.46, 0.19], [0, 0, Math.PI / 2], false);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      f.part(wg, 'rbox', light, [0, Math.cos(a) * 0.13, Math.sin(a) * 0.13], [0.34, 0.09, 0.05], [a, 0, 0], false);
+    }
+    for (const zx of [-0.204, 0.204]) {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        f.part(wg, 'box', accent, [zx, Math.cos(a) * 0.3, Math.sin(a) * 0.3], [0.024, 0.035, 0.04], [a, 0, 0], false);
+      }
+    }
+    mergeGroup(wg);
+    group.add(wg);
+    wheels.push(wg);
+  }
+
+  mergeGroup(group);
+
+  return { group, wheels, boostGlows, turrets };
 }
 
 // ---------------------------------------------------------------------------

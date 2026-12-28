@@ -53,6 +53,22 @@ interface MemberStatus {
 
 const FALLBACK_COLOR = '#62e8ff';
 
+function isEmbeddedFrame(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function openInOwnTab(): void {
+  try {
+    window.open(window.location.href, '_blank', 'noopener');
+  } catch {
+    // A pop-up blocker can refuse; the error text still explains what to do.
+  }
+}
+
 function initialOf(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return '?';
@@ -487,6 +503,11 @@ export function VoicePanel({
         <div className="voice-error" role="alert">
           <AlertTriangle size={15} aria-hidden="true" />
           <span>{error}</span>
+          {isEmbeddedFrame() ? (
+            <button type="button" className="voice-error-tab" onClick={openInOwnTab}>
+              OPEN IN NEW TAB
+            </button>
+          ) : null}
         </div>
       ) : null}
 

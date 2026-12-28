@@ -21,12 +21,14 @@ import {
 import { loadSavedForgeDesigns } from './storage';
 import {
   MapThumb,
+  ServerOutdatedBanner,
   applyModeChange,
   buildMapOptions,
   goalLimits,
   mapInfoForSettings,
   mapSelectionValue,
   timeLimits,
+  useServerOutdated,
 } from './mapChoices';
 import { ModeGlyph, RangeField, SectionHeading, Toggle, formatClock } from './ui';
 
@@ -53,14 +55,17 @@ export function CustomGamesTab({
   onOpenForge,
 }: CustomGamesTabProps) {
   const savedForge = useMemo(() => loadSavedForgeDesigns(), []);
+  const serverOutdated = useServerOutdated();
   const [lobbyName, setLobbyName] = useState(`${profileName}'s Lobby`);
   const [settings, setSettings] = useState<RoomSettings>(() => defaultSettingsForMode('slayer'));
-  const [mapValue, setMapValue] = useState('umbra_basin');
   const [joinCode, setJoinCode] = useState('');
   const [codeError, setCodeError] = useState('');
   const [creating, setCreating] = useState(false);
 
   const mapOptions = useMemo(() => buildMapOptions(savedForge), [savedForge]);
+  // Derive the select value from settings so the shown arena always matches
+  // the arena that will be sent to the server (mode changes keep the pick).
+  const mapValue = mapSelectionValue(settings.mapId, settings.customMap, mapOptions);
   const mapInfo = mapInfoForSettings(settings);
   const modeDef = MODES[settings.mode];
   const goal = goalLimits(settings.mode);
@@ -76,7 +81,6 @@ export function CustomGamesTab({
   const changeMap = (value: string) => {
     const opt = mapOptions.find((o) => o.value === value);
     if (!opt) return;
-    setMapValue(value);
     patch({ mapId: opt.mapId, customMap: opt.customMap });
   };
 
@@ -130,6 +134,8 @@ export function CustomGamesTab({
               <Plus size={19} />
             </span>
           </div>
+
+          {serverOutdated ? <ServerOutdatedBanner placement="custom" /> : null}
 
           <label className="field">
             <span className="field-label">Lobby Name</span>

@@ -49,8 +49,11 @@ interface PeerRecord {
   attached: boolean;
   closed: boolean;
   restartTimer: ReturnType<typeof setTimeout> | null;
+  connectTimer: ReturnType<typeof setTimeout> | null;
   restartCount: number;
   lastResentAt: number;
+  /** Serializes remote signalling and local negotiation for this peer. */
+  opChain: Promise<void>;
 }
 
 const WIRE_VERSION = 1;
@@ -58,8 +61,19 @@ const VAD_INTERVAL_MS = 100;
 const VAD_THRESHOLD = 0.025;
 const VAD_HANGOVER_MS = 350;
 const MAX_PENDING_CANDIDATES = 120;
+const MAX_PENDING_SIGNALS = 160;
 const MAX_RESTARTS = 2;
-const DEFAULT_ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+const CONNECT_WATCHDOG_MS = 15_000;
+const DEFAULT_ICE: RTCIceServer[] = [
+  {
+    urls: [
+      'stun:stun.l.google.com:19302',
+      'stun:stun1.l.google.com:19302',
+      'stun:stun.cloudflare.com:3478',
+      'stun:global.stun.twilio.com:3478',
+    ],
+  },
+];
 
 function clamp(value: number, lo: number, hi: number): number {
   if (!Number.isFinite(value)) return lo;
@@ -117,6 +131,12 @@ function describeMicError(error: unknown): string {
     case 'NotAllowedError':
     case 'PermissionDeniedError':
     case 'SecurityError':
+      if (isEmbeddedFrame()) {
+        return 'Microphone access is blocked in this embedded window. Open the game in its own browser tab, then allow microphone access.';
+      }
+      if (microphoneBlockedByPolicy()) {
+        return 'Microphone access is blocked by this page policy. Open the game in its own browser tab or allow microphone access for this page.';
+      }
       return 'Microphone permission denied. Allow mic access in the browser address bar and try again.';
     case 'NotFoundError':
     case 'DevicesNotFoundError':
@@ -171,12 +191,53 @@ function getPeerConnectionCtor(): typeof RTCPeerConnection | null {
   return typeof window.RTCPeerConnection === 'function' ? window.RTCPeerConnection : null;
 }
 
+interface PolicyDocument extends Document {
+  featurePolicy?: { allowsFeature?: (feature: string) => boolean };
+  permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
+}
+
+function isEmbeddedFrame(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    // Cross-origin parent access throws; that still means we are in a frame.
+    return true;
+  }
+}
+
+function microphoneBlockedByPolicy(): boolean {
+  try {
+    if (typeof document === 'undefined') return false;
+    const doc = document as PolicyDocument;
+    const policy = doc.featurePolicy ?? doc.permissionsPolicy;
+    return Boolean(policy && typeof policy.allowsFeature === 'function' && policy.allowsFeature('microphone') === false);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ask an AudioContext to start without waiting on its promise. Browsers can
+ * keep resume() pending until a later user gesture when autoplay is blocked,
+ * and microphone capture must never be held up by that.
+ */
+function nudgeResume(ctx: AudioContext): void {
+  try {
+    if ((ctx.state as string) === 'closed' || (ctx.state as string) === 'running') return;
+    const pending = ctx.resume() as Promise<void> | undefined;
+    if (pending && typeof pending.catch === 'function') pending.catch(() => undefined);
+  } catch {
+    // A later pointer or key gesture retries.
+  }
+}
+
 export class VoiceClient {
   private readonly selfId: string;
   private options: VoiceClientOptions;
 
   private desiredPeers = new Set<string>();
   private peers = new Map<string, PeerRecord>();
+  private pendingSignals = new Map<string, WireMessage[]>();
 
   private state: VoiceState = 'idle';
   private error: string | null = null;
@@ -252,8 +313,11 @@ export class VoiceClient {
     }
     this.desiredPeers = next;
 
-    for (const id of Array.from(this.peers.keys())) {
-      if (!next.has(id)) this.removePeer(id);
+    for (const id of new Set([...this.peers.keys(), ...this.pendingSignals.keys()])) {
+      if (!next.has(id)) {
+        this.pendingSignals.delete(id);
+        this.removePeer(id);
+      }
     }
     if (this.state === 'active' && this.outboundTrack) {
       for (const id of next) this.ensurePeer(id);
@@ -355,30 +419,17 @@ export class VoiceClient {
       const AudioCtor = getAudioContextCtor();
       if (!AudioCtor) throw new Error('NO_AUDIO');
 
-      // Create and resume the context before awaiting the mic so the call is
-      // still inside the click's user-activation window.
+      // Create the context before awaiting the mic so it is still created
+      // inside the click's user-activation window.
       const ctx = new AudioCtor({ latencyHint: 'interactive' });
       acquiredCtx = ctx;
       this.audioCtx = ctx;
-      try {
-        await ctx.resume();
-      } catch {
-        // The context can still become running after permission resolves.
-      }
+      // Start the context while activation is fresh, but do not await it. A
+      // blocked autoplay policy can leave resume() pending until a later
+      // gesture, and that must never stop the microphone prompt from opening.
+      nudgeResume(ctx);
 
-      let raw: MediaStream;
-      try {
-        raw = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-          video: false,
-        });
-      } catch (err) {
-        throw err;
-      }
+      const raw = await this.requestMicrophone();
       acquiredRaw = raw;
 
       // Cancelled (disable / setting off / unmount) while the prompt was open.
@@ -427,13 +478,13 @@ export class VoiceClient {
       this.emitPresence(true);
 
       for (const id of this.desiredPeers) this.ensurePeer(id);
+      // Replay offers and ICE that arrived while this panel was mounting or
+      // while the mic prompt was open, now that we have a track to answer with.
+      await this.flushPendingSignals();
 
-      // Some browsers keep the context suspended until a later gesture.
-      try {
-        if (ctx.state === 'suspended') await ctx.resume();
-      } catch {
-        // Ignore; the interaction listener retries.
-      }
+      // Some browsers keep the context suspended until a later gesture; the
+      // interaction listener retries without blocking capture.
+      nudgeResume(ctx);
     } catch (error) {
       if (token !== this.enableToken || this.destroyed) {
         if (acquiredRaw) acquiredRaw.getTracks().forEach((t) => t.stop());
@@ -452,6 +503,28 @@ export class VoiceClient {
       this.setState('error', describeMicError(error));
     } finally {
       if (token === this.enableToken) this.enabling = false;
+    }
+  }
+
+  private async requestMicrophone(): Promise<MediaStream> {
+    const media = navigator.mediaDevices;
+    try {
+      return await media.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      });
+    } catch (error) {
+      const name = error instanceof Error ? error.name : '';
+      // Some drivers reject the optional processing flags as a hard
+      // constraint. Retry with the plain default microphone.
+      if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError' || name === 'TypeError') {
+        return await media.getUserMedia({ audio: true, video: false });
+      }
+      throw error;
     }
   }
 
@@ -489,103 +562,169 @@ export class VoiceClient {
     if (!this.desiredPeers.has(from)) return;
     const wire = parseWire(data);
     if (!wire) return;
-    if (this.state !== 'active' || !this.outboundTrack) return;
+    if (this.state !== 'active' || !this.outboundTrack) {
+      // Offers and ICE can arrive while this panel is still mounting (for
+      // example right after a lobby switches to a match) or while the mic
+      // prompt is open. Keep them in arrival order and process them as soon
+      // as enable() has a track to answer with instead of dropping the
+      // handshake.
+      this.queuePendingSignal(from, wire);
+      return;
+    }
 
-    let rec: PeerRecord | null | undefined = this.peers.get(from);
-    if (!rec) rec = this.ensurePeer(from);
+    const rec = this.peers.get(from) ?? this.ensurePeer(from);
     if (!rec) return;
-    const pc = rec.pc;
+    return this.enqueuePeerOp(rec, () => this.processWire(rec, wire));
+  }
 
-    try {
-      if (wire.kind === 'offer' || wire.kind === 'answer') {
-        const description = wire.sdp;
-        const readyForOffer =
-          !rec.makingOffer && (pc.signalingState === 'stable' || rec.isSettingRemoteAnswerPending);
-        const offerCollision = description.type === 'offer' && !readyForOffer;
-        rec.ignoreOffer = !rec.polite && offerCollision;
-        if (rec.ignoreOffer) {
-          // The impolite peer wins the glare. If its own offer was sent while
-          // the other user still had voice off, the other side never saw it.
-          // Re-send our pending offer so the polite peer can roll back and answer.
-          const now = Date.now();
-          if (now - rec.lastResentAt > 400) {
-            rec.lastResentAt = now;
-            const pending = pc.localDescription;
-            if (pending && pending.type === 'offer') {
-              this.sendWire(from, {
-                __umbraVoice: WIRE_VERSION,
-                kind: 'offer',
-                sdp: { type: pending.type, sdp: pending.sdp },
-              });
-            }
-          }
-          return;
-        }
+  private queuePendingSignal(from: string, wire: WireMessage): void {
+    const queue = this.pendingSignals.get(from) ?? [];
+    if (queue.length >= MAX_PENDING_SIGNALS) {
+      const iceIndex = queue.findIndex((item) => item.kind === 'ice');
+      if (iceIndex >= 0) queue.splice(iceIndex, 1);
+      else queue.shift();
+    }
+    queue.push(wire);
+    this.pendingSignals.set(from, queue);
+  }
 
-        if (offerCollision && rec.polite) {
-          // Polite peer rolls its own offer back and accepts the remote one.
-          try {
-            await pc.setLocalDescription({ type: 'rollback' });
-          } catch {
-            // If rollback is not supported in this state, the remote description
-            // call below will fail cleanly and be logged.
-          }
-        }
+  private async flushPendingSignals(): Promise<void> {
+    if (this.pendingSignals.size === 0) return;
+    const queued = Array.from(this.pendingSignals.entries());
+    this.pendingSignals.clear();
+    const tasks: Promise<void>[] = [];
+    for (const [from, wires] of queued) {
+      if (this.destroyed || this.state !== 'active' || !this.outboundTrack) return;
+      if (!this.desiredPeers.has(from)) continue;
+      for (const wire of wires) {
+        tasks.push(
+          this.handleSignal(from, wire).catch(() => {
+            // Per-peer signalling errors are logged by enqueuePeerOp.
+          }),
+        );
+      }
+    }
+    await Promise.all(tasks);
+  }
 
-        rec.isSettingRemoteAnswerPending = description.type === 'answer';
-        try {
-          await pc.setRemoteDescription(description);
-        } finally {
-          rec.isSettingRemoteAnswerPending = false;
-        }
-        if (rec.closed) return;
-
-        // Flush ICE that arrived before the remote description.
-        const queued = rec.pendingCandidates.splice(0);
-        for (const candidate of queued) {
-          try {
-            await pc.addIceCandidate(candidate);
-          } catch {
-            // A stale candidate is harmless.
-          }
-        }
-
-        if (description.type === 'offer') {
-          const answer = await pc.createAnswer();
-          if (rec.closed) return;
-          await pc.setLocalDescription(answer);
-          if (rec.closed) return;
-          const local = pc.localDescription;
-          if (local) {
-            this.sendWire(from, {
-              __umbraVoice: WIRE_VERSION,
-              kind: 'answer',
-              sdp: { type: local.type, sdp: local.sdp },
-            });
-          }
-        }
-      } else if (wire.kind === 'ice') {
-        // ICE candidate
-        const candidate = wire.candidate;
-        if (!pc.remoteDescription || !pc.remoteDescription.type) {
-          if (rec.pendingCandidates.length < MAX_PENDING_CANDIDATES) {
-            rec.pendingCandidates.push(candidate);
-          }
-          return;
-        }
-        try {
-          await pc.addIceCandidate(candidate);
-        } catch {
-          // Candidates can fail after rollback; perfect negotiation ignores them
-          // while an offer is being ignored.
-          if (!rec.ignoreOffer) {
-            // Harmless in practice; the next candidate or offer recovers.
-          }
+  private enqueuePeerOp(rec: PeerRecord, op: () => Promise<void>): Promise<void> {
+    // Every remote description, answer and local offer for one peer runs in
+    // order. Without this, a remote offer can move the connection out of
+    // "stable" while createOffer()/setLocalDescription() is in flight, which
+    // throws InvalidStateError and leaves both sides waiting forever.
+    const run = rec.opChain.then(async () => {
+      if (rec.closed || this.destroyed) return;
+      try {
+        await op();
+      } catch (error) {
+        if (!rec.closed && !this.destroyed) {
+          console.warn('[voice] signalling error with peer', rec.id, error);
         }
       }
-    } catch (error) {
-      if (!rec.closed) {
-        console.warn('[voice] signalling error with peer', from, error);
+    });
+    rec.opChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async processWire(rec: PeerRecord, wire: WireMessage): Promise<void> {
+    if (rec.closed || this.destroyed) return;
+    const pc = rec.pc;
+
+    if (wire.kind === 'ice') {
+      const candidate = wire.candidate;
+      if (!pc.remoteDescription || !pc.remoteDescription.type) {
+        if (rec.pendingCandidates.length < MAX_PENDING_CANDIDATES) {
+          rec.pendingCandidates.push(candidate);
+        }
+        return;
+      }
+      try {
+        await pc.addIceCandidate(candidate);
+      } catch {
+        // Candidates can fail after a rollback; the next offer or candidate recovers.
+      }
+      return;
+    }
+
+    const description = wire.sdp;
+    if (description.type === 'answer') {
+      // Only a pending local offer can take an answer. A late or duplicate
+      // answer (for example the answer to a retransmitted offer) is harmless
+      // and must not throw "Called in wrong state: stable".
+      if (pc.signalingState !== 'have-local-offer') return;
+      rec.isSettingRemoteAnswerPending = true;
+      try {
+        await pc.setRemoteDescription(description);
+      } finally {
+        rec.isSettingRemoteAnswerPending = false;
+      }
+      if (rec.closed) return;
+      // The remote side is now in the negotiation, so a stalled ICE check
+      // should fail visibly and restart instead of waiting forever. A peer
+      // who has not turned voice on yet never reaches this point.
+      this.armConnectWatchdog(rec);
+      await this.flushPendingCandidates(rec);
+      return;
+    }
+
+    // Remote offer.
+    rec.ignoreOffer = false;
+    const collision = rec.makingOffer || pc.signalingState !== 'stable';
+    if (collision && !rec.polite) {
+      // The impolite peer wins glare. Re-send our pending offer so the polite
+      // peer can roll back and answer even if the first copy arrived early.
+      const now = Date.now();
+      const pending = pc.localDescription;
+      if (pending && pending.type === 'offer' && now - rec.lastResentAt > 400) {
+        rec.lastResentAt = now;
+        this.sendWire(rec.id, {
+          __umbraVoice: WIRE_VERSION,
+          kind: 'offer',
+          sdp: { type: pending.type, sdp: pending.sdp },
+        });
+      }
+      rec.ignoreOffer = true;
+      return;
+    }
+    if (collision && rec.polite) {
+      // Polite peer rolls its own offer back and accepts the remote one.
+      try {
+        await pc.setLocalDescription({ type: 'rollback' });
+      } catch {
+        // Older engines without rollback cannot recover from glare; the next
+        // offer or ICE restart tries again.
+        return;
+      }
+    }
+
+    await pc.setRemoteDescription(description);
+    if (rec.closed) return;
+    this.armConnectWatchdog(rec);
+    await this.flushPendingCandidates(rec);
+    if (pc.signalingState !== 'have-remote-offer') return;
+    const answer = await pc.createAnswer();
+    if (rec.closed) return;
+    if (pc.signalingState !== 'have-remote-offer') return;
+    await pc.setLocalDescription(answer);
+    if (rec.closed) return;
+    const local = pc.localDescription;
+    if (local) {
+      this.sendWire(rec.id, {
+        __umbraVoice: WIRE_VERSION,
+        kind: 'answer',
+        sdp: { type: local.type, sdp: local.sdp },
+      });
+    }
+  }
+
+  private async flushPendingCandidates(rec: PeerRecord): Promise<void> {
+    const queued = rec.pendingCandidates.splice(0);
+    for (const candidate of queued) {
+      if (rec.closed) return;
+      try {
+        await rec.pc.addIceCandidate(candidate);
+      } catch {
+        // A stale candidate is harmless.
       }
     }
   }
@@ -623,8 +762,10 @@ export class VoiceClient {
       attached: false,
       closed: false,
       restartTimer: null,
+      connectTimer: null,
       restartCount: 0,
       lastResentAt: 0,
+      opChain: Promise.resolve(),
     };
 
     pc.onicecandidate = (event) => {
@@ -667,15 +808,20 @@ export class VoiceClient {
     return rec;
   }
 
-  private async negotiate(rec: PeerRecord): Promise<void> {
+  private negotiate(rec: PeerRecord): Promise<void> {
+    return this.enqueuePeerOp(rec, () => this.runNegotiation(rec));
+  }
+
+  private async runNegotiation(rec: PeerRecord): Promise<void> {
     if (rec.closed || this.destroyed) return;
     const pc = rec.pc;
+    // A remote offer is being answered, or our own offer is still waiting for
+    // an answer. Starting another offer here would only cause glare.
+    if (pc.signalingState !== 'stable') return;
+    rec.makingOffer = true;
     try {
-      rec.makingOffer = true;
       const offer = await pc.createOffer();
       if (rec.closed || this.destroyed) return;
-      // A colliding remote offer may have moved us out of "stable" while the
-      // offer was being created. Let the remote side win in that case.
       if (pc.signalingState !== 'stable') return;
       await pc.setLocalDescription(offer);
       if (rec.closed || this.destroyed) return;
@@ -688,7 +834,9 @@ export class VoiceClient {
         });
       }
     } catch (error) {
-      if (!rec.closed) console.warn('[voice] negotiation failed for peer', rec.id, error);
+      if (!rec.closed && !this.destroyed) {
+        console.warn('[voice] negotiation failed for peer', rec.id, error);
+      }
     } finally {
       rec.makingOffer = false;
     }
@@ -725,6 +873,7 @@ export class VoiceClient {
       gain.connect(ctx.destination);
       rec.remoteSource = source;
       rec.remoteGain = gain;
+      nudgeResume(ctx);
     } catch (error) {
       rec.attached = false;
       console.warn('[voice] could not attach remote audio', error);
@@ -768,22 +917,59 @@ export class VoiceClient {
       this.emitPeers();
     }
 
-    if (next === 'failed' && !rec.restartTimer && rec.restartCount < MAX_RESTARTS) {
-      const attempt = rec.restartCount;
-      rec.restartTimer = setTimeout(() => {
+    if (next === 'connected') {
+      this.clearConnectWatchdog(rec);
+      rec.restartCount = 0;
+      if (rec.restartTimer) {
+        clearTimeout(rec.restartTimer);
         rec.restartTimer = null;
-        if (rec.closed || this.destroyed) return;
-        if (rec.pc.connectionState === 'connected') return;
-        rec.restartCount = attempt + 1;
-        try {
-          rec.pc.restartIce();
-          rec.status = 'connecting';
-          this.emitPeers();
-        } catch {
-          // Keep the failed status if ICE restart is unavailable.
-        }
-      }, 1500);
+      }
+      return;
     }
+
+    if (next === 'failed') this.scheduleIceRestart(rec);
+  }
+
+  private armConnectWatchdog(rec: PeerRecord): void {
+    this.clearConnectWatchdog(rec);
+    rec.connectTimer = setTimeout(() => {
+      rec.connectTimer = null;
+      if (rec.closed || this.destroyed) return;
+      if (rec.status === 'connected' || rec.pc.connectionState === 'connected') return;
+      // ICE can sit in "checking" forever without firing a failed event when
+      // UDP is blocked. Treat that as a failure so the UI says so and ICE
+      // restarts instead of looking connected with no audio.
+      this.updatePeerStatus(rec, true);
+    }, CONNECT_WATCHDOG_MS);
+  }
+
+  private clearConnectWatchdog(rec: PeerRecord): void {
+    if (!rec.connectTimer) return;
+    clearTimeout(rec.connectTimer);
+    rec.connectTimer = null;
+  }
+
+  private scheduleIceRestart(rec: PeerRecord): void {
+    if (rec.closed || this.destroyed || rec.restartTimer || rec.restartCount >= MAX_RESTARTS) return;
+    const attempt = rec.restartCount;
+    rec.restartTimer = setTimeout(() => {
+      rec.restartTimer = null;
+      if (rec.closed || this.destroyed) return;
+      if (rec.pc.connectionState === 'connected') return;
+      rec.restartCount = attempt + 1;
+      try {
+        rec.pc.restartIce();
+        rec.status = 'connecting';
+        this.emitPeers();
+        this.armConnectWatchdog(rec);
+        // Browsers fire negotiationneeded after restartIce(); ask for a fresh
+        // offer explicitly too so a lost offer cannot leave us stuck in
+        // have-local-offer. The serialized queue avoids duplicate offers.
+        void this.negotiate(rec);
+      } catch {
+        // Keep the failed status if ICE restart is unavailable.
+      }
+    }, 1500);
   }
 
   private removePeer(peerId: string, silent = false): void {
@@ -800,6 +986,7 @@ export class VoiceClient {
       clearTimeout(rec.restartTimer);
       rec.restartTimer = null;
     }
+    this.clearConnectWatchdog(rec);
     rec.pc.onicecandidate = null;
     rec.pc.onnegotiationneeded = null;
     rec.pc.onconnectionstatechange = null;
@@ -935,6 +1122,7 @@ export class VoiceClient {
       this.cleanupPeer(rec);
     }
     this.peers.clear();
+    this.pendingSignals.clear();
 
     try {
       this.localSource?.disconnect();
@@ -1074,8 +1262,8 @@ export class VoiceClient {
 
   private readonly onInteraction = (): void => {
     const ctx = this.audioCtx;
-    if (ctx && ctx.state === 'suspended' && this.state === 'active') {
-      void ctx.resume().catch(() => undefined);
+    if (ctx && (ctx.state as string) !== 'running' && (ctx.state as string) !== 'closed' && this.state === 'active') {
+      nudgeResume(ctx);
     }
   };
 
@@ -1102,6 +1290,7 @@ export class VoiceClient {
     if (!this.interactionListenerAttached) {
       window.addEventListener('pointerdown', this.onInteraction, true);
       window.addEventListener('keydown', this.onInteraction, true);
+      window.addEventListener('click', this.onInteraction, true);
       this.interactionListenerAttached = true;
     }
   }
@@ -1115,6 +1304,7 @@ export class VoiceClient {
     if (this.interactionListenerAttached) {
       window.removeEventListener('pointerdown', this.onInteraction, true);
       window.removeEventListener('keydown', this.onInteraction, true);
+      window.removeEventListener('click', this.onInteraction, true);
       this.interactionListenerAttached = false;
     }
   }

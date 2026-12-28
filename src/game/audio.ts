@@ -30,6 +30,408 @@ const WHIZ_MIN_ALONG = 0.75;
 const VOICE_SLOT_COUNT = 128;
 const VEHICLE_AUDIO_INTERVAL = 1 / 18;
 
+// ---------------------------------------------------------------------------
+// Procedural battle music synthesis (no audio files)
+// ---------------------------------------------------------------------------
+
+interface BattleStemBuffers {
+  sampleRate: number;
+  length: number;
+  drums: AudioBuffer;
+  bass: AudioBuffer;
+  lead: AudioBuffer;
+}
+
+/** Battle groove tempo. Four bars loop as one seamless cycle. */
+const BATTLE_BPM = 124;
+const BATTLE_BARS = 4;
+const BATTLE_STEPS_PER_BAR = 16;
+const BATTLE_DRUMS_GAIN = 0.22;
+const BATTLE_DRUMS_URGENT = 0.28;
+const BATTLE_BASS_GAIN = 0.11;
+const BATTLE_BASS_URGENT = 0.135;
+const BATTLE_LEAD_GAIN = 0.0001;
+const BATTLE_LEAD_URGENT = 0.16;
+const BATTLE_FILTER_NORMAL_HZ = 6500;
+const BATTLE_FILTER_URGENT_HZ = 14000;
+/** D minor battle progression: Dm | Bb | F | C (bass roots D2, Bb1, F2, C2). */
+const BATTLE_BASS_ROOTS = [73.42, 58.27, 87.31, 65.41];
+const BATTLE_CHORDS: number[][] = [
+  [293.66, 349.23, 440.0, 523.25, 587.33],
+  [233.08, 293.66, 349.23, 440.0, 466.16],
+  [349.23, 440.0, 523.25, 587.33, 698.46],
+  [261.63, 329.63, 392.0, 440.0, 523.25],
+];
+const BATTLE_ARP_PATTERN = [0, 2, 4, 2, 1, 3, 4, 3, 0, 2, 4, 2, 3, 4, 2, 1];
+const BATTLE_BASS_PATTERN = [0, 0, 0, 12, 0, 0, 7, 0, 0, 0, 0, 12, 0, 7, 12, 7];
+
+/** Small deterministic PRNG so every match hears the same tight groove. */
+function createBattleRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** Keep at most two sample-rate stem sets cached (about 6 MB each at 48 kHz). */
+const BATTLE_STEM_CACHE_LIMIT = 2;
+/** Cached looping stems keyed by sample rate, shared across SoundSystem instances. */
+const battleStemCache = new Map<number, BattleStemBuffers>();
+/** Music stop fade time and smoothing constant. */
+const BATTLE_FADE_SECONDS = 0.15;
+const BATTLE_FADE_TAU = 0.03;
+const WAVE_TABLE_SIZE = 2048;
+const WAVE_TABLE_MASK = WAVE_TABLE_SIZE - 1;
+const NOISE_TABLE_SIZE = 32768;
+const NOISE_TABLE_MASK = NOISE_TABLE_SIZE - 1;
+const bassWaveCache = new Map<number, Float32Array>();
+const leadWaveCache = new Map<number, Float32Array>();
+
+/** Band-limited single-cycle waveform tables so note synthesis avoids per-sample sin() calls. */
+function buildWaveTable(freq: number, kind: 'bass' | 'lead'): Float32Array {
+  const cache = kind === 'bass' ? bassWaveCache : leadWaveCache;
+  const cached = cache.get(freq);
+  if (cached) return cached;
+  const table = new Float32Array(WAVE_TABLE_SIZE);
+  const harmonics = kind === 'bass' ? 6 : 5;
+  for (let k = 1; k <= harmonics; k++) {
+    const inv = (kind === 'bass' || (k & 1) ? 1 : 0.5) / k;
+    const phase = kind === 'lead' && (k & 1) === 0 ? 0.6 : 0;
+    const step = (2 * Math.PI * k) / WAVE_TABLE_SIZE;
+    for (let i = 0; i < WAVE_TABLE_SIZE; i++) table[i] += Math.sin(step * i + phase) * inv;
+  }
+  if (cache.size >= 64) cache.clear();
+  cache.set(freq, table);
+  return table;
+}
+
+/** Remove non-finite samples, optionally strip DC, and normalize all channels to one shared peak. */
+function finalizeStems(channels: Float32Array[], targetPeak: number, removeDc = false): void {
+  let peak = 0;
+  for (const data of channels) {
+    const n = data.length;
+    if (n <= 0) continue;
+    if (removeDc) {
+      let sum = 0;
+      for (let i = 0; i < n; i++) {
+        const v = data[i];
+        if (Number.isFinite(v)) sum += v;
+      }
+      const mean = sum / n;
+      for (let i = 0; i < n; i++) data[i] -= mean;
+    }
+    for (let i = 0; i < n; i++) {
+      const v = data[i];
+      if (!Number.isFinite(v)) {
+        data[i] = 0;
+        continue;
+      }
+      const a = v < 0 ? -v : v;
+      if (a > peak) peak = a;
+    }
+  }
+  const scale = peak > 1e-6 ? targetPeak / peak : 0;
+  for (const data of channels) {
+    for (let i = 0; i < data.length; i++) {
+      const v = data[i] * scale;
+      data[i] = Number.isFinite(v) ? v : 0;
+    }
+  }
+}
+
+/** Wrap an arbitrary start offset into [0, length). */
+function wrapIndex(index: number, length: number): number {
+  let i = index % length;
+  if (i < 0) i += length;
+  return i;
+}
+
+function writeKick(data: Float32Array, start: number, sr: number, amp: number, noise: Float32Array, noiseIdx: number): number {
+  const n = data.length;
+  const dur = Math.floor(sr * 0.3);
+  const clickSamples = Math.max(1, Math.floor(sr * 0.008));
+  const twoPiOverSr = (2 * Math.PI) / sr;
+  const freqDecay = Math.exp(-26 / sr);
+  const bodyDecay = Math.exp(-12.5 / sr);
+  const invTaper = 1 / Math.max(1, sr * 0.3);
+  let freqEnv = 1;
+  let bodyEnv = 1;
+  let phase = 0;
+  let idx = wrapIndex(start, n);
+  for (let i = 0; i < dur; i++) {
+    phase += (46 + 124 * freqEnv) * twoPiOverSr;
+    let v = Math.sin(phase) * bodyEnv * (1 - Math.min(1, i * invTaper)) * 0.92;
+    if (i < clickSamples) v += noise[(noiseIdx++) & NOISE_TABLE_MASK] * (1 - i / clickSamples) * 0.3;
+    data[idx] += v * amp;
+    if (++idx === n) idx = 0;
+    freqEnv *= freqDecay;
+    bodyEnv *= bodyDecay;
+  }
+  return noiseIdx;
+}
+
+function writeSnare(data: Float32Array, start: number, sr: number, amp: number, noise: Float32Array, noiseIdx: number): number {
+  const n = data.length;
+  const dur = Math.floor(sr * 0.2);
+  const twoPiOverSr = (2 * Math.PI) / sr;
+  const invTaper = 1 / Math.max(1, sr * 0.2);
+  const envDecay = Math.exp(-21 / sr);
+  const toneDecay = Math.exp(-32 / sr);
+  const freqDecay = Math.exp(-40 / sr);
+  let prev = 0;
+  let hp = 0;
+  let tonePhase = 0;
+  let env = 1;
+  let toneEnv = 1;
+  let freqEnv = 1;
+  let idx = wrapIndex(start, n);
+  for (let i = 0; i < dur; i++) {
+    const nz = noise[(noiseIdx++) & NOISE_TABLE_MASK];
+    hp = 0.72 * (hp + nz - prev);
+    prev = nz;
+    tonePhase += (170 + 45 * freqEnv) * twoPiOverSr;
+    const tone = Math.sin(tonePhase) * toneEnv * 0.5;
+    data[idx] += (hp * 0.72 + tone) * env * (1 - Math.min(1, i * invTaper)) * amp;
+    if (++idx === n) idx = 0;
+    env *= envDecay;
+    toneEnv *= toneDecay;
+    freqEnv *= freqDecay;
+  }
+  return noiseIdx;
+}
+
+function writeHat(data: Float32Array, start: number, sr: number, amp: number, decay: number, noise: Float32Array, noiseIdx: number): number {
+  const n = data.length;
+  const dur = Math.max(8, Math.min(Math.floor(sr * 0.95), Math.floor(sr * Math.max(0.05, decay * 6))));
+  const decayStep = Math.exp(-1 / Math.max(1, decay * sr));
+  let prev = 0;
+  let hp = 0;
+  let env = 1;
+  let idx = wrapIndex(start, n);
+  for (let i = 0; i < dur; i++) {
+    const nz = noise[(noiseIdx++) & NOISE_TABLE_MASK];
+    hp = 0.5 * (hp + nz - prev);
+    prev = nz;
+    data[idx] += hp * env * amp;
+    if (++idx === n) idx = 0;
+    env *= decayStep;
+  }
+  return noiseIdx;
+}
+
+function writeTom(data: Float32Array, start: number, sr: number, amp: number, freq: number): void {
+  const n = data.length;
+  const dur = Math.floor(sr * 0.25);
+  const twoPiOverSr = (2 * Math.PI) / sr;
+  const freqDecay = Math.exp(-18 / sr);
+  const ampDecay = Math.exp(-16 / sr);
+  let freqEnv = 1;
+  let env = 1;
+  let phase = 0;
+  let idx = wrapIndex(start, n);
+  for (let i = 0; i < dur; i++) {
+    phase += freq * (0.72 + 0.28 * freqEnv) * twoPiOverSr;
+    data[idx] += Math.sin(phase) * env * amp;
+    if (++idx === n) idx = 0;
+    freqEnv *= freqDecay;
+    env *= ampDecay;
+  }
+}
+
+/** Driving bass note: band-limited saw harmonics through a decaying two-pole lowpass. */
+function writeBassNote(data: Float32Array, start: number, durSamples: number, sr: number, freq: number, amp: number): void {
+  const n = data.length;
+  const table = buildWaveTable(freq, 'bass');
+  const posStep = (freq / sr) * WAVE_TABLE_SIZE;
+  const attackSamples = Math.max(1, Math.round(sr * 0.004));
+  const releaseSamples = Math.max(1, Math.round(sr * 0.015));
+  const decayStep = Math.exp(-12 / sr);
+  const filterDecayStep = Math.exp((-16 * 32) / sr);
+  let pos = 0;
+  let lp1 = 0;
+  let lp2 = 0;
+  let decayEnv = 1;
+  let filterEnv = 1;
+  let coeff = 0.25;
+  let idx = wrapIndex(start, n);
+  for (let i = 0; i < durSamples; i++) {
+    const i0 = pos | 0;
+    const frac = pos - i0;
+    const a = table[i0 & WAVE_TABLE_MASK];
+    const b = table[(i0 + 1) & WAVE_TABLE_MASK];
+    const raw = a + (b - a) * frac;
+    pos += posStep;
+    if (pos >= WAVE_TABLE_SIZE) pos -= WAVE_TABLE_SIZE;
+    if ((i & 31) === 0) {
+      const fc = 220 + 1500 * filterEnv;
+      coeff = 1 - Math.exp((-2 * Math.PI * fc) / sr);
+    }
+    lp1 += coeff * (raw - lp1);
+    lp2 += coeff * (lp1 - lp2);
+    const attack = i < attackSamples ? i / attackSamples : 1;
+    let release = (durSamples - i) / releaseSamples;
+    if (release > 1) release = 1;
+    data[idx] += lp2 * attack * release * (0.55 + 0.45 * decayEnv) * amp;
+    if (++idx === n) idx = 0;
+    decayEnv *= decayStep;
+    if ((i & 31) === 31) filterEnv *= filterDecayStep;
+  }
+}
+
+/** Aggressive synth ostinato note with ping-pong delay taps written into the stereo buffer. */
+function writeLeadNote(
+  left: Float32Array,
+  right: Float32Array,
+  start: number,
+  durSamples: number,
+  sr: number,
+  freq: number,
+  amp: number,
+  delaySamples: number,
+): void {
+  const n = left.length;
+  const table = buildWaveTable(freq, 'lead');
+  const posStep = (freq / sr) * WAVE_TABLE_SIZE;
+  const attackSamples = Math.max(1, Math.round(sr * 0.003));
+  const releaseSamples = Math.max(1, Math.round(sr * 0.012));
+  const decayStep = Math.exp(-11 / sr);
+  const filterDecayStep = Math.exp((-14 * 32) / sr);
+  let pos = 0;
+  let lp = 0;
+  let decayEnv = 1;
+  let filterEnv = 1;
+  let coeff = 0.4;
+  let iMain = wrapIndex(start, n);
+  let iTap1 = wrapIndex(start + delaySamples, n);
+  let iTap2 = wrapIndex(start + delaySamples * 2, n);
+  let iTap3 = wrapIndex(start + delaySamples * 3, n);
+  let iTap4 = wrapIndex(start + delaySamples * 4, n);
+  for (let i = 0; i < durSamples; i++) {
+    const i0 = pos | 0;
+    const frac = pos - i0;
+    const a = table[i0 & WAVE_TABLE_MASK];
+    const b = table[(i0 + 1) & WAVE_TABLE_MASK];
+    const raw = a + (b - a) * frac;
+    pos += posStep;
+    if (pos >= WAVE_TABLE_SIZE) pos -= WAVE_TABLE_SIZE;
+    if ((i & 31) === 0) {
+      const fc = 520 + 3200 * filterEnv;
+      coeff = 1 - Math.exp((-2 * Math.PI * fc) / sr);
+    }
+    lp += coeff * (raw - lp);
+    const attack = i < attackSamples ? i / attackSamples : 1;
+    let release = (durSamples - i) / releaseSamples;
+    if (release > 1) release = 1;
+    const s = lp * attack * release * (0.4 + 0.6 * decayEnv) * amp;
+    // Ping-pong echoes alternate right, left, right, left with equal energy per side.
+    left[iMain] += s * 0.72;
+    right[iMain] += s * 0.72;
+    right[iTap1] += s * 0.34;
+    left[iTap2] += s * 0.34;
+    right[iTap3] += s * 0.18;
+    left[iTap4] += s * 0.18;
+    if (++iMain === n) iMain = 0;
+    if (++iTap1 === n) iTap1 = 0;
+    if (++iTap2 === n) iTap2 = 0;
+    if (++iTap3 === n) iTap3 = 0;
+    if (++iTap4 === n) iTap4 = 0;
+    decayEnv *= decayStep;
+    if ((i & 31) === 31) filterEnv *= filterDecayStep;
+  }
+}
+
+function buildBattleStems(ctx: AudioContext, sr: number, length: number): BattleStemBuffers {
+  const stepSamples = length / (BATTLE_BARS * BATTLE_STEPS_PER_BAR);
+  const drumsBuf = ctx.createBuffer(1, length, sr);
+  const bassBuf = ctx.createBuffer(1, length, sr);
+  const leadBuf = ctx.createBuffer(2, length, sr);
+  const drums = drumsBuf.getChannelData(0);
+  const bass = bassBuf.getChannelData(0);
+  const leadL = leadBuf.getChannelData(0);
+  const leadR = leadBuf.getChannelData(1);
+  const rng = createBattleRng(0x51f15e);
+  const noise = new Float32Array(NOISE_TABLE_SIZE);
+  const noiseRng = createBattleRng(0xc0ffee);
+  for (let i = 0; i < NOISE_TABLE_SIZE; i++) noise[i] = noiseRng() * 2 - 1;
+  let noiseIdx = 0;
+  const at = (bar: number, step: number): number => Math.round((bar * BATTLE_STEPS_PER_BAR + step) * stepSamples);
+
+  // Drums: four-on-floor kick, backbeat snare, 16th hats, crash, tom fill.
+  for (let bar = 0; bar < BATTLE_BARS; bar++) {
+    if (bar === 0 || bar === 2) noiseIdx = writeHat(drums, at(bar, 0), sr, 0.36, 0.16, noise, noiseIdx);
+    for (let beat = 0; beat < 4; beat++) {
+      noiseIdx = writeKick(drums, at(bar, beat * 4), sr, beat === 0 ? 1 : 0.86, noise, noiseIdx);
+      for (let sub = 0; sub < 4; sub++) {
+        const s = beat * 4 + sub;
+        const accent = sub === 0 ? 0.19 : sub === 2 ? 0.15 : 0.085;
+        if (bar % 2 === 1 && s === 14) noiseIdx = writeHat(drums, at(bar, s), sr, 0.2, 0.055, noise, noiseIdx);
+        else noiseIdx = writeHat(drums, at(bar, s), sr, accent, 0.018 + (sub === 2 ? 0.01 : 0), noise, noiseIdx);
+      }
+    }
+    noiseIdx = writeSnare(drums, at(bar, 4), sr, 0.95, noise, noiseIdx);
+    noiseIdx = writeSnare(drums, at(bar, 12), sr, 1, noise, noiseIdx);
+    if (bar === BATTLE_BARS - 1) {
+      noiseIdx = writeKick(drums, at(bar, 14), sr, 0.72, noise, noiseIdx);
+      writeTom(drums, at(bar, 13), sr, 0.62, 196);
+      writeTom(drums, at(bar, 14), sr, 0.7, 156);
+      writeTom(drums, at(bar, 15), sr, 0.76, 118);
+    } else if (bar === 1) {
+      writeTom(drums, at(bar, 15), sr, 0.3, 150);
+    }
+  }
+  finalizeStems([drums], 0.82);
+
+  // Bass: 16th-note D minor riff with octave and fifth jumps.
+  for (let bar = 0; bar < BATTLE_BARS; bar++) {
+    const root = BATTLE_BASS_ROOTS[bar % BATTLE_BASS_ROOTS.length];
+    for (let s = 0; s < BATTLE_STEPS_PER_BAR; s++) {
+      const semi = BATTLE_BASS_PATTERN[s];
+      const freq = root * Math.pow(2, semi / 12);
+      const gate = Math.max(64, Math.round(stepSamples * (s % 4 === 0 ? 0.82 : 0.66)));
+      writeBassNote(bass, at(bar, s), gate, sr, freq, s % 4 === 0 ? 1 : 0.76);
+    }
+  }
+  finalizeStems([bass], 0.78, true);
+
+  // Lead: fast chord arpeggio with stereo delay, brought in by urgency.
+  for (let bar = 0; bar < BATTLE_BARS; bar++) {
+    const chord = BATTLE_CHORDS[bar % BATTLE_CHORDS.length];
+    for (let s = 0; s < BATTLE_STEPS_PER_BAR; s++) {
+      const tone = chord[BATTLE_ARP_PATTERN[s] % chord.length];
+      const gate = Math.max(64, Math.round(stepSamples * 0.62));
+      const accent = (s % 4 === 0 ? 1 : s % 2 === 0 ? 0.82 : 0.7) * (0.92 + rng() * 0.12);
+      writeLeadNote(leadL, leadR, at(bar, s), gate, sr, tone, accent, Math.round(stepSamples * 3));
+    }
+  }
+  // One shared peak across both channels keeps the stereo image balanced.
+  finalizeStems([leadL, leadR], 0.72);
+
+  return { sampleRate: sr, length, drums: drumsBuf, bass: bassBuf, lead: leadBuf };
+}
+
+/** Build or reuse the looping battle stems for this sample rate (bounded module-level cache). */
+function getBattleStems(ctx: AudioContext): BattleStemBuffers {
+  const rawSr = ctx.sampleRate;
+  const sr = clampNumber(Number.isFinite(rawSr) ? rawSr : 48000, 8000, 96000, 48000);
+  const expectedLength = Math.max(1, Math.round((sr * BATTLE_BARS * 4 * 60) / BATTLE_BPM));
+  const cached = battleStemCache.get(sr);
+  if (cached && cached.sampleRate === sr && cached.length === expectedLength) {
+    // Refresh insertion order so the least recently used sample rate is evicted first.
+    battleStemCache.delete(sr);
+    battleStemCache.set(sr, cached);
+    return cached;
+  }
+  const built = buildBattleStems(ctx, sr, expectedLength);
+  battleStemCache.set(sr, built);
+  while (battleStemCache.size > BATTLE_STEM_CACHE_LIMIT) {
+    const oldest = battleStemCache.keys().next();
+    if (oldest.done) break;
+    battleStemCache.delete(oldest.value);
+  }
+  return built;
+}
+
 function clampNumber(v: number, lo: number, hi: number, fallback = lo): number {
   if (!Number.isFinite(v)) return fallback;
   return v < lo ? lo : v > hi ? hi : v;
@@ -80,7 +482,15 @@ export class SoundSystem {
   private unlockListeners: { target: EventTarget; type: string; fn: EventListener; capture: boolean }[] = [];
   private visibilityHandler: (() => void) | null = null;
   private focusHandler: (() => void) | null = null;
-  private musicNodes: { stop: () => void; filter?: BiquadFilterNode; pulseGain?: GainNode } | null = null;
+  private musicNodes: {
+    stop: (immediate?: boolean) => void;
+    filter?: BiquadFilterNode;
+    pulseGain?: GainNode;
+    battleFilter?: BiquadFilterNode;
+    drumsGain?: GainNode;
+    bassGain?: GainNode;
+    leadGain?: GainNode;
+  } | null = null;
   private urgent = false;
   private engine: { osc1: OscillatorNode; osc2: OscillatorNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
   private vehicleAudioAt = -Infinity;
@@ -1202,13 +1612,21 @@ export class SoundSystem {
     const out = this.musicBus;
     if (!ctx || !out || this.musicOn || ctx.state === 'closed') return;
     this.musicOn = true;
+    const startedOscs: OscillatorNode[] = [];
+    const startedSources: AudioBufferSourceNode[] = [];
+    const createdNodes: AudioNode[] = [];
     try {
+      // Build (or reuse) the battle stems before taking the start time so the pad
+      // oscillators, stem sources and fade-ins all begin at the same instant.
+      const stems = getBattleStems(ctx);
       const rawT = ctx.currentTime;
       const t = Number.isFinite(rawT) ? Math.max(0, rawT) : 0;
       const padGain = ctx.createGain();
+      createdNodes.push(padGain);
       padGain.gain.value = 0.0001;
       padGain.gain.setTargetAtTime(0.055, t, 2.5);
       const filter = ctx.createBiquadFilter();
+      createdNodes.push(filter);
       filter.type = 'lowpass';
       filter.frequency.value = 380;
       filter.Q.value = 1.2;
@@ -1225,39 +1643,50 @@ export class SoundSystem {
       const oscs: OscillatorNode[] = [];
       for (const spec of freqs) {
         const o = ctx.createOscillator();
+        createdNodes.push(o);
         o.type = spec.type;
         o.frequency.value = spec.f;
         o.detune.value = spec.det;
         const g = ctx.createGain();
+        createdNodes.push(g);
         g.gain.value = spec.g;
         o.connect(g);
         g.connect(padGain);
         o.start(t);
         oscs.push(o);
+        startedOscs.push(o);
       }
       // Slow filter sweep.
       const lfo = ctx.createOscillator();
+      createdNodes.push(lfo);
       lfo.frequency.value = 0.055;
       const lfoGain = ctx.createGain();
+      createdNodes.push(lfoGain);
       lfoGain.gain.value = 130;
       lfo.connect(lfoGain);
       lfoGain.connect(filter.frequency);
       lfo.start(t);
       oscs.push(lfo);
+      startedOscs.push(lfo);
 
       // Urgent pulse layer (silent until activated).
       const pulse = ctx.createOscillator();
+      createdNodes.push(pulse);
       pulse.type = 'sawtooth';
       pulse.frequency.value = 36.71;
       const pulseFilter = ctx.createBiquadFilter();
+      createdNodes.push(pulseFilter);
       pulseFilter.type = 'lowpass';
       pulseFilter.frequency.value = 180;
       const pulseGain = ctx.createGain();
+      createdNodes.push(pulseGain);
       pulseGain.gain.value = 0.0001;
       const pulseLfo = ctx.createOscillator();
+      createdNodes.push(pulseLfo);
       pulseLfo.type = 'sine';
       pulseLfo.frequency.value = 3.2;
       const pulseLfoGain = ctx.createGain();
+      createdNodes.push(pulseLfoGain);
       pulseLfoGain.gain.value = 0.035;
       pulseLfo.connect(pulseLfoGain);
       pulseLfoGain.connect(pulseGain.gain);
@@ -1267,13 +1696,120 @@ export class SoundSystem {
       pulse.start(t);
       pulseLfo.start(t);
       oscs.push(pulse, pulseLfo);
+      startedOscs.push(pulse, pulseLfo);
 
-      this.musicNodes = { filter, pulseGain, stop: () => oscs.forEach((o) => { try { o.stop(); } catch { /* noop */ } }) };
+      // Battle groove: looping drums, bass and (urgency) lead stems.
+      const loopEnd = stems.length / stems.sampleRate;
+      const drumsSrc = ctx.createBufferSource();
+      createdNodes.push(drumsSrc);
+      drumsSrc.buffer = stems.drums;
+      drumsSrc.loop = true;
+      drumsSrc.loopStart = 0;
+      drumsSrc.loopEnd = loopEnd;
+      const bassSrc = ctx.createBufferSource();
+      createdNodes.push(bassSrc);
+      bassSrc.buffer = stems.bass;
+      bassSrc.loop = true;
+      bassSrc.loopStart = 0;
+      bassSrc.loopEnd = loopEnd;
+      const leadSrc = ctx.createBufferSource();
+      createdNodes.push(leadSrc);
+      leadSrc.buffer = stems.lead;
+      leadSrc.loop = true;
+      leadSrc.loopStart = 0;
+      leadSrc.loopEnd = loopEnd;
+
+      const battleFilter = ctx.createBiquadFilter();
+      createdNodes.push(battleFilter);
+      battleFilter.type = 'lowpass';
+      battleFilter.frequency.value = this.urgent ? BATTLE_FILTER_URGENT_HZ : BATTLE_FILTER_NORMAL_HZ;
+      battleFilter.Q.value = 0.7;
+      const drumsGain = ctx.createGain();
+      createdNodes.push(drumsGain);
+      drumsGain.gain.value = 0.0001;
+      const bassGain = ctx.createGain();
+      createdNodes.push(bassGain);
+      bassGain.gain.value = 0.0001;
+      const leadGain = ctx.createGain();
+      createdNodes.push(leadGain);
+      leadGain.gain.value = 0.0001;
+
+      drumsSrc.connect(drumsGain);
+      bassSrc.connect(bassGain);
+      drumsGain.connect(battleFilter);
+      bassGain.connect(battleFilter);
+      battleFilter.connect(out);
+      leadSrc.connect(leadGain);
+      leadGain.connect(out);
+
+      drumsSrc.start(t);
+      bassSrc.start(t);
+      leadSrc.start(t);
+      const sources = [drumsSrc, bassSrc, leadSrc];
+      startedSources.push(drumsSrc, bassSrc, leadSrc);
+
+      drumsGain.gain.setTargetAtTime(this.urgent ? BATTLE_DRUMS_URGENT : BATTLE_DRUMS_GAIN, t, 0.35);
+      bassGain.gain.setTargetAtTime(this.urgent ? BATTLE_BASS_URGENT : BATTLE_BASS_GAIN, t, 0.35);
+      leadGain.gain.setTargetAtTime(this.urgent ? BATTLE_LEAD_URGENT : BATTLE_LEAD_GAIN, t, this.urgent ? 0.4 : 0.9);
+
+      const fadeParams: AudioParam[] = [padGain.gain, pulseGain.gain, pulseLfoGain.gain, drumsGain.gain, bassGain.gain, leadGain.gain];
+      const disconnectAll = () => {
+        for (const node of createdNodes) {
+          try { node.disconnect(); } catch { /* noop */ }
+        }
+      };
+      const stopAllNow = () => {
+        for (const o of oscs) { try { o.stop(); } catch { /* noop */ } }
+        for (const src of sources) { try { src.stop(); } catch { /* noop */ } }
+        disconnectAll();
+      };
+      const stop = (immediate = false) => {
+        if (immediate) {
+          stopAllNow();
+          return;
+        }
+        try {
+          const rawNow = ctx.currentTime;
+          const now = Number.isFinite(rawNow) ? Math.max(0, rawNow) : 0;
+          for (const param of fadeParams) {
+            try {
+              param.cancelScheduledValues(now);
+              param.setTargetAtTime(0.0001, now, BATTLE_FADE_TAU);
+            } catch { /* noop */ }
+          }
+          const end = now + BATTLE_FADE_SECONDS;
+          for (const o of oscs) { try { o.stop(end); } catch { /* noop */ } }
+          for (const src of sources) { try { src.stop(end); } catch { /* noop */ } }
+        } catch {
+          stopAllNow();
+          return;
+        }
+        // Detach this faded-out node set after the fade. A restarted track uses fresh nodes.
+        const timer = globalThis.setTimeout(() => {
+          disconnectAll();
+        }, (BATTLE_FADE_SECONDS + 0.08) * 1000);
+        const maybeTimer = timer as unknown as { unref?: () => void };
+        if (maybeTimer && typeof maybeTimer.unref === 'function') maybeTimer.unref();
+      };
+
+      this.musicNodes = {
+        filter,
+        pulseGain,
+        battleFilter,
+        drumsGain,
+        bassGain,
+        leadGain,
+        stop,
+      };
       if (this.urgent) {
         filter.frequency.setTargetAtTime(720, t, 0.4);
         pulseGain.gain.setTargetAtTime(0.055, t, 0.4);
       }
     } catch {
+      // Stop anything already started and detach created nodes so a failed start leaves no stuck audio.
+      for (const o of startedOscs) { try { o.stop(); } catch { /* noop */ } }
+      for (const src of startedSources) { try { src.stop(); } catch { /* noop */ } }
+      for (const node of createdNodes) { try { node.disconnect(); } catch { /* noop */ } }
       this.musicOn = false;
       this.musicNodes = null;
     }
@@ -1285,25 +1821,29 @@ export class SoundSystem {
     const ctx = this.ctx;
     const m = this.musicNodes;
     if (!ctx || !m) return;
-    const t = ctx.currentTime;
-    if (m.filter) m.filter.frequency.setTargetAtTime(urgent ? 720 : 380, t, 1.2);
-    if (m.pulseGain) m.pulseGain.gain.setTargetAtTime(urgent ? 0.055 : 0.0001, t, 1.5);
+    const rawT = ctx.currentTime;
+    const t = Number.isFinite(rawT) ? Math.max(0, rawT) : 0;
+    try {
+      if (m.filter) m.filter.frequency.setTargetAtTime(urgent ? 720 : 380, t, 1.2);
+      if (m.pulseGain) m.pulseGain.gain.setTargetAtTime(urgent ? 0.055 : 0.0001, t, 1.5);
+      if (m.battleFilter) {
+        m.battleFilter.frequency.setTargetAtTime(urgent ? BATTLE_FILTER_URGENT_HZ : BATTLE_FILTER_NORMAL_HZ, t, 0.8);
+      }
+      if (m.drumsGain) m.drumsGain.gain.setTargetAtTime(urgent ? BATTLE_DRUMS_URGENT : BATTLE_DRUMS_GAIN, t, 0.5);
+      if (m.bassGain) m.bassGain.gain.setTargetAtTime(urgent ? BATTLE_BASS_URGENT : BATTLE_BASS_GAIN, t, 0.5);
+      if (m.leadGain) m.leadGain.gain.setTargetAtTime(urgent ? BATTLE_LEAD_URGENT : BATTLE_LEAD_GAIN, t, urgent ? 0.45 : 0.8);
+    } catch {
+      // Ignore automation failures on a closing context.
+    }
   }
 
-  stopMusic(): void {
-    const ctx = this.ctx;
+  stopMusic(immediate = false): void {
     const m = this.musicNodes;
     this.musicNodes = null;
     this.musicOn = false;
     if (!m) return;
     try {
-      m.stop();
-    } catch {
-      // Ignore.
-    }
-    try {
-      m.filter?.disconnect();
-      void ctx;
+      m.stop(immediate);
     } catch {
       // Ignore.
     }
@@ -1313,7 +1853,7 @@ export class SoundSystem {
     this.disposed = true;
     this.detachUnlockListeners();
     this.vehicleStop();
-    this.stopMusic();
+    this.stopMusic(true);
     const ctx = this.ctx;
     try {
       for (const chain of this.spatialChains) {

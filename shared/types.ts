@@ -22,7 +22,7 @@ export type PowerupId = 'overshield' | 'grenades';
 export type GrenadeId = 'frag' | 'plasma';
 export type BotDifficulty = 'recruit' | 'normal' | 'heroic' | 'legendary';
 export type MapTheme = 'canyon' | 'citadel' | 'frost' | 'forge' | 'desert' | 'harbor';
-export type VehicleKind = 'raider' | 'skybike' | 'tank' | 'gunship';
+export type VehicleKind = 'raider' | 'skybike' | 'goliath' | 'prowler' | 'tank' | 'gunship';
 export type OperatorClass = 'assault' | 'recon' | 'heavy' | 'breacher';
 export type Quality = 'low' | 'medium' | 'high';
 
@@ -388,8 +388,6 @@ export interface VehicleSnapshot {
   /** Nose pitch in radians (positive is nose up) from ramps or flight. */
   pitch: number;
   yaw: number;
-  /** Independent turret world yaw for armoured vehicles (tank). */
-  turretYaw?: number;
   /** Yaw rate in rad/s for smooth client extrapolation between snapshots. */
   yawVel: number;
   vx: number;
@@ -404,6 +402,10 @@ export interface VehicleSnapshot {
   destroyedAt: number | null;
   /** Enemy player id currently auto-locked by a Skybike's or Gunship's seeking missiles. */
   lockTargetId?: string | null;
+  /** Parked turret aim yaw offset from hull forward in radians (optional; old servers omit it). */
+  turretYaw?: number;
+  /** Barrel elevation in radians, positive up (optional; old servers omit it). */
+  turretPitch?: number;
 }
 
 export interface BubbleSnapshot {

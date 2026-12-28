@@ -900,6 +900,272 @@ const IRON_HARBOR: MapDef = {
   ],
 };
 
+// ===========================================================================
+// CINDER REACH — volcanic foundry arena, 92 m half-size (184 m across)
+// ===========================================================================
+const CINDER_COLLIDERS: MapCollider[] = [
+  // Central forge core: four furnace towers frame the open cross lanes.
+  box('forge-nw', -13, -13, 9, 6.2, 9, 'tower'),
+  box('forge-ne', 13, -13, 9, 6.2, 9, 'tower'),
+  box('forge-sw', -13, 13, 9, 6.2, 9, 'tower'),
+  box('forge-se', 13, 13, 9, 6.2, 9, 'tower'),
+
+  // Twin smelter tunnels (east-west) on the south and north sides, roofed for decks above.
+  elevatedBox('smelter-roof-s', 0, -38, 44, 15, 4.8, 0.6, 'tunnel'),
+  elevatedBox('smelter-roof-n', 0, 38, 44, 15, 4.8, 0.6, 'tunnel'),
+  ...symmetricColliders([
+    ['smelter-wall-out', 0, -44, 44, 4.6, 3, 'tunnel'],
+    ['smelter-wall-in', 0, -32, 44, 4.6, 3, 'tunnel'],
+  ]),
+  ...symmetricElevated([
+    ['smelter-roof-crate', 8, -38, 3, 2, 6.2, 1.4, 'crate'],
+  ]),
+
+  // Raised slag decks on the alpha-left / bravo-right diagonal.
+  ...symmetricElevated([
+    ['slag-deck', -50, -24, 14, 10, 4.8, 0.6, 'platform'],
+    ['slag-deck-cover', -48, -26, 3, 2, 6.3, 1.5, 'crate'],
+  ]),
+  ...symmetricColliders([
+    ['slag-pillar-a', -55.5, -27.5, 1.2, 4.2, 1.2, 'metal'],
+    ['slag-pillar-b', -44.5, -27.5, 1.2, 4.2, 1.2, 'metal'],
+    ['slag-pillar-c', -55.5, -20.5, 1.2, 4.2, 1.2, 'metal'],
+    ['slag-pillar-d', -44.5, -20.5, 1.2, 4.2, 1.2, 'metal'],
+  ]),
+
+  // Foundry blocks, slag rocks, crates and cover.
+  ...symmetricColliders([
+    ['furnace-a', -33, -22, 8, 5.4, 8, 'building'],
+    ['furnace-b', 34, -54, 8, 5.8, 8, 'building'],
+    ['flank-block', -58, -8, 8, 5.5, 10, 'building'],
+    ['slag-rock-a', -74, -58, 10, 5.2, 8, 'rock'],
+    ['slag-rock-b', -30, -68, 7, 4.4, 6, 'rock'],
+    ['slag-rock-c', -66, 56, 8, 4.4, 8, 'rock'],
+    ['crate-a', -38, -58, 8, 3.2, 4, 'crate'],
+    ['crate-b', -12, -58, 4, 3.2, 8, 'crate'],
+    ['forge-cover', -10, -27, 6, 3.0, 2.4, 'cover'],
+    ['forge-cover-2', -66, 12, 6, 3.0, 5, 'cover'],
+  ]),
+];
+
+const CINDER_RAMPS: MapRampDef[] = symmetricRamps([
+  // Smelter roof ramps climb from the alpha approach; mirrored on the north roof.
+  ['ramp-smelter', 0, -51.5, 4, 12, 4.8, '+z', 'stone'],
+  // Slag deck ramps climb from the outer flanks.
+  ['ramp-slag', -63, -24, 4, 12, 4.8, '+x', 'stone'],
+]);
+
+const CINDER_REACH: MapDef = {
+  id: 'cinder_reach',
+  name: 'Cinder Reach',
+  tagline: 'Volcanic foundry · Smelter tunnels · Slag decks',
+  description: 'A working volcanic foundry cut into a canyon. Twin smelter tunnels carry vehicles under the south and north roofs, while ramps climb to slag decks and roof catwalks above the forge core.',
+  theme: 'canyon',
+  halfSize: 92,
+  palette: {
+    skyTop: '#160a08',
+    skyHorizon: '#d9542b',
+    fog: '#3a2320',
+    ground: '#3d302c',
+    groundAlt: '#5a4438',
+    accent: '#ffb347',
+    sun: '#ffd6a6',
+  },
+  colliders: CINDER_COLLIDERS,
+  ramps: CINDER_RAMPS,
+  spawns: symmetricSpawns(-70, [
+    [0, -3], [-5, -2.5], [5, -2.5], [-3.5, 0], [3.5, 0], [0, 2], [-8, 0], [8, 0],
+  ]),
+  weaponPads: symmetricPads([
+    ['sniper', -84, -38],
+    ['rocket', -30, -14],
+    ['shotgun', -74, 10],
+    ['voidblade', -16, 50],
+    ['overshield', -84, -76],
+    ['bubble', -26, 40],
+    ['pulse', -44, 2],
+  ]),
+  vehicles: [
+    { id: 'raider-a', x: -62, z: -62, yaw: Math.PI },
+    { id: 'raider-b', x: 62, z: 62, yaw: 0 },
+    { id: 'raider-c', x: -72, z: 38, yaw: -Math.PI / 2 },
+    { id: 'raider-d', x: 72, z: -38, yaw: Math.PI / 2 },
+    { id: 'goliath-w', x: -78, z: 0, yaw: -Math.PI / 2, kind: 'goliath' },
+    { id: 'goliath-e', x: 78, z: 0, yaw: Math.PI / 2, kind: 'goliath' },
+    { id: 'prowler-w', x: -84, z: -14, yaw: Math.PI, kind: 'prowler' },
+    { id: 'prowler-e', x: 84, z: 14, yaw: 0, kind: 'prowler' },
+    { id: 'skybike-w', x: -50, z: 40, yaw: 0, kind: 'skybike' },
+    { id: 'skybike-e', x: 50, z: -40, yaw: Math.PI, kind: 'skybike' },
+  ],
+  hillPoints: [
+    [0, 0, 0],
+    [-30, 0, 0],
+    [30, 0, 0],
+    [0, 0, -24],
+    [0, 0, 24],
+  ],
+  bases: { alpha: { x: 0, z: -78 }, bravo: { x: 0, z: 78 } },
+  ballSpawn: [0, 0, 0],
+  nav: [
+    // South and north spawn lanes
+    [0, -86], [0, -78], [-10, -78], [10, -78], [-14, -70], [0, -70], [14, -70],
+    [0, 86], [0, 78], [-10, 78], [10, 78], [-14, 70], [0, 70], [14, 70],
+    // South approach and smelter tunnel corridor (under the roof)
+    [-22, -62], [22, -62], [0, -64], [-6, -52], [6, -52], [-6, -48], [6, -48],
+    [-28, -38], [-16, -38], [-8, -38], [0, -38], [8, -38], [16, -38], [28, -38],
+    [-40, -46], [40, -46], [-52, -38], [52, -38], [-70, -38], [70, -38],
+    // North approach and smelter tunnel corridor (under the roof)
+    [22, 62], [-22, 62], [0, 64], [-6, 52], [6, 52], [-6, 48], [6, 48],
+    [28, 38], [16, 38], [8, 38], [0, 38], [-8, 38], [-16, 38], [-28, 38],
+    [40, 46], [-40, 46], [52, 38], [-52, 38], [70, 38], [-70, 38],
+    // Central cross lanes around the forge core
+    [0, -28], [0, -20], [0, -10], [0, 10], [0, 20], [0, 28],
+    [-26, 0], [-36, 0], [-44, 0], [-70, 0], [-80, 0],
+    [26, 0], [36, 0], [44, 0], [70, 0], [80, 0],
+    [-24, -24], [24, -24], [-24, 24], [24, 24],
+    // Flanks, decks and outer lanes
+    [-34, -34], [34, -34], [-34, 34], [34, 34],
+    [-50, -24], [50, 24], [-64, -40], [64, 40], [-64, 40], [64, -40],
+    [-60, -32], [60, 32], [-60, 32], [60, -32],
+  ],
+};
+
+// ===========================================================================
+// HARBOR ZERO — night container port, 88 m half-size (176 m across)
+// ===========================================================================
+const HARBOR_ZERO_COLLIDERS: MapCollider[] = [
+  // Central customs plaza: four blocks frame the open cross lanes.
+  box('customs-nw', -14, -14, 9, 7, 9, 'building'),
+  box('customs-ne', 14, -14, 9, 7, 9, 'building'),
+  box('customs-sw', -14, 14, 9, 7, 9, 'building'),
+  box('customs-se', 14, 14, 9, 7, 9, 'building'),
+
+  // Twin canal tunnels (north-south) under transit roofs on the west and east flanks.
+  elevatedBox('canal-roof-w', -44, 0, 15, 36, 4.8, 0.6, 'tunnel'),
+  elevatedBox('canal-roof-e', 44, 0, 15, 36, 4.8, 0.6, 'tunnel'),
+  ...symmetricColliders([
+    ['canal-wall-out', -50, 0, 3, 4.6, 36, 'tunnel'],
+    ['canal-wall-in', -38, 0, 3, 4.6, 36, 'tunnel'],
+  ]),
+  ...symmetricElevated([
+    ['canal-roof-cover-a', -44, 8, 4, 2, 6.4, 1.6, 'cover'],
+    ['canal-roof-cover-b', -44, -8, 4, 2, 6.4, 1.6, 'cover'],
+  ]),
+
+  // Raised crane decks on the alpha-left / bravo-right diagonal.
+  ...symmetricElevated([
+    ['crane-deck', -26, -50, 14, 10, 4.8, 0.6, 'platform'],
+    ['crane-deck-cover', -23, -52, 3, 2, 6.3, 1.5, 'cover'],
+  ]),
+  ...symmetricColliders([
+    ['crane-pillar-a', -31.5, -53.5, 1.2, 4.2, 1.2, 'metal'],
+    ['crane-pillar-b', -20.5, -53.5, 1.2, 4.2, 1.2, 'metal'],
+    ['crane-pillar-c', -31.5, -46.5, 1.2, 4.2, 1.2, 'metal'],
+    ['crane-pillar-d', -20.5, -46.5, 1.2, 4.2, 1.2, 'metal'],
+  ]),
+
+  // Container yards, dock blocks, crates and cover.
+  ...symmetricColliders([
+    ['yard-block-a', -22, -30, 10, 6.5, 8, 'building'],
+    ['block-b', 26, -36, 8, 7, 12, 'building'],
+    ['container-a', -58, -34, 12, 3.4, 5, 'crate'],
+    ['container-b', -64, 46, 8, 3.4, 8, 'crate'],
+    ['container-c', -62, 12, 4, 3.4, 10, 'crate'],
+    ['tower-c', -68, 32, 8, 9, 8, 'tower'],
+    ['plaza-cover', -27, 14, 3, 3.0, 5, 'cover'],
+    ['plaza-cover-2', -6, 30, 6, 3.0, 2.4, 'cover'],
+    ['base-cover', -9, -58, 6, 3.0, 2.4, 'cover'],
+    ['dock-crate', 50, -58, 6, 3.2, 8, 'crate'],
+  ]),
+];
+
+const HARBOR_ZERO_RAMPS: MapRampDef[] = symmetricRamps([
+  // Canal roof ramps climb from the outer flanks.
+  ['ramp-canal', -57.5, 0, 4, 12, 4.8, '+x', 'concrete'],
+  // Crane deck ramps climb from the outer side.
+  ['ramp-crane', -39, -50, 4, 12, 4.8, '+x', 'concrete'],
+]);
+
+const HARBOR_ZERO: MapDef = {
+  id: 'harbor_zero',
+  name: 'Harbor Zero',
+  tagline: 'Night docks · Canal tunnels · Crane decks',
+  description: 'A rain-slick container port lit by cold floodlights. Twin canal tunnels run under the east and west roofs, while container yards, crane decks and ramps surround the central customs plaza.',
+  theme: 'citadel',
+  halfSize: 88,
+  palette: {
+    skyTop: '#04121a',
+    skyHorizon: '#1b6a7a',
+    fog: '#0d1c24',
+    ground: '#1b2730',
+    groundAlt: '#2b3a44',
+    accent: '#4fe3d0',
+    sun: '#cdefff',
+  },
+  colliders: HARBOR_ZERO_COLLIDERS,
+  ramps: HARBOR_ZERO_RAMPS,
+  spawns: symmetricSpawns(-68, [
+    [-56, 0], [-40, 0], [-24, 0], [-8, 0], [8, 0], [24, 0], [40, 0], [56, 0],
+  ]),
+  weaponPads: symmetricPads([
+    ['sniper', -76, -48],
+    ['rocket', -34, -14],
+    ['shotgun', -58, 56],
+    ['voidblade', -8, 48],
+    ['overshield', -70, -70],
+    ['bubble', -52, 32],
+    ['pulse', -26, 54],
+  ]),
+  vehicles: [
+    { id: 'raider-a', x: -64, z: -64, yaw: Math.PI },
+    { id: 'raider-b', x: 64, z: 64, yaw: 0 },
+    { id: 'raider-c', x: -58, z: 64, yaw: 0 },
+    { id: 'raider-d', x: 58, z: -64, yaw: Math.PI },
+    { id: 'goliath-w', x: -70, z: 20, yaw: -Math.PI / 2, kind: 'goliath' },
+    { id: 'goliath-e', x: 70, z: -20, yaw: Math.PI / 2, kind: 'goliath' },
+    { id: 'prowler-w', x: -72, z: -40, yaw: -Math.PI / 2, kind: 'prowler' },
+    { id: 'prowler-e', x: 72, z: 40, yaw: Math.PI / 2, kind: 'prowler' },
+    { id: 'skybike-w', x: -70, z: 0, yaw: -Math.PI / 2, kind: 'skybike' },
+    { id: 'skybike-e', x: 70, z: 0, yaw: Math.PI / 2, kind: 'skybike' },
+  ],
+  hillPoints: [
+    [0, 0, 0],
+    [-30, 0, 0],
+    [30, 0, 0],
+    [0, 0, -34],
+    [0, 0, 34],
+  ],
+  bases: { alpha: { x: 0, z: -75 }, bravo: { x: 0, z: 75 } },
+  ballSpawn: [0, 0, 0],
+  nav: [
+    // South and north spawn lanes
+    [0, -82], [0, -75], [-10, -75], [10, -75], [-14, -67], [0, -67], [14, -67], [0, -62],
+    [-24, -66], [24, -66], [-30, -58], [30, -58], [-40, -58], [40, -58],
+    [0, 82], [0, 75], [-10, 75], [10, 75], [-14, 67], [0, 67], [14, 67], [0, 62],
+    [-24, 66], [24, 66], [-30, 58], [30, 58], [-40, 58], [40, 58],
+    // South and north inner yards
+    [0, -54], [-18, -54], [18, -54], [0, -46], [-10, -46], [10, -46],
+    [0, -38], [-16, -38], [16, -38], [-10, -38], [10, -38],
+    [0, -30], [-10, -24], [10, -24],
+    [0, 54], [-18, 54], [18, 54], [0, 46], [-10, 46], [10, 46],
+    [0, 38], [-16, 38], [16, 38], [-10, 38], [10, 38],
+    [0, 30], [-10, 24], [10, 24],
+    // Customs plaza avenue and cross lanes
+    [0, -20], [0, -10], [0, 0], [0, 10], [0, 20],
+    [-26, 0], [-34, 0], [-44, 0], [-44, -12], [-44, 12], [-44, -24], [-44, 24],
+    [26, 0], [34, 0], [44, 0], [44, -12], [44, 12], [44, -24], [44, 24],
+    [-34, -12], [-34, 12], [34, -12], [34, 12],
+    // West canal and crane deck area
+    [-56, -12], [-56, 12], [-56, -24], [-56, 24],
+    [-70, 0], [-70, -12], [-70, 12], [-70, -24], [-70, 24], [-70, -36],
+    [-44, -44], [-26, -38], [-26, -50], [-58, -42], [-58, 42], [-72, 42],
+    // East canal and dock area
+    [56, -12], [56, 12], [56, -24], [56, 24],
+    [70, 0], [70, -12], [70, 12], [70, -24], [70, 24],
+    [44, -44], [26, 50], [58, -42], [58, 42], [72, -42],
+  ],
+};
+
 export const BUILTIN_MAPS: MapDef[] = [
   UMBRA_BASIN,
   CITADEL_NINE,
@@ -907,4 +1173,6 @@ export const BUILTIN_MAPS: MapDef[] = [
   UMBRA_DEPTHS,
   KESTREL_AIRFIELD,
   IRON_HARBOR,
+  CINDER_REACH,
+  HARBOR_ZERO,
 ];

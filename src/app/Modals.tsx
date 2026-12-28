@@ -371,13 +371,13 @@ export function SettingsModal({
               checked={settings.voiceEnabled}
               onChange={(v) => set('voiceEnabled', v)}
               label="Voice Chat Enabled"
-              hint="Allows the voice panel to use your microphone in lobbies and matches."
+              hint="Voice is opt-in. Turn it on, then click ENABLE VOICE in the lobby or the mic button in a match and allow microphone permission."
             />
             <Toggle
               checked={settings.pushToTalk}
               onChange={(v) => set('pushToTalk', v)}
               label="Push-to-Talk"
-              hint="Hold V to transmit. When off, voice chat uses open mic."
+              hint="Hold V to transmit while Push-to-Talk is on. When off, voice chat uses an open mic."
             />
             <RangeField
               label="Microphone Gain"
@@ -389,6 +389,9 @@ export function SettingsModal({
               onChange={(v) => set('micGain', v)}
             />
           </div>
+          <p className="settings-note">
+            Voice needs HTTPS or localhost and microphone permission. Click ENABLE VOICE in the lobby or the mic button in a match to start it. If the game is open inside another page and mic access is blocked, open it in its own browser tab. M mutes game audio, not your microphone.
+          </p>
         </section>
 
         <section className="settings-section">
@@ -463,36 +466,42 @@ export function SettingsModal({
 // ---------- How to play ----------
 
 const CONTROLS: [string, string][] = [
-  ['W A S D', 'Move (hold forward to tactical sprint) · drive tank hull'],
-  ['MOUSE', 'Aim · aim tank 120mm turret · steer Raider/Skybike/Gunship'],
-  ['LEFT CLICK', 'Fire weapon · 120mm cannon · 30mm chain gun & seeking missiles'],
+  ['W A S D', 'Move (hold forward to tactical sprint) · drive vehicle hull'],
+  ['MOUSE', 'Aim · aim tank 120mm turret · steer Raider, Skybike, Gunship, Goliath or Prowler'],
+  ['MOUSE (STOPPED)', 'Aim the turret (or Skybike missiles) with the mouse while the vehicle is not moving'],
+  ['LEFT CLICK', 'Fire weapon · tank 120mm cannon · 30mm chain gun & seeking missiles · vehicle guns'],
   ['RIGHT CLICK', 'Throw frag grenade'],
   ['SHIFT / MIDDLE CLICK', 'Zoom / scope'],
-  ['SHIFT (SKYBIKE)', 'Boost · Raider boosts with SPACE'],
+  ['SHIFT (SKYBIKE)', 'Boost · ground vehicles boost with SPACE'],
   ['R', 'Reload'],
-  ['SPACE', 'Jump / ascend in Skybike & Gunship / boost in Raider & Tank'],
+  ['SPACE', 'Jump / ascend in Skybike & Gunship (release to hold in Skybike) / boost in Raider, Tank, Goliath or Prowler'],
   ['C', 'Crouch / slide / descend in Skybike & Gunship'],
   ['G', 'Throw plasma grenade'],
   ['Q', 'Throw frag grenade (alternate)'],
   ['F', 'Melee strike'],
-  ['E', 'Enter / exit Raider, Tank, Gunship, or Skybike'],
+  ['E', 'Enter / exit Raider, Tank, Gunship, Skybike, Goliath or Prowler'],
   ['X', 'Deploy bubble shield'],
   ['1 / 2 / WHEEL', 'Swap weapons'],
   ['Z', 'Drop flag or skull'],
   ['TAB', 'Scoreboard'],
-  ['V', 'Push-to-talk (hold)'],
-  ['ENTER / M', 'Voice / mute microphone'],
+  ['V', 'Push-to-talk (hold, when Push-to-Talk is on)'],
+  ['M', 'Mute or unmute game audio'],
   ['ESC', 'Pause / release cursor'],
 ];
 
 const TIPS = [
+  'Voice chat is opt-in. Click ENABLE VOICE in the lobby or the mic button in a match, then allow microphone permission in your browser. Hold V to talk only when Push-to-Talk is on in Settings.',
   'Your shield recharges after a few seconds without damage. Health does not recharge until you respawn.',
   'Headshots deal bonus damage to health. Strip the shield first, then aim high.',
   'Customize your Operator Class (Vanguard, Spectre, Juggernaut, Ghost) and starting primary weapon in your Operator Profile.',
   'The M1A-V Vanguard Tank features an independent 360° turret (aim with Mouse, drive hull with WASD) firing high-explosive 120mm shells.',
-  'The AH-9 Kestrel Attack Helicopter combines VTOL flight (SPACE rise, C descend, SHIFT boost) with a 30mm chin cannon and seeking missiles.',
-  'The Skybike fires seeking dual missiles with unlimited ammo and automatic target lock; SPACE rises, C sinks, SHIFT boosts.',
+  'The AH-9 Kestrel Attack Gunship combines VTOL flight (SPACE rise, C descend, SHIFT boost) with a 30mm chin cannon and seeking missiles.',
+  'The Skybike fires seeking dual missiles with unlimited ammo and automatic target lock; they launch one after another from alternating pods (left click). It holds altitude after takeoff: SPACE rises, C sinks, SHIFT boosts.',
   'Power weapons — including the M249-S Sawtooth LMG, M32-X 40mm Grenade Launcher, SR-7 Longshot, and LAW — spawn on tactical pads.',
+  'Power weapons respawn on glowing pads. The Raider carries a twin cannon and can ram enemies. SPACE boosts.',
+  'The Goliath is a heavy siege tank. Its slow cannon hits hard and its thick hull soaks damage. SPACE boosts.',
+  'The Prowler is a fast attack buggy with light armor and rapid pulse repeaters. Use its speed to flank. SPACE boosts.',
+  'Stop a vehicle, then move the mouse to swing its turret around the hull. The Skybike aims its missile launch direction the same way. Drive again to bring the aim back to forward.',
   'Oddball carriers cannot fire. Protect your carrier and drop the skull with Z when in trouble.',
   'In CTF, your own flag must be home before you can score a capture.',
   'King of the Hill moves every 40 seconds. Control the marked zone to earn one point per second.',

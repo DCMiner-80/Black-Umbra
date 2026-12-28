@@ -6,6 +6,7 @@ import {
   Crosshair,
   Crown,
   Flag,
+  Github,
   Info,
   Shield,
   X,
@@ -43,6 +44,39 @@ export function LogoMark({ size = 34 }: { size?: number }) {
       <path d="M24 19.5v10" stroke="#ffb454" strokeWidth="2.4" strokeLinecap="round" />
       <circle cx="24" cy="18.2" r="1.7" fill="#e9fbff" />
     </svg>
+  );
+}
+
+export function DeveloperCredit() {
+  return (
+    <aside className="dev-credit" aria-label="Developer credit">
+      <div className="dev-credit-copy">
+        <p className="dev-credit-name">
+          Created By Developer: <b>Doug Cimini</b>
+        </p>
+        <p className="dev-credit-alias">a.k.a. ~Z3r0~Divisi0n~3rr0r~</p>
+        <div className="dev-credit-link">
+          <a
+            className="dev-credit-github"
+            href="https://github.com/DCMiner-80"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Doug Cimini on GitHub"
+            title="GitHub profile: DCMiner-80"
+          >
+            <Github size={20} aria-hidden="true" />
+          </a>
+          <a
+            className="dev-credit-repo"
+            href="https://github.com/DCMiner-80/Black-Umbra"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            github.com/DCMiner-80/Black-Umbra
+          </a>
+        </div>
+      </div>
+    </aside>
   );
 }
 

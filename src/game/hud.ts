@@ -8,17 +8,42 @@ import type {
   Team,
   VehicleKind,
 } from '../../shared/types';
-import { MODES, WEAPONS, HILL_RADIUS } from '../../shared/weapons';
+import { MODES, WEAPONS, HILL_RADIUS, VEHICLE_SPECS, normalizeVehicleKind } from '../../shared/weapons';
 
 // Tactical HUD palette: muted steel for Alpha, muted copper for Bravo.
 // These are display colours only; gameplay team identity stays unchanged.
 const HUD_TEAM_COLORS: Record<Team, string> = { alpha: '#8db4c4', bravo: '#d9915c' };
 const HUD_INFECTION_COLORS: Record<Team, string> = { alpha: '#c9b486', bravo: '#b47b93' };
 const HUD_WEAPON_ACCENT = '#d6b37a';
-const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
-const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>E</kbd> EXIT';
+const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
+const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STILL</kbd>+<kbd>MOUSE</kbd> AIM MISSILES <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>E</kbd> EXIT';
 const TANK_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> DRIVE <kbd>A</kbd><kbd>D</kbd> TURN HULL <kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> 120MM CANNON <kbd>SPACE</kbd> OVERDRIVE <kbd>E</kbd> EXIT';
 const GUNSHIP_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THRUST <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> YAW <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> 30MM + ROCKETS <kbd>E</kbd> EXIT';
+const GOLIATH_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> HEAVY CANNON <kbd>E</kbd> EXIT';
+const PROWLER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> PULSE REPEATERS <kbd>E</kbd> EXIT';
+const VEHICLE_HINT_HTML: Record<VehicleKind, string> = {
+  raider: RAIDER_HINT_HTML,
+  skybike: SKYBIKE_HINT_HTML,
+  goliath: GOLIATH_HINT_HTML,
+  prowler: PROWLER_HINT_HTML,
+  tank: TANK_HINT_HTML,
+  gunship: GUNSHIP_HINT_HTML,
+};
+
+/** Per-vehicle control hint shown in the vehicle panel. */
+function vehicleHintHtml(kind: VehicleKind): string {
+  return VEHICLE_HINT_HTML[kind] ?? RAIDER_HINT_HTML;
+}
+
+/** Precomputed enter prompts so the live HUD path allocates no strings. */
+const ENTER_PROMPT: Record<VehicleKind, string> = {
+  raider: 'ENTER RAIDER',
+  skybike: 'ENTER SKYBIKE',
+  goliath: 'ENTER GOLIATH',
+  prowler: 'ENTER PROWLER',
+  tank: 'ENTER TANK',
+  gunship: 'ENTER GUNSHIP',
+};
 const COMPASS_CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 const COMPASS_PX_PER_DEG = 4;
 const COMPASS_CENTER_PX = 190;
@@ -202,7 +227,7 @@ const HUD_HTML = /* html */ `
       </div>
       <div class="bu-veh-row"><span>HULL</span><div class="bu-veh-bar hull"><i data-ref="vehHullFill"></i></div><b data-ref="vehHullNum">280</b></div>
       <div class="bu-veh-row"><span>BOOST</span><div class="bu-veh-bar boost"><i data-ref="vehBoostFill"></i></div><b data-ref="vehBoostKey">SPACE</b></div>
-      <div class="bu-veh-hint"><span data-ref="vehHintText"><kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT</span></div>
+      <div class="bu-veh-hint"><span data-ref="vehHintText"><kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT</span></div>
     </div>
   </div>
 
@@ -250,16 +275,16 @@ const HUD_HTML = /* html */ `
       <div class="bu-brief-controls">
         <div class="bu-brief-controls-title">FIELD CONTROLS</div>
         <div class="bu-ctl"><kbd>W A S D</kbd><span>Move · hold forward to tactical sprint</span></div>
-        <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim · steer vehicle while driving</span></div>
+        <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim · steer vehicle while driving · aim turret when stopped</span></div>
         <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon · vehicle weapons</span></div>
         <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade</span></div>
         <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim · Shift boosts Skybike only</span></div>
-        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike (hold altitude) / boost Raider</span></div>
+        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike (hold altitude) / boost Raider, Goliath or Prowler</span></div>
         <div class="bu-ctl"><kbd>C</kbd><span>Crouch / slide · descend Skybike</span></div>
         <div class="bu-ctl"><kbd>R</kbd><span>Reload</span></div>
         <div class="bu-ctl"><kbd>G / Q</kbd><span>Plasma / frag grenade</span></div>
         <div class="bu-ctl"><kbd>F</kbd><span>Melee strike</span></div>
-        <div class="bu-ctl"><kbd>E</kbd><span>Enter / exit Raider or Skybike</span></div>
+        <div class="bu-ctl"><kbd>E</kbd><span>Enter / exit Raider, Skybike, Goliath or Prowler</span></div>
         <div class="bu-ctl"><kbd>X</kbd><span>Deploy bubble shield</span></div>
         <div class="bu-ctl"><kbd>1 / 2</kbd><span>Swap weapon</span></div>
         <div class="bu-ctl"><kbd>Z</kbd><span>Drop flag / skull</span></div>
@@ -307,8 +332,8 @@ function weaponKillLabel(weapon: string): string {
     case 'melee': return 'MELEE';
     case 'fall': return 'MISADVENTURE';
     case 'infection': return 'INFECTION';
-    case 'vehicle': return 'RAIDER';
-    case 'missile': return 'SEEKER MISSILE';
+    case 'vehicle': return 'VEHICLE';
+    case 'missile': return 'SKYBIKE MISSILE';
     case 'shell': return '120MM CANNON';
     case 'grenade40': return '40MM GRENADE';
     case 'bubble': return 'BUBBLE';
@@ -1489,25 +1514,14 @@ export class Hud {
           c.vehBoostPct = boostTenths;
           this.refs.vehBoostFill.style.width = `${boostTenths}%`;
         }
-        const vKind: VehicleKind =
-          info.vehicleKind === 'skybike' || info.vehicleKind === 'tank' || info.vehicleKind === 'gunship'
-            ? info.vehicleKind
-            : 'raider';
-        const isBike = vKind === 'skybike';
-        const isTank = vKind === 'tank';
-        const isGunship = vKind === 'gunship';
-        const isAir = isBike || isGunship;
+        const vKind: VehicleKind = normalizeVehicleKind(info.vehicleKind);
+        const vSpec = VEHICLE_SPECS[vKind];
+        const isAir = vSpec.flying;
         if (vKind !== c.vehicleKind) {
           c.vehicleKind = vKind;
-          this.refs.vehName.textContent = isTank ? 'VANGUARD MBT' : isGunship ? 'KESTREL AH-9' : isBike ? 'SKYBIKE' : 'RAIDER';
-          this.refs.vehClass.textContent = isTank
-            ? 'MAIN BATTLE TANK · 120MM CANNON'
-            : isGunship
-              ? 'ATTACK HELICOPTER · 30MM + ROCKETS'
-              : isBike
-                ? 'GRAVITY MISSILE INTERCEPTOR'
-                : 'ALL-TERRAIN ASSAULT VEHICLE';
-          this.refs.vehHintText.innerHTML = isTank ? TANK_HINT_HTML : isGunship ? GUNSHIP_HINT_HTML : isBike ? SKYBIKE_HINT_HTML : RAIDER_HINT_HTML;
+          this.refs.vehName.textContent = vSpec.name;
+          this.refs.vehClass.textContent = vSpec.className;
+          this.refs.vehHintText.innerHTML = vehicleHintHtml(vKind);
           root.classList.toggle('skybike', isAir);
         }
         const turbo = isAir && info.vehicleBoost > 0.15;
@@ -1571,18 +1585,8 @@ export class Hud {
         c.crosshairOpacity = chOpacity;
         this.refs.crosshair.style.setProperty('--ch-opacity', chOpacity);
       }
-      const nearKind: VehicleKind =
-        info.nearVehicleKind === 'skybike' || info.nearVehicleKind === 'tank' || info.nearVehicleKind === 'gunship'
-          ? info.nearVehicleKind
-          : 'raider';
-      const enterText =
-        nearKind === 'tank'
-          ? 'ENTER TANK'
-          : nearKind === 'gunship'
-            ? 'ENTER GUNSHIP'
-            : nearKind === 'skybike'
-              ? 'ENTER SKYBIKE'
-              : 'ENTER RAIDER';
+      const nearKind: VehicleKind = normalizeVehicleKind(info.nearVehicleKind);
+      const enterText = ENTER_PROMPT[nearKind];
       if (enterText !== c.enterVehicleText) {
         c.enterVehicleText = enterText;
         this.refs.enterVehicleText.textContent = enterText;

@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { createContext, useContext, type CSSProperties } from 'react';
 import type { ForgeDesign, GameMode, MapDef, RoomSettings } from '../../shared/types';
 import { BUILTIN_MAPS, defaultSettingsForMode, getBuiltinMap } from '../../shared/maps';
 import type { MapTheme } from '../../shared/types';
@@ -122,6 +122,103 @@ export function mapInfoForSettings(settings: Pick<RoomSettings, 'mapId' | 'custo
     theme: map.theme,
     accent: THEME_META[map.theme].accent,
   };
+}
+
+/** Arenas that only the updated game server knows about. */
+export const NEW_ARENA_IDS = ['cinder_reach', 'harbor_zero'] as const;
+export const OUTDATED_SERVER_FALLBACK_MAP = 'umbra_basin';
+
+const NEW_ARENA_SET = new Set<string>(NEW_ARENA_IDS);
+
+export function isNewArenaId(mapId: string | null | undefined): boolean {
+  return typeof mapId === 'string' && NEW_ARENA_SET.has(mapId);
+}
+
+export interface ArenaRevertGuard {
+  /** The server reverted a requested new arena to Umbra Basin. */
+  outdated: boolean;
+  /** Newest arena the client asked the server for. */
+  pendingMapId: string | null;
+}
+
+export const INITIAL_ARENA_REVERT_GUARD: ArenaRevertGuard = {
+  outdated: false,
+  pendingMapId: null,
+};
+
+/** Remember the newest arena the client sent to the server. */
+export function noteArenaRequest(guard: ArenaRevertGuard, mapId: string | null | undefined): ArenaRevertGuard {
+  if (typeof mapId !== 'string' || mapId.length === 0) return guard;
+  if (guard.pendingMapId === mapId) return guard;
+  return { ...guard, pendingMapId: mapId };
+}
+
+/** Drop a request that failed or no longer needs an answer. */
+export function clearPendingArenaRequest(guard: ArenaRevertGuard): ArenaRevertGuard {
+  if (guard.pendingMapId === null) return guard;
+  return { ...guard, pendingMapId: null };
+}
+
+/**
+ * Update the outdated-server flag from one room state.
+ *
+ * - A new-arena request answered with Cinder Reach or Harbor Zero proves the
+ *   server is new, so the flag clears.
+ * - A new-arena request answered with Umbra Basin means the old server fell
+ *   back to its default arena, so the flag turns on.
+ * - Leaving or switching rooms clears the old verdict first.
+ * - Room states that follow no map request never set the flag.
+ */
+export function resolveArenaRoomState(
+  guard: ArenaRevertGuard,
+  nextRoomId: string | null,
+  previousRoomId: string | null,
+  roomMapId: string | null | undefined,
+): ArenaRevertGuard {
+  let outdated = guard.outdated;
+  let pendingMapId = guard.pendingMapId;
+  if (nextRoomId !== previousRoomId) outdated = false;
+
+  if (isNewArenaId(roomMapId)) {
+    // The server can only hold a new arena if it is updated.
+    outdated = false;
+    pendingMapId = null;
+  } else if (pendingMapId !== null) {
+    if (isNewArenaId(pendingMapId)) {
+      if (roomMapId === OUTDATED_SERVER_FALLBACK_MAP) outdated = true;
+      // Keep the pending arena: another room broadcast may arrive before the
+      // update reply. A later accepted new arena clears the flag.
+    } else {
+      // An old-arena request was answered; nothing to verify.
+      pendingMapId = null;
+    }
+  }
+
+  if (outdated === guard.outdated && pendingMapId === guard.pendingMapId) return guard;
+  return { outdated, pendingMapId };
+}
+
+export const SERVER_OUTDATED_TITLE = 'OLD GAME SERVER';
+export const SERVER_OUTDATED_MESSAGE =
+  'This game server is old and does not support Cinder Reach or Harbor Zero yet, so it reverted the arena to Umbra Basin. The server host must publish the update (run npm run tunnel:publish on the host PC), then reload this page.';
+
+export const ServerOutdatedContext = createContext(false);
+
+export function useServerOutdated(): boolean {
+  return useContext(ServerOutdatedContext);
+}
+
+export function ServerOutdatedBanner({ placement = 'lobby' }: { placement?: 'lobby' | 'custom' }) {
+  return (
+    <div
+      className={`server-outdated-banner server-outdated-banner--${placement}`}
+      role="status"
+      aria-live="polite"
+    >
+      <strong>{SERVER_OUTDATED_TITLE}</strong>
+      <p>{SERVER_OUTDATED_MESSAGE}</p>
+    </div>
+  );
 }
 
 export function MapThumb({
