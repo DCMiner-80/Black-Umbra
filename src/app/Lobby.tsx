@@ -649,7 +649,7 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot }: L
               <p>
                 {mapInfo.description} {infection
                   ? 'Infected hunt with Tactical Knives. Survivors hold out until the timer ends.'
-                  : 'Shields recharge. Power weapons and the Raider vehicle spawn on the arena.'}
+                  : 'Shields recharge. Power weapons and vehicles spawn on the arena.'}
               </p>
             </div>
             <div className="lobby-info-keys">

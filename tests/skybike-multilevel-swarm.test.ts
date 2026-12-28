@@ -619,7 +619,7 @@ describe('Skybike presentation wiring', () => {
     expect(readme).toContain('`Shift` boosts only the Skybike; the Raider boosts with `Space`.');
     expect(readme).toContain('six climbable levels');
     const modal = read('src/app/Modals.tsx');
-    expect(modal).toContain("['SHIFT (SKYBIKE)', 'Boost · Raider boosts with SPACE']");
+    expect(modal).toContain("['SHIFT (SKYBIKE)', 'Boost · ground vehicles boost with SPACE']");
     expect(modal).toContain('ascend in Skybike');
     const css = read('src/game/game.css');
     expect(css).toContain('.bu-hud.skybike .bu-veh-flight { display: flex; }');

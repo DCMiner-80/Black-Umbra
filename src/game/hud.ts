@@ -8,7 +8,7 @@ import type {
   Team,
   VehicleKind,
 } from '../../shared/types';
-import { MODES, WEAPONS, HILL_RADIUS } from '../../shared/weapons';
+import { MODES, WEAPONS, HILL_RADIUS, VEHICLE_SPECS, normalizeVehicleKind } from '../../shared/weapons';
 
 // Tactical HUD palette: muted steel for Alpha, muted copper for Bravo.
 // These are display colours only; gameplay team identity stays unchanged.
@@ -17,6 +17,24 @@ const HUD_INFECTION_COLORS: Record<Team, string> = { alpha: '#c9b486', bravo: '#
 const HUD_WEAPON_ACCENT = '#d6b37a';
 const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
 const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>E</kbd> EXIT';
+const GOLIATH_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> HEAVY CANNON <kbd>E</kbd> EXIT';
+const PROWLER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> PULSE REPEATERS <kbd>E</kbd> EXIT';
+
+/** Per-vehicle control hint shown in the vehicle panel. */
+function vehicleHintHtml(kind: VehicleKind): string {
+  if (kind === 'skybike') return SKYBIKE_HINT_HTML;
+  if (kind === 'goliath') return GOLIATH_HINT_HTML;
+  if (kind === 'prowler') return PROWLER_HINT_HTML;
+  return RAIDER_HINT_HTML;
+}
+
+/** Precomputed enter prompts so the live HUD path allocates no strings. */
+const ENTER_PROMPT: Record<VehicleKind, string> = {
+  raider: 'ENTER RAIDER',
+  skybike: 'ENTER SKYBIKE',
+  goliath: 'ENTER GOLIATH',
+  prowler: 'ENTER PROWLER',
+};
 const COMPASS_CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 const COMPASS_PX_PER_DEG = 4;
 const COMPASS_CENTER_PX = 190;
@@ -252,12 +270,12 @@ const HUD_HTML = /* html */ `
         <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon · vehicle weapons</span></div>
         <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade</span></div>
         <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim · Shift boosts Skybike only</span></div>
-        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike (hold altitude) / boost Raider</span></div>
+        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike (hold altitude) / boost Raider, Goliath or Prowler</span></div>
         <div class="bu-ctl"><kbd>C</kbd><span>Crouch / slide · descend Skybike</span></div>
         <div class="bu-ctl"><kbd>R</kbd><span>Reload</span></div>
         <div class="bu-ctl"><kbd>G / Q</kbd><span>Plasma / frag grenade</span></div>
         <div class="bu-ctl"><kbd>F</kbd><span>Melee strike</span></div>
-        <div class="bu-ctl"><kbd>E</kbd><span>Enter / exit Raider or Skybike</span></div>
+        <div class="bu-ctl"><kbd>E</kbd><span>Enter / exit Raider, Skybike, Goliath or Prowler</span></div>
         <div class="bu-ctl"><kbd>X</kbd><span>Deploy bubble shield</span></div>
         <div class="bu-ctl"><kbd>1 / 2</kbd><span>Swap weapon</span></div>
         <div class="bu-ctl"><kbd>Z</kbd><span>Drop flag / skull</span></div>
@@ -305,7 +323,7 @@ function weaponKillLabel(weapon: string): string {
     case 'melee': return 'MELEE';
     case 'fall': return 'MISADVENTURE';
     case 'infection': return 'INFECTION';
-    case 'vehicle': return 'RAIDER';
+    case 'vehicle': return 'VEHICLE';
     case 'missile': return 'SKYBIKE MISSILE';
     case 'bubble': return 'BUBBLE';
     default: return weapon.toUpperCase();
@@ -1485,13 +1503,14 @@ export class Hud {
           c.vehBoostPct = boostTenths;
           this.refs.vehBoostFill.style.width = `${boostTenths}%`;
         }
-        const vKind: VehicleKind = info.vehicleKind === 'skybike' ? 'skybike' : 'raider';
-        const isBike = vKind === 'skybike';
+        const vKind: VehicleKind = normalizeVehicleKind(info.vehicleKind);
+        const vSpec = VEHICLE_SPECS[vKind];
+        const isBike = vSpec.flying;
         if (vKind !== c.vehicleKind) {
           c.vehicleKind = vKind;
-          this.refs.vehName.textContent = isBike ? 'SKYBIKE' : 'RAIDER';
-          this.refs.vehClass.textContent = isBike ? 'GRAVITY MISSILE INTERCEPTOR' : 'ALL-TERRAIN ASSAULT VEHICLE';
-          this.refs.vehHintText.innerHTML = isBike ? SKYBIKE_HINT_HTML : RAIDER_HINT_HTML;
+          this.refs.vehName.textContent = vSpec.name;
+          this.refs.vehClass.textContent = vSpec.className;
+          this.refs.vehHintText.innerHTML = vehicleHintHtml(vKind);
           root.classList.toggle('skybike', isBike);
         }
         const turbo = isBike && info.vehicleBoost > 0.15;
@@ -1555,8 +1574,8 @@ export class Hud {
         c.crosshairOpacity = chOpacity;
         this.refs.crosshair.style.setProperty('--ch-opacity', chOpacity);
       }
-      const nearKind: VehicleKind = info.nearVehicleKind === 'skybike' ? 'skybike' : 'raider';
-      const enterText = nearKind === 'skybike' ? 'ENTER SKYBIKE' : 'ENTER RAIDER';
+      const nearKind: VehicleKind = normalizeVehicleKind(info.nearVehicleKind);
+      const enterText = ENTER_PROMPT[nearKind];
       if (enterText !== c.enterVehicleText) {
         c.enterVehicleText = enterText;
         this.refs.enterVehicleText.textContent = enterText;

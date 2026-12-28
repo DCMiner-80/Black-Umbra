@@ -6,6 +6,7 @@ import type {
   PickupWeaponId,
   PlaylistId,
   RoomSettings,
+  VehicleKind,
   WeaponDef,
   WeaponId,
 } from './types';
@@ -115,6 +116,60 @@ export const SKYBIKE_MISSILE_CLOSE_LOCK_RANGE = 25;
 export const SKYBIKE_MISSILE_LIFETIME_MS = 5000;
 export const SKYBIKE_MISSILE_MUZZLE_SPACING = 0.5;
 export const SKYBIKE_MISSILE_ORIGIN_HEIGHT = 0.82;
+
+/** Goliath: heavy siege tank with a slow, hard-hitting cannon. */
+export const GOLIATH_MAX_HEALTH = 460;
+export const GOLIATH_SPEED = 10;
+export const GOLIATH_BOOST_SPEED = 14.5;
+export const GOLIATH_RADIUS = 1.65;
+export const GOLIATH_COLLISION_HEIGHT = 2.4;
+export const GOLIATH_SEAT_HEIGHT = 0.95;
+export const GOLIATH_ENTER_VERTICAL_TOLERANCE = 1.5;
+export const GOLIATH_ACCEL = 8;
+export const GOLIATH_REVERSE_ACCEL = 8;
+export const GOLIATH_BOOST_ACCEL = 10.5;
+export const GOLIATH_BRAKE = 20;
+export const GOLIATH_COAST_DRAG = 7;
+export const GOLIATH_STEER_RESPONSE = 6.5;
+export const GOLIATH_STEER_RETURN = 5.5;
+export const GOLIATH_MAX_YAW_RATE = 1.3;
+export const GOLIATH_YAW_RESPONSE = 8;
+export const GOLIATH_YAW_RETURN = 7;
+export const GOLIATH_COLLISION_SCRUB = 32;
+export const GOLIATH_CANNON_FIRE_RATE = 1.0;
+export const GOLIATH_CANNON_DAMAGE = 80;
+export const GOLIATH_CANNON_SPREAD_HIP = 0.02;
+export const GOLIATH_CANNON_SPREAD_ZOOM = 0.008;
+export const GOLIATH_CANNON_RANGE = 160;
+export const GOLIATH_CANNON_ORIGIN_HEIGHT = 0.95;
+export const GOLIATH_RAM_MULTIPLIER = 1.5;
+
+/** Prowler: fast attack buggy with rapid-fire twin pulse repeaters. */
+export const PROWLER_MAX_HEALTH = 150;
+export const PROWLER_SPEED = 20;
+export const PROWLER_BOOST_SPEED = 29;
+export const PROWLER_RADIUS = 1.2;
+export const PROWLER_COLLISION_HEIGHT = 1.85;
+export const PROWLER_SEAT_HEIGHT = 0.55;
+export const PROWLER_ENTER_VERTICAL_TOLERANCE = 1.15;
+export const PROWLER_ACCEL = 17;
+export const PROWLER_REVERSE_ACCEL = 15;
+export const PROWLER_BOOST_ACCEL = 23;
+export const PROWLER_BRAKE = 28;
+export const PROWLER_COAST_DRAG = 5.8;
+export const PROWLER_STEER_RESPONSE = 12;
+export const PROWLER_STEER_RETURN = 9;
+export const PROWLER_MAX_YAW_RATE = 2.5;
+export const PROWLER_YAW_RESPONSE = 12;
+export const PROWLER_YAW_RETURN = 9.5;
+export const PROWLER_COLLISION_SCRUB = 24;
+export const PROWLER_CANNON_FIRE_RATE = 6.5;
+export const PROWLER_CANNON_DAMAGE = 9;
+export const PROWLER_CANNON_SPREAD_HIP = 0.03;
+export const PROWLER_CANNON_SPREAD_ZOOM = 0.014;
+export const PROWLER_CANNON_RANGE = 110;
+export const PROWLER_CANNON_ORIGIN_HEIGHT = 0.55;
+export const PROWLER_RAM_MULTIPLIER = 0.75;
 
 export const TEAM_NAMES = {
   alpha: 'ALPHA',
@@ -315,6 +370,221 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     hudMode: 'turret',
   },
 };
+
+export interface VehicleCannonSpec {
+  fireRate: number;
+  damage: number;
+  spreadHip: number;
+  spreadZoom: number;
+  range: number;
+  /** Height above the driver seat position where cannon shots start. */
+  originHeight: number;
+}
+
+export interface VehicleCameraSpec {
+  distance: number;
+  height: number;
+  minPitch: number;
+  maxPitch: number;
+  /** Body bank (radians) per full steer input; zero for vehicles that stay flat. */
+  bank: number;
+  /** Chase-camera bob amplitude in metres. */
+  bob: number;
+}
+
+/** Shared handling, collision, camera and weapon data for each vehicle kind. */
+export interface VehicleSpec {
+  kind: VehicleKind;
+  /** HUD name, for example RAIDER. */
+  name: string;
+  /** HUD class line, for example ALL-TERRAIN ASSAULT VEHICLE. */
+  className: string;
+  /** True for hovering flyers that boost with Shift and change altitude with Space/C. */
+  flying: boolean;
+  maxHealth: number;
+  speed: number;
+  boostSpeed: number;
+  radius: number;
+  /** Collision body height in metres. Must clear tunnel ceilings. */
+  collisionHeight: number;
+  /** Hit box half extent and height used for incoming projectiles. */
+  hitHalfExtent: number;
+  hitHeight: number;
+  seatHeight: number;
+  /** Height offset for HUD markers and lock-on points above the chassis base. */
+  markerHeight: number;
+  enterVerticalTolerance: number;
+  accel: number;
+  reverseAccel: number;
+  boostAccel: number;
+  brake: number;
+  coastDrag: number;
+  steerResponse: number;
+  steerReturn: number;
+  maxYawRate: number;
+  yawResponse: number;
+  yawReturn: number;
+  collisionScrub: number;
+  ramMultiplier: number;
+  /** True when the model carries twin rear boost exhaust jets. */
+  boostJets: boolean;
+  camera: VehicleCameraSpec;
+  /** Forward cannon for ground vehicles. Flying missile craft leave this null. */
+  cannon: VehicleCannonSpec | null;
+}
+
+export const VEHICLE_SPECS: Record<VehicleKind, VehicleSpec> = {
+  raider: {
+    kind: 'raider',
+    name: 'RAIDER',
+    className: 'ALL-TERRAIN ASSAULT VEHICLE',
+    flying: false,
+    maxHealth: VEHICLE_MAX_HEALTH,
+    speed: VEHICLE_SPEED,
+    boostSpeed: VEHICLE_BOOST_SPEED,
+    radius: VEHICLE_RADIUS,
+    collisionHeight: VEHICLE_COLLISION_HEIGHT,
+    hitHalfExtent: 1.5,
+    hitHeight: 2.4,
+    seatHeight: VEHICLE_SEAT_HEIGHT,
+    markerHeight: 0.8,
+    enterVerticalTolerance: VEHICLE_ENTER_VERTICAL_TOLERANCE,
+    accel: VEHICLE_ACCEL,
+    reverseAccel: VEHICLE_REVERSE_ACCEL,
+    boostAccel: VEHICLE_BOOST_ACCEL,
+    brake: VEHICLE_BRAKE,
+    coastDrag: VEHICLE_COAST_DRAG,
+    steerResponse: VEHICLE_STEER_RESPONSE,
+    steerReturn: VEHICLE_STEER_RETURN,
+    maxYawRate: VEHICLE_MAX_YAW_RATE,
+    yawResponse: VEHICLE_YAW_RESPONSE,
+    yawReturn: VEHICLE_YAW_RETURN,
+    collisionScrub: VEHICLE_COLLISION_SCRUB,
+    ramMultiplier: 1,
+    boostJets: false,
+    camera: { distance: 6.4, height: 3.15, minPitch: -0.28, maxPitch: 0.42, bank: 0, bob: 0.02 },
+    cannon: {
+      fireRate: WEAPONS.turret.fireRate,
+      damage: WEAPONS.turret.damage,
+      spreadHip: WEAPONS.turret.spreadHip,
+      spreadZoom: WEAPONS.turret.spreadZoom,
+      range: WEAPONS.turret.range,
+      originHeight: 1.15,
+    },
+  },
+  skybike: {
+    kind: 'skybike',
+    name: 'SKYBIKE',
+    className: 'GRAVITY MISSILE INTERCEPTOR',
+    flying: true,
+    maxHealth: SKYBIKE_MAX_HEALTH,
+    speed: SKYBIKE_SPEED,
+    boostSpeed: SKYBIKE_BOOST_SPEED,
+    radius: SKYBIKE_RADIUS,
+    collisionHeight: SKYBIKE_COLLISION_HEIGHT,
+    hitHalfExtent: 1.35,
+    hitHeight: SKYBIKE_RIDER_HEIGHT,
+    seatHeight: SKYBIKE_SEAT_HEIGHT,
+    markerHeight: 0.85,
+    enterVerticalTolerance: SKYBIKE_ENTER_VERTICAL_TOLERANCE,
+    accel: SKYBIKE_ACCEL,
+    reverseAccel: SKYBIKE_REVERSE_ACCEL,
+    boostAccel: SKYBIKE_BOOST_ACCEL,
+    brake: SKYBIKE_BRAKE,
+    coastDrag: SKYBIKE_COAST_DRAG,
+    steerResponse: SKYBIKE_STEER_RESPONSE,
+    steerReturn: SKYBIKE_STEER_RETURN,
+    maxYawRate: SKYBIKE_MAX_YAW_RATE,
+    yawResponse: SKYBIKE_YAW_RESPONSE,
+    yawReturn: SKYBIKE_YAW_RETURN,
+    collisionScrub: SKYBIKE_COLLISION_SCRUB,
+    ramMultiplier: 1,
+    boostJets: true,
+    camera: { distance: 7.2, height: 2.6, minPitch: -0.85, maxPitch: 0.65, bank: 0.52, bob: 0.035 },
+    cannon: null,
+  },
+  goliath: {
+    kind: 'goliath',
+    name: 'GOLIATH',
+    className: 'HEAVY SIEGE TANK',
+    flying: false,
+    maxHealth: GOLIATH_MAX_HEALTH,
+    speed: GOLIATH_SPEED,
+    boostSpeed: GOLIATH_BOOST_SPEED,
+    radius: GOLIATH_RADIUS,
+    collisionHeight: GOLIATH_COLLISION_HEIGHT,
+    hitHalfExtent: 1.9,
+    hitHeight: 2.9,
+    seatHeight: GOLIATH_SEAT_HEIGHT,
+    markerHeight: 1.1,
+    enterVerticalTolerance: GOLIATH_ENTER_VERTICAL_TOLERANCE,
+    accel: GOLIATH_ACCEL,
+    reverseAccel: GOLIATH_REVERSE_ACCEL,
+    boostAccel: GOLIATH_BOOST_ACCEL,
+    brake: GOLIATH_BRAKE,
+    coastDrag: GOLIATH_COAST_DRAG,
+    steerResponse: GOLIATH_STEER_RESPONSE,
+    steerReturn: GOLIATH_STEER_RETURN,
+    maxYawRate: GOLIATH_MAX_YAW_RATE,
+    yawResponse: GOLIATH_YAW_RESPONSE,
+    yawReturn: GOLIATH_YAW_RETURN,
+    collisionScrub: GOLIATH_COLLISION_SCRUB,
+    ramMultiplier: GOLIATH_RAM_MULTIPLIER,
+    boostJets: false,
+    camera: { distance: 8.8, height: 4.3, minPitch: -0.34, maxPitch: 0.38, bank: 0, bob: 0.02 },
+    cannon: {
+      fireRate: GOLIATH_CANNON_FIRE_RATE,
+      damage: GOLIATH_CANNON_DAMAGE,
+      spreadHip: GOLIATH_CANNON_SPREAD_HIP,
+      spreadZoom: GOLIATH_CANNON_SPREAD_ZOOM,
+      range: GOLIATH_CANNON_RANGE,
+      originHeight: GOLIATH_CANNON_ORIGIN_HEIGHT,
+    },
+  },
+  prowler: {
+    kind: 'prowler',
+    name: 'PROWLER',
+    className: 'FAST ATTACK BUGGY',
+    flying: false,
+    maxHealth: PROWLER_MAX_HEALTH,
+    speed: PROWLER_SPEED,
+    boostSpeed: PROWLER_BOOST_SPEED,
+    radius: PROWLER_RADIUS,
+    collisionHeight: PROWLER_COLLISION_HEIGHT,
+    hitHalfExtent: 1.25,
+    hitHeight: 2.05,
+    seatHeight: PROWLER_SEAT_HEIGHT,
+    markerHeight: 0.75,
+    enterVerticalTolerance: PROWLER_ENTER_VERTICAL_TOLERANCE,
+    accel: PROWLER_ACCEL,
+    reverseAccel: PROWLER_REVERSE_ACCEL,
+    boostAccel: PROWLER_BOOST_ACCEL,
+    brake: PROWLER_BRAKE,
+    coastDrag: PROWLER_COAST_DRAG,
+    steerResponse: PROWLER_STEER_RESPONSE,
+    steerReturn: PROWLER_STEER_RETURN,
+    maxYawRate: PROWLER_MAX_YAW_RATE,
+    yawResponse: PROWLER_YAW_RESPONSE,
+    yawReturn: PROWLER_YAW_RETURN,
+    collisionScrub: PROWLER_COLLISION_SCRUB,
+    ramMultiplier: PROWLER_RAM_MULTIPLIER,
+    boostJets: true,
+    camera: { distance: 5.6, height: 2.4, minPitch: -0.3, maxPitch: 0.4, bank: 0.14, bob: 0.025 },
+    cannon: {
+      fireRate: PROWLER_CANNON_FIRE_RATE,
+      damage: PROWLER_CANNON_DAMAGE,
+      spreadHip: PROWLER_CANNON_SPREAD_HIP,
+      spreadZoom: PROWLER_CANNON_SPREAD_ZOOM,
+      range: PROWLER_CANNON_RANGE,
+      originHeight: PROWLER_CANNON_ORIGIN_HEIGHT,
+    },
+  },
+};
+
+/** Coerce unknown snapshot or map data to a known vehicle kind (defaults to raider). */
+export function normalizeVehicleKind(value: unknown): VehicleKind {
+  return value === 'skybike' || value === 'goliath' || value === 'prowler' ? value : 'raider';
+}
 
 export const PICKUP_WEAPONS: PickupWeaponId[] = ['pulse', 'sidearm', 'shotgun', 'sniper', 'rocket', 'voidblade'];
 export const LOADOUT_WEAPONS: PickupWeaponId[] = ['pulse', 'sidearm', 'shotgun', 'sniper', 'voidblade'];

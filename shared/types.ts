@@ -11,7 +11,7 @@ export type PowerupId = 'overshield' | 'grenades';
 export type GrenadeId = 'frag' | 'plasma';
 export type BotDifficulty = 'recruit' | 'normal' | 'heroic' | 'legendary';
 export type MapTheme = 'canyon' | 'citadel' | 'frost' | 'forge';
-export type VehicleKind = 'raider' | 'skybike';
+export type VehicleKind = 'raider' | 'skybike' | 'goliath' | 'prowler';
 export type Quality = 'low' | 'medium' | 'high';
 
 export interface PlayerProfile {

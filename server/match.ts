@@ -55,21 +55,11 @@ import {
   RESPAWN_TIME,
   SPAWN_PROTECTION_MS,
   TEAM_NAMES,
-  SKYBIKE_ACCEL,
   SKYBIKE_ASCEND_SPEED,
-  SKYBIKE_BOOST_ACCEL,
-  SKYBIKE_BOOST_SPEED,
-  SKYBIKE_BRAKE,
-  SKYBIKE_COAST_DRAG,
-  SKYBIKE_COLLISION_HEIGHT,
   SKYBIKE_COLLISION_PROBES,
-  SKYBIKE_COLLISION_SCRUB,
   SKYBIKE_DESCEND_SPEED,
-  SKYBIKE_ENTER_VERTICAL_TOLERANCE,
   SKYBIKE_HOVER_HEIGHT,
   SKYBIKE_MAX_ALTITUDE,
-  SKYBIKE_MAX_HEALTH,
-  SKYBIKE_MAX_YAW_RATE,
   SKYBIKE_MISSILE_CLOSE_LOCK_RANGE,
   SKYBIKE_MISSILE_DAMAGE,
   SKYBIKE_MISSILE_FIRE_INTERVAL,
@@ -80,38 +70,14 @@ import {
   SKYBIKE_MISSILE_SPEED,
   SKYBIKE_MISSILE_SPLASH_RADIUS,
   SKYBIKE_MISSILE_TURN_RATE,
-  SKYBIKE_RADIUS,
-  SKYBIKE_REVERSE_ACCEL,
-  SKYBIKE_RIDER_HEIGHT,
-  SKYBIKE_SEAT_HEIGHT,
   SKYBIKE_NOSE_EXTENT,
-  SKYBIKE_SPEED,
-  SKYBIKE_STEER_RESPONSE,
-  SKYBIKE_STEER_RETURN,
+  SKYBIKE_RIDER_HEIGHT,
   SKYBIKE_TAIL_EXTENT,
   SKYBIKE_VERTICAL_ACCEL,
-  SKYBIKE_YAW_RESPONSE,
-  SKYBIKE_YAW_RETURN,
-  VEHICLE_ACCEL,
-  VEHICLE_BOOST_ACCEL,
-  VEHICLE_BOOST_SPEED,
-  VEHICLE_BRAKE,
-  VEHICLE_COAST_DRAG,
-  VEHICLE_COLLISION_HEIGHT,
-  VEHICLE_COLLISION_SCRUB,
   VEHICLE_ENTER_RANGE,
-  VEHICLE_ENTER_VERTICAL_TOLERANCE,
-  VEHICLE_MAX_HEALTH,
-  VEHICLE_MAX_YAW_RATE,
-  VEHICLE_RADIUS,
-  VEHICLE_REVERSE_ACCEL,
-  VEHICLE_SEAT_HEIGHT,
-  VEHICLE_SPEED,
-  VEHICLE_STEER_RESPONSE,
-  VEHICLE_STEER_RETURN,
-  VEHICLE_YAW_RESPONSE,
-  VEHICLE_YAW_RETURN,
+  VEHICLE_SPECS,
   WEAPONS,
+  normalizeVehicleKind,
 } from '../shared/weapons';
 import {
   circleFreeAtHeight,
@@ -339,14 +305,14 @@ function forwardFrom(yaw: number, pitch: number): Vec3 {
   return [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
 }
 
-/** Hit box half extents in XZ for each vehicle kind (Raider keeps its legacy box). */
+/** Hit box half extent in XZ for a vehicle kind. */
 function vehicleHitHalfExtent(kind: VehicleKind): number {
-  return kind === 'skybike' ? 1.35 : 1.5;
+  return VEHICLE_SPECS[normalizeVehicleKind(kind)].hitHalfExtent;
 }
 
-/** Hit box height for each vehicle kind (Raider keeps its legacy 2.4 m box). */
+/** Hit box height for a vehicle kind. */
 function vehicleHitHeight(kind: VehicleKind): number {
-  return kind === 'skybike' ? SKYBIKE_RIDER_HEIGHT : 2.4;
+  return VEHICLE_SPECS[normalizeVehicleKind(kind)].hitHeight;
 }
 
 /**
@@ -609,11 +575,12 @@ export class Match {
 
   private initVehicles(): void {
     for (const def of this.map.vehicles) {
-      const kind: VehicleKind = def.kind === 'skybike' ? 'skybike' : 'raider';
-      const radius = kind === 'skybike' ? SKYBIKE_RADIUS : VEHICLE_RADIUS;
+      const kind = normalizeVehicleKind(def.kind);
+      const spec = VEHICLE_SPECS[kind];
+      const radius = spec.radius;
       const spawnSupport = supportHeightAt(def.x, def.z, radius, this.map.colliders, 0.8, this.map.ramps);
-      const spawnY = spawnSupport + (kind === 'skybike' ? SKYBIKE_HOVER_HEIGHT : 0);
-      const maxHealth = kind === 'skybike' ? SKYBIKE_MAX_HEALTH : VEHICLE_MAX_HEALTH;
+      const spawnY = spawnSupport + (spec.flying ? SKYBIKE_HOVER_HEIGHT : 0);
+      const maxHealth = spec.maxHealth;
       this.vehicles.set(def.id, {
         id: def.id,
         kind,
@@ -1614,9 +1581,7 @@ export class Match {
     let bestD = VEHICLE_ENTER_RANGE;
     for (const v of this.vehicles.values()) {
       if (v.destroyedAt !== null || v.driverId) continue;
-      const verticalTolerance = v.kind === 'skybike'
-        ? SKYBIKE_ENTER_VERTICAL_TOLERANCE
-        : VEHICLE_ENTER_VERTICAL_TOLERANCE;
+      const verticalTolerance = VEHICLE_SPECS[normalizeVehicleKind(v.kind)].enterVerticalTolerance;
       if (Math.abs(v.y - p.y) > verticalTolerance) continue;
       const d = dist2D(p.x, p.z, v.x, v.z);
       if (d <= bestD) {
@@ -1634,7 +1599,7 @@ export class Match {
     v.yawVel = 0;
     p.x = v.x;
     p.z = v.z;
-    p.y = v.y + (v.kind === 'skybike' ? SKYBIKE_SEAT_HEIGHT : VEHICLE_SEAT_HEIGHT);
+    p.y = v.y + VEHICLE_SPECS[normalizeVehicleKind(v.kind)].seatHeight;
     p.yaw = v.yaw;
     p.pitch = 0;
     p.vx = 0;
@@ -1658,34 +1623,39 @@ export class Match {
    */
   private vehicleExitSpot(v: VehicleInternal): { x: number; z: number; y: number } {
     const lim = this.map.halfSize - PLAYER_RADIUS - 0.02;
-    const sky = v.kind === 'skybike';
-    const vehRadius = sky ? SKYBIKE_RADIUS : VEHICLE_RADIUS;
+    const spec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
+    const sky = spec.flying;
+    const vehRadius = spec.radius;
     const fx = -Math.sin(v.yaw);
     const fz = -Math.cos(v.yaw);
     const rx = Math.cos(v.yaw);
     const rz = -Math.sin(v.yaw);
-    // A Skybike rider must step clear of the long fork tips and rear tail.
-    const frontNear = sky ? SKYBIKE_NOSE_EXTENT + PLAYER_RADIUS + 0.35 : 2.15;
-    const frontFar = sky ? frontNear + 0.55 : 2.7;
-    const frontRing = sky ? frontNear + 0.65 : 3.5;
-    const rearNear = sky ? SKYBIKE_TAIL_EXTENT + PLAYER_RADIUS + 0.25 : 2.15;
+    // A Skybike rider must step clear of the long fork tips and rear tail. Ground hulls
+    // keep the legacy Raider offsets and widen only for larger chassis such as the Goliath.
+    const frontNear = sky ? SKYBIKE_NOSE_EXTENT + PLAYER_RADIUS + 0.35 : Math.max(2.15, vehRadius + PLAYER_RADIUS + 0.28);
+    const frontFar = sky ? frontNear + 0.55 : Math.max(2.7, frontNear + 0.55);
+    const frontRing = sky ? frontNear + 0.65 : Math.max(3.5, frontNear + 1.2);
+    const rearNear = sky ? SKYBIKE_TAIL_EXTENT + PLAYER_RADIUS + 0.25 : Math.max(2.15, vehRadius + PLAYER_RADIUS + 0.15);
     const rearFar = Math.max(2.7, rearNear);
     const rearRing = Math.max(3.5, rearNear + 0.65);
+    const sideNear = Math.max(2.0, vehRadius + 0.55);
+    const sideFar = sideNear + 0.6;
+    const sideRing = sideNear + 1.4;
     const candidates: [number, number][] = [
-      [rx * 2.0, rz * 2.0],
-      [-rx * 2.0, -rz * 2.0],
+      [rx * sideNear, rz * sideNear],
+      [-rx * sideNear, -rz * sideNear],
       [-fx * rearNear, -fz * rearNear],
       [fx * frontNear, fz * frontNear],
-      [rx * 2.6, rz * 2.6],
-      [-rx * 2.6, -rz * 2.6],
+      [rx * sideFar, rz * sideFar],
+      [-rx * sideFar, -rz * sideFar],
       [-fx * rearFar, -fz * rearFar],
       [fx * frontFar, fz * frontFar],
-      [rx * 2.0 - fx * rearNear, rz * 2.0 - fz * rearNear],
-      [-rx * 2.0 - fx * rearNear, -rz * 2.0 - fz * rearNear],
-      [rx * 2.0 + fx * frontNear, rz * 2.0 + fz * frontNear],
-      [-rx * 2.0 + fx * frontNear, -rz * 2.0 + fz * frontNear],
-      [rx * 3.4, rz * 3.4],
-      [-rx * 3.4, -rz * 3.4],
+      [rx * sideNear - fx * rearNear, rz * sideNear - fz * rearNear],
+      [-rx * sideNear - fx * rearNear, -rz * sideNear - fz * rearNear],
+      [rx * sideNear + fx * frontNear, rz * sideNear + fz * frontNear],
+      [-rx * sideNear + fx * frontNear, -rz * sideNear + fz * frontNear],
+      [rx * sideRing, rz * sideRing],
+      [-rx * sideRing, -rz * sideRing],
       [-fx * rearRing, -fz * rearRing],
       [fx * frontRing, fz * frontRing],
     ];
@@ -1864,22 +1834,23 @@ export class Match {
   private updateVehicles(now: number, dt: number): void {
     for (const v of this.vehicles.values()) {
       v.lockTargetId = null;
-      const sky = v.kind === 'skybike';
-      const radius = sky ? SKYBIKE_RADIUS : VEHICLE_RADIUS;
-      const bodyHeight = sky ? SKYBIKE_RIDER_HEIGHT : VEHICLE_COLLISION_HEIGHT;
-      const topSpeed = sky ? SKYBIKE_SPEED : VEHICLE_SPEED;
-      const topBoostSpeed = sky ? SKYBIKE_BOOST_SPEED : VEHICLE_BOOST_SPEED;
-      const accel = sky ? SKYBIKE_ACCEL : VEHICLE_ACCEL;
-      const reverseAccel = sky ? SKYBIKE_REVERSE_ACCEL : VEHICLE_REVERSE_ACCEL;
-      const boostAccel = sky ? SKYBIKE_BOOST_ACCEL : VEHICLE_BOOST_ACCEL;
-      const brake = sky ? SKYBIKE_BRAKE : VEHICLE_BRAKE;
-      const coastDrag = sky ? SKYBIKE_COAST_DRAG : VEHICLE_COAST_DRAG;
-      const steerResponse = sky ? SKYBIKE_STEER_RESPONSE : VEHICLE_STEER_RESPONSE;
-      const steerReturn = sky ? SKYBIKE_STEER_RETURN : VEHICLE_STEER_RETURN;
-      const maxYawRate = sky ? SKYBIKE_MAX_YAW_RATE : VEHICLE_MAX_YAW_RATE;
-      const yawResponse = sky ? SKYBIKE_YAW_RESPONSE : VEHICLE_YAW_RESPONSE;
-      const yawReturn = sky ? SKYBIKE_YAW_RETURN : VEHICLE_YAW_RETURN;
-      const collisionScrub = sky ? SKYBIKE_COLLISION_SCRUB : VEHICLE_COLLISION_SCRUB;
+      const spec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
+      const sky = spec.flying;
+      const radius = spec.radius;
+      const bodyHeight = sky ? spec.hitHeight : spec.collisionHeight;
+      const topSpeed = spec.speed;
+      const topBoostSpeed = spec.boostSpeed;
+      const accel = spec.accel;
+      const reverseAccel = spec.reverseAccel;
+      const boostAccel = spec.boostAccel;
+      const brake = spec.brake;
+      const coastDrag = spec.coastDrag;
+      const steerResponse = spec.steerResponse;
+      const steerReturn = spec.steerReturn;
+      const maxYawRate = spec.maxYawRate;
+      const yawResponse = spec.yawResponse;
+      const yawReturn = spec.yawReturn;
+      const collisionScrub = spec.collisionScrub;
       const supportRadius = sky ? radius : radius * 1.6;
 
       if (v.destroyedAt !== null) {
@@ -2148,7 +2119,7 @@ export class Match {
 
       driver.x = v.x;
       driver.z = v.z;
-      driver.y = v.y + (sky ? SKYBIKE_SEAT_HEIGHT : VEHICLE_SEAT_HEIGHT);
+      driver.y = v.y + spec.seatHeight;
       driver.vx = v.vx;
       driver.vz = v.vz;
       driver.vy = sky ? v.vy : 0;
@@ -2166,7 +2137,7 @@ export class Match {
           if (victim.y > v.y + bodyHeight + 0.15 || victim.y + PLAYER_HEIGHT < v.y - 0.15) continue;
           if (now < (v.ram.get(victim.id) ?? 0)) continue;
           v.ram.set(victim.id, now + 750);
-          this.applyDamage(victim, 55 + Math.abs(v.speed) * 1.4, driver, { kind: 'vehicle', headshot: false, multiplier: 1 }, now);
+          this.applyDamage(victim, (55 + Math.abs(v.speed) * 1.4) * spec.ramMultiplier, driver, { kind: 'vehicle', headshot: false, multiplier: 1 }, now);
         }
       }
     }
@@ -2178,7 +2149,8 @@ export class Match {
     if (!v || v.destroyedAt !== null) return;
     p.zoomed = Boolean(p.input.zoom);
     if (!p.input.fire) return;
-    if (v.kind === 'skybike') {
+    const spec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
+    if (spec.kind === 'skybike') {
       // Unlimited seeking missiles: dual pods launch alternately and auto-lock.
       if (now - p.lastShotAt < SKYBIKE_MISSILE_FIRE_INTERVAL * 1000) return;
       if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
@@ -2219,7 +2191,8 @@ export class Match {
       this.pushEvent({ type: 'missile', playerId: p.id, origin, targetId });
       return;
     }
-    const def = WEAPONS.turret;
+    const def = spec.cannon;
+    if (!def) return;
     if (now - p.lastShotAt < 1000 / def.fireRate) return;
     if (now < p.respawnProtectUntil) p.respawnProtectUntil = now;
     p.lastShotAt = now;
@@ -2227,7 +2200,7 @@ export class Match {
     const yaw = p.yaw + (Math.random() + Math.random() - 1) * spread;
     const pitch = clamp(p.pitch + (Math.random() + Math.random() - 1) * spread, -1.45, 1.45);
     const dir = forwardFrom(yaw, pitch);
-    const origin: Vec3 = [n3(p.x), n3(p.y + 1.15), n3(p.z)];
+    const origin: Vec3 = [n3(p.x), n3(p.y + def.originHeight), n3(p.z)];
     const res = this.traceHitscan(p, origin, dir, def.range, now, def.damage, 1, 'turret');
     this.pushEvent({ type: 'shot', playerId: p.id, weapon: 'turret', origin, dir, hit: res.connected, ...(res.targetId ? { targetId: res.targetId } : {}) });
   }
@@ -2301,8 +2274,11 @@ export class Match {
       const driver = v.driverId ? this.players.get(v.driverId) : null;
       if (driver && owner && driver.id !== owner.id && driver.team === ownerTeam) continue;
       if (kind === 'missile' && owner && v.driverId === owner.id) continue;
+      const vSpec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
+      // Raider and Skybike keep their legacy 1 m blast reach; Goliath is wider, Prowler smaller.
+      const hullReach = vSpec.kind === 'raider' || vSpec.flying ? 1.0 : vSpec.radius * 0.7;
       const d = dist2D(v.x, v.z, x, z);
-      if (d > radius + 1.0) continue;
+      if (d > radius + hullReach) continue;
       const vHeight = vehicleHitHeight(v.kind);
       if (y < v.y - radius * 0.5 || y > v.y + vHeight + radius * 0.5) continue;
       if (!centerInBubble && this.isPointInBubble(v.x, v.y + 1, v.z, now)) continue;
@@ -2731,13 +2707,20 @@ export class Match {
           if (v.destroyedAt !== null) continue;
           const driver = v.driverId ? this.players.get(v.driverId) : null;
           if (driver && driver.team === proj.team) continue;
-          const sky = v.kind === 'skybike';
-          const cx = v.x, cy = v.y + (sky ? 1.0 : 1.1), cz = v.z;
+          const vSpec = VEHICLE_SPECS[normalizeVehicleKind(v.kind)];
+          const cx = v.x, cy = v.y + (vSpec.flying ? 1.0 : 1.1), cz = v.z;
           const ex = nx - proj.x, ey = ny - proj.y, ez = nz - proj.z;
           const len2 = ex * ex + ey * ey + ez * ez;
           const s = len2 > 1e-9 ? clamp(((cx - proj.x) * ex + (cy - proj.y) * ey + (cz - proj.z) * ez) / len2, 0, 1) : 0;
           const qx = proj.x + ex * s, qy = proj.y + ey * s, qz = proj.z + ez * s;
-          const vehicleHitRadius = proj.kind === 'missile' ? 2.0 : (sky ? 1.3 : 1.65);
+          // Missiles keep the generous 2 m proximity fuse; solid rounds use each hull's own size.
+          const vehicleHitRadius = proj.kind === 'missile'
+            ? 2.0
+            : vSpec.flying
+              ? 1.3
+              : vSpec.kind === 'raider'
+                ? 1.65
+                : vSpec.hitHalfExtent + 0.1;
           if (Math.hypot(qx - cx, qy - cy, qz - cz) <= vehicleHitRadius && s < bestFrac) { bestFrac = s; hit = true; }
         }
         if (hit) {

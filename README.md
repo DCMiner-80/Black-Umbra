@@ -1,17 +1,18 @@
 # BLACK UMBRA
 
-BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more players. You play as a modern Special Forces operator on 3D maps and fight with rifles, snipers, grenades, Raider and Skybike vehicles, and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
+BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more players. You play as a modern Special Forces operator on 3D maps and fight with rifles, snipers, grenades, Raider, Skybike, Goliath and Prowler vehicles, and abilities like bubble shields. The game runs in the browser, and voice chat uses WebRTC.
 
 ## Features
 
 - Original modern tactical style: tactical sprint with a weapon-lowered carry pose, compass HUD, restrained military color grade, and modern weapon models.
 - Modern weapon names: MK-4 Carbine, P9 Sidearm, M12 Breacher, SR-7 Longshot, LAW Launcher, Tactical Knife and Raider Twin Cannon.
-- Drivable Raider ground vehicle with mouse and keyboard steering, boost, cannon fire and hull damage, plus the flying Skybike with unlimited seeking dual missiles, automatic target lock, altitude hold and a twin-jet turbo boost.
+- 4 drivable vehicles: the Raider ground vehicle (twin cannon, boost and ram), the flying Skybike (unlimited seeking dual missiles, automatic target lock, altitude hold and a twin-jet turbo boost), the Goliath heavy siege tank (slow, 460 hull points and a hard-hitting heavy cannon) and the Prowler fast attack buggy (light armor, high speed and rapid pulse repeaters). All have mouse and keyboard steering, boost and hull damage.
 - 5 game modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
 - The main menu shows at once: a slow or offline game server never blocks the landing page. The top bar shows CONNECTING, RECONNECTING or OFFLINE, and playlists unlock when the server connects.
-- 4 arenas (Umbra Basin, Citadel Nine, Frostline and Umbra Depths) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles.
+- 6 arenas (Umbra Basin, Citadel Nine, Frostline, Umbra Depths, Cinder Reach and Harbor Zero) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles. Cinder Reach and Harbor Zero add smelter and canal tunnels, raised decks and 10 vehicles each, including Goliath and Prowler spawns.
 - 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available. High-quality ambient occlusion skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show clean explosions.
+- Procedural background battle music during matches: a 124 BPM D minor groove with synthesized drums, bass and lead layers over the ambient pad. The mix grows louder and adds the lead layer in the final 30 seconds. No audio files are loaded, and the Music Volume slider in Settings controls it.
 - Theater mode that saves your matches and plays them back.
 - Server-verified Developer Mode for testing, locked by a private server key.
 - Performance work for both GPU and CPU: batched world geometry, lighter shadows and post-processing, adaptive render resolution, HUD DOM reuse, fewer per-frame allocations, lighter audio voice handling and server bot/snapshot optimizations.
@@ -117,16 +118,16 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 
 - `W A S D` — move. Hold forward on the ground while not aiming, firing, or reloading to build into a tactical sprint.
 - Mouse — aim. While driving the Raider or Skybike, mouse X steers the vehicle and mouse Y keeps the camera pitch.
-- `Left click` — fire weapon. In the Raider, fires the twin cannon. In the Skybike, fires unlimited seeking dual missiles that lock on automatically and launch one after another.
+- `Left click` — fire weapon. In the Raider, fires the twin cannon. In the Goliath, fires the heavy cannon. In the Prowler, fires the rapid pulse repeaters. In the Skybike, fires unlimited seeking dual missiles that lock on automatically and launch one after another.
 - `Right click` — throw a frag grenade. You start with 5 frags, and each throw has a 650 ms cooldown.
-- `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights on foot. `Shift` boosts the Skybike. `Shift` does not boost the Raider; the Raider boosts with `Space`.
+- `Shift` (hold) or `Middle click` (hold) — zoom / aim down sights on foot. `Shift` boosts the Skybike. `Shift` does not boost ground vehicles; the Raider, Goliath and Prowler boost with `Space`.
 - `Q` — alternate frag grenade key.
 - `G` — throw a plasma grenade.
 - `R` — reload.
-- `Space` — jump on foot, rise in the Skybike, or boost in the Raider. Release it in the Skybike to hold your current altitude.
+- `Space` — jump on foot, rise in the Skybike, or boost in the Raider, Goliath or Prowler. Release it in the Skybike to hold your current altitude.
 - `C` — crouch. Press it while moving to slide. Hold it in the Skybike to descend, then release it to hold your altitude.
 - `F` — melee strike.
-- `E` — enter or exit the Raider or Skybike vehicle.
+- `E` — enter or exit the Raider, Skybike, Goliath or Prowler vehicle.
 - `X` — deploy bubble shield.
 - `1` / `2` / mouse wheel — swap weapons.
 - `Z` — drop the flag or skull.
@@ -138,7 +139,11 @@ You can edit or delete `.env.local` at any time to change or remove the saved ke
 
 Raider driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the cannon, and `E` exits.
 
-Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires unlimited seeking dual missiles that lock on automatically and launch one after another from alternating pods, and `E` exits. Once the Skybike takes off, releasing `Space` or `C` holds its current altitude so it stays in the air. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`. Hold `W` + `Shift` for the Skybike turbo boost: top speed rises from 18 m/s to 27 m/s, twin rear boost cones and exhaust jets light up, the camera widens, and the HUD boost row turns orange and shows `TURBO`.
+Skybike flight controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` rises, `C` sinks, `Shift` boosts, left click fires unlimited seeking dual missiles that lock on automatically and launch one after another from alternating pods, and `E` exits. Once the Skybike takes off, releasing `Space` or `C` holds its current altitude so it stays in the air. The Skybike hovers above the ground, decks and ramps. `Shift` boosts only the Skybike; the Raider boosts with `Space`. The Goliath and Prowler also boost with `Space`. Hold `W` + `Shift` for the Skybike turbo boost: top speed rises from 18 m/s to 27 m/s, twin rear boost cones and exhaust jets light up, the camera widens, and the HUD boost row turns orange and shows `TURBO`.
+
+Goliath driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the heavy cannon, and `E` exits. The Goliath is a heavy siege tank with 460 hull points, a top speed of 10 m/s (14.5 m/s with boost), a slow cannon that hits hard (80 damage per shot), a wider hull and 1.5x ram damage.
+
+Prowler driving controls: `W` / `S` control throttle and brake/reverse, `A` / `D` or mouse X steer, `Space` boosts, left click fires the twin pulse repeaters, and `E` exits. The Prowler is a fast attack buggy with 150 hull points, a top speed of 20 m/s (29 m/s with boost), rapid pulse repeaters (9 damage per shot at 6.5 shots per second), a small hull and 0.75x ram damage.
 
 ## Developer Mode
 
@@ -227,6 +232,8 @@ Extra browser playtests cover the operator model, HUD controls, right-click frag
 - `scripts/browser-devmode.mjs`
 - `scripts/browser-perf.mjs`
 
+Unit suites also cover the new vehicles (`tests/vehicle-kinds-swarm.test.ts`) and the battle music (`tests/battle-music-swarm.test.ts`).
+
 Run a playtest against a served build with `BASE_URL=<your-server-url> node scripts/browser-grenades.mjs` after `npm run build && npm start` (use the same pattern for the other scripts that accept `BASE_URL`). The Developer Mode playtest starts its own temporary server with a random key, so it needs no key setup:
 
 ```bash
@@ -246,5 +253,6 @@ Set `SHOTS_DIR=screenshots/<folder>` for the vehicle or Developer Mode scripts i
 - **Launcher asks for the key again:** `.env.local` was deleted or does not contain a non-empty `DEVELOPER_MODE_KEY` line. Enter the key once and the launcher saves it again.
 - **Public tunnel link does not load:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `.tools/watch.log` and `.tools/tunnel.log` there. The link only works while this PC is on, the user is signed in, and the internet works. If the domain sign-in expired, run `npm run tunnel:setup` again.
 - **New game changes do not show on the public link:** run `npm run tunnel:publish` in the project folder, then reload the page with `Ctrl+F5`. Check `.tools/watch.log` and `.tools/tunnel.log` in `C:\Users\Dcimi\Black-Umbra-Public`.
+- **No music or sound:** click or press a key once in the game to unlock browser audio, then check **Settings → Music Volume** and **Master Volume**. Music starts when a match begins and adds a lead layer in the final 30 seconds.
 - **Community page shows CONNECTING or RECONNECTING:** the menu still shows, but online play needs the public tunnel. In `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:stay` and check `https://black-umbra.dcminer80.dpdns.org/api/health`. If the page shows an old build, publish the site again from Freebuff Desktop, then reload the page with `Ctrl+F5`.
 - **Autostart task is missing:** in `C:\Users\Dcimi\Black-Umbra-Public`, run `npm run tunnel:autostart` again. If Windows blocks it, run PowerShell as administrator.
