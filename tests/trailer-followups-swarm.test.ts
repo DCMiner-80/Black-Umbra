@@ -1,4 +1,4 @@
-// Trailer follow-up work: lighter menu loop, mobile sound hint and trailer captions/text.
+// Trailer follow-up work: lighter silent menu loop, procedural menu music and trailer captions/text.
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,8 +10,8 @@ const mainMenu = read('src/app/MainMenu.tsx');
 const modals = read('src/app/Modals.tsx');
 const appCss = read('src/styles/app.css');
 
-describe('lighter main-menu trailer loop', () => {
-  it('ships a small MP4 loop with an audio track and faststart', () => {
+describe('lighter main-menu visual loop', () => {
+  it('ships a small silent MP4 visual loop with faststart', () => {
     const loopPath = path.join(ROOT, 'public/video/menu-loop.mp4');
     expect(fs.existsSync(loopPath), 'public/video/menu-loop.mp4 must exist').toBe(true);
     const stat = fs.statSync(loopPath);
@@ -24,9 +24,10 @@ describe('lighter main-menu trailer loop', () => {
     const mdat = bytes.indexOf('mdat');
     expect(moov).toBeGreaterThan(0);
     expect(mdat).toBeGreaterThan(moov);
-    // The menu loop must carry sound so the TRAILER SOUND toggle hears audio.
-    expect(bytes.includes(Buffer.from('soun')), 'menu-loop.mp4 must have an audio track').toBe(true);
-    expect(bytes.includes(Buffer.from('mp4a')), 'menu-loop.mp4 must contain AAC audio').toBe(true);
+    // Music now comes from WebAudio, so the background loop carries no audio track.
+    expect(bytes.includes(Buffer.from('soun')), 'menu-loop.mp4 must not have an audio track').toBe(false);
+    expect(bytes.includes(Buffer.from('mp4a')), 'menu-loop.mp4 must not contain AAC audio').toBe(false);
+    expect(bytes.includes(Buffer.from('avc1')), 'menu-loop.mp4 must keep its H.264 video track').toBe(true);
   });
 
   it('plays the small loop behind the menu and keeps the full trailer for the modal', () => {
@@ -39,7 +40,8 @@ describe('lighter main-menu trailer loop', () => {
     expect(menuVideo).toContain('src="/video/menu-loop.mp4"');
     expect(menuVideo).toContain('poster="/images/trailer-poster.jpg"');
     expect(menuVideo).toContain('autoPlay');
-    expect(menuVideo).toContain('muted={!trailerSoundOn || trailerCinema}');
+    expect(menuVideo).toContain('muted');
+    expect(menuVideo).not.toContain('muted={');
     expect(menuVideo).toContain('loop');
     expect(menuVideo).toContain('playsInline');
     expect(mainMenu).not.toContain('black-umbra-trailer.mp4');
@@ -53,32 +55,35 @@ describe('lighter main-menu trailer loop', () => {
   });
 });
 
-describe('mobile trailer sound hint and gesture unmute', () => {
-  it('shows TAP FOR SOUND while the trailer is muted and hides it when sound is on', () => {
-    expect(mainMenu).toContain('trailer-sound-hint');
+describe('menu music hint and gesture start', () => {
+  it('shows TAP FOR SOUND while menu music is off and hides it when music is on', () => {
+    expect(mainMenu).toContain('menu-music-hint');
     expect(mainMenu).toContain('TAP FOR SOUND');
-    expect(mainMenu).toMatch(/!trailerSoundOn && !trailerCinema \? \([\s\S]*?trailer-sound-hint/);
-    expect(mainMenu).toContain('TRAILER SOUND OFF');
-    expect(mainMenu).toContain('TRAILER SOUND ON');
-    expect(mainMenu).toContain('trailer-sound-toggle${trailerSoundOn && !trailerCinema ? \' is-on\' : \'\'}');
+    expect(mainMenu).toMatch(/!musicOn && !trailerCinema \? \([\s\S]*?menu-music-hint/);
+    expect(mainMenu).toContain('MENU MUSIC OFF');
+    expect(mainMenu).toContain('MENU MUSIC ON');
+    expect(mainMenu).toContain('menu-music-toggle${musicOn && !trailerCinema ? \' is-on\' : \'\'}');
+    expect(mainMenu).toContain('data-menu-music={musicOn ? (trailerCinema ? \'paused\' : \'on\') : \'off\'}');
   });
 
-  it('unmutes and starts playback directly inside the sound toggle click', () => {
-    const start = mainMenu.indexOf('const toggleTrailerSound = () => {');
+  it('starts the procedural score directly inside the gesture and toggle handlers', () => {
+    const start = mainMenu.indexOf('const playMenuMusic = () => {');
     expect(start).toBeGreaterThan(-1);
     const end = mainMenu.indexOf('const connectionText =', start);
     expect(end).toBeGreaterThan(start);
-    const toggle = mainMenu.slice(start, end);
-    expect(toggle).toContain('const next = !trailerSoundOn;');
-    expect(toggle).toContain('setTrailerSoundOn(next);');
-    expect(toggle).toContain('video.muted = trailerCinema || !next;');
-    expect(toggle).toContain('const started = video.play();');
-    expect(toggle).toContain('started.catch(() => {');
-    expect(mainMenu).toContain('onClick={toggleTrailerSound}');
+    const block = mainMenu.slice(start, end);
+    expect(block).toContain('const attempt = ++musicAttemptRef.current;');
+    expect(block).toContain('const music = musicRef.current;');
+    expect(block).toContain('music.play()');
+    expect(block).toContain('musicRef.current?.stop()');
+    expect(block).toContain('if (musicOn) {');
+    expect(mainMenu).toContain('onClick={toggleMenuMusic}');
+    expect(mainMenu).toContain('new MenuMusic()');
+    expect(mainMenu).toContain("import { MenuMusic } from './menuMusic';");
     // The hint pill is styled near the toggle on desktop and phones, with reduced-motion support.
-    expect(appCss).toMatch(/\.trailer-sound-hint \{[^}]*position: fixed;[^}]*pointer-events: none;/s);
-    expect(appCss).toMatch(/@media \(max-width: 720px\) \{[\s\S]*?\.trailer-sound-hint \{/);
-    expect(appCss).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.trailer-sound-hint \{ animation: none; \}/);
+    expect(appCss).toMatch(/\.menu-music-hint \{[^}]*position: fixed;[^}]*pointer-events: none;/s);
+    expect(appCss).toMatch(/@media \(max-width: 720px\) \{[\s\S]*?\.menu-music-hint \{/);
+    expect(appCss).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.menu-music-hint \{ animation: none; \}/);
   });
 });
 

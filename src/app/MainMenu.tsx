@@ -13,6 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { DEFAULT_SETTINGS } from '../../shared/types';
 import type { PlaylistId, PlayerProfile, QueueUpdate, RoomSettings, RoomSummary } from '../../shared/types';
 import type { DailyChallengeBoard } from '../../shared/challenges';
 import type { CareerData, Progress } from './progression';
@@ -20,6 +21,7 @@ import type { SocketStatus } from './socket';
 import type { MenuTab } from './types';
 import { CustomGamesTab } from './CustomGamesTab';
 import { PlayTab } from './PlayTab';
+import { MenuMusic } from './menuMusic';
 import { DeveloperCredit, EmblemBadge, LogoMark } from './ui';
 
 interface MainMenuProps {
@@ -49,6 +51,9 @@ interface MainMenuProps {
   onOpenSettings: () => void;
   onOpenHowTo: () => void;
   onOpenAccount?: () => void;
+  /** Effective menu music level uses Master Volume x Music Volume from Settings. */
+  musicVolume?: number;
+  masterVolume?: number;
 }
 
 export function MainMenu(props: MainMenuProps) {
@@ -79,56 +84,74 @@ export function MainMenu(props: MainMenuProps) {
     onOpenSettings,
     onOpenHowTo,
     onOpenAccount,
+    musicVolume = DEFAULT_SETTINGS.musicVolume,
+    masterVolume = DEFAULT_SETTINGS.masterVolume,
   } = props;
 
-  const trailerVideoRef = useRef<HTMLVideoElement | null>(null);
-  const [trailerSoundOn, setTrailerSoundOn] = useState(false);
+  const musicRef = useRef<MenuMusic | null>(null);
+  const musicAttemptRef = useRef(0);
+  const [musicOn, setMusicOn] = useState(false);
   const [trailerCinema, setTrailerCinema] = useState(false);
+  const effectiveMusicVolume = musicVolume * masterVolume;
 
   useEffect(() => {
     if (tab !== 'play') setTrailerCinema(false);
   }, [tab]);
 
-  // Browsers block sound before the first click or key press. Start muted, then turn
-  // the trailer sound on at the first interaction, or with the sound button.
   useEffect(() => {
-    if (tab !== 'play' || trailerSoundOn) return;
-    const enableSound = (event: Event) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest?.('.trailer-sound-toggle')) return;
-      setTrailerSoundOn(true);
-    };
-    window.addEventListener('pointerdown', enableSound, { once: true });
-    window.addEventListener('keydown', enableSound, { once: true });
+    const music = new MenuMusic();
+    musicRef.current = music;
     return () => {
-      window.removeEventListener('pointerdown', enableSound);
-      window.removeEventListener('keydown', enableSound);
+      musicAttemptRef.current += 1;
+      music.dispose();
+      musicRef.current = null;
     };
-  }, [tab, trailerSoundOn]);
+  }, []);
 
-  // If a browser blocks sound for this play call, fall back to muted playback.
   useEffect(() => {
-    if (tab !== 'play') return;
-    const video = trailerVideoRef.current;
-    if (!video || !video.paused) return;
-    void video.play().catch(() => setTrailerSoundOn(false));
-  }, [tab, trailerSoundOn, trailerCinema]);
+    musicRef.current?.setVolume(effectiveMusicVolume);
+  }, [effectiveMusicVolume]);
 
-  // Unmute directly inside the click so phones (iOS and Android) treat it as a user gesture.
-  const toggleTrailerSound = () => {
-    const next = !trailerSoundOn;
-    setTrailerSoundOn(next);
-    const video = trailerVideoRef.current;
-    if (!video) return;
-    video.muted = trailerCinema || !next;
-    if (next) {
-      const started = video.play();
-      if (started && typeof started.catch === 'function') {
-        started.catch(() => {
-          video.muted = true;
-          setTrailerSoundOn(false);
-        });
-      }
+  // The menu score plays under every menu tab. Pause it while the trailer modal is open.
+  useEffect(() => {
+    musicRef.current?.setSuppressed(trailerCinema);
+  }, [trailerCinema]);
+
+  // Browsers block audio before the first click or key press. Start the menu score
+  // at the first interaction, or with the MENU MUSIC button.
+  const playMenuMusic = () => {
+    const attempt = ++musicAttemptRef.current;
+    setMusicOn(true);
+    const music = musicRef.current;
+    if (!music) return;
+    void music.play().then((started) => {
+      if (musicAttemptRef.current === attempt && !started) setMusicOn(false);
+    });
+  };
+
+  useEffect(() => {
+    if (musicOn) return;
+    const enableMusic = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('.menu-music-toggle')) return;
+      playMenuMusic();
+    };
+    window.addEventListener('pointerdown', enableMusic, { once: true });
+    window.addEventListener('keydown', enableMusic, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', enableMusic);
+      window.removeEventListener('keydown', enableMusic);
+    };
+  }, [musicOn]);
+
+  // Start or stop directly inside the click so phones (iOS and Android) treat it as a user gesture.
+  const toggleMenuMusic = () => {
+    if (musicOn) {
+      musicAttemptRef.current += 1;
+      setMusicOn(false);
+      musicRef.current?.stop();
+    } else {
+      playMenuMusic();
     }
   };
 
@@ -141,16 +164,15 @@ export function MainMenu(props: MainMenuProps) {
         : 'CONNECTING';
 
   return (
-    <div className={`menu-shell menu-shell--${tab}`}>
+    <div className={`menu-shell menu-shell--${tab}`} data-menu-music={musicOn ? (trailerCinema ? 'paused' : 'on') : 'off'}>
       <div className={`menu-bg${tab === 'play' ? ' menu-bg--trailer' : ''}`} style={{ backgroundImage: `url(${tab === 'play' ? '/images/hero.jpg' : '/images/map-hero.jpg'})` }}>
         {tab === 'play' ? (
           <video
-            ref={trailerVideoRef}
             className="menu-trailer-video"
             src="/video/menu-loop.mp4"
             poster="/images/trailer-poster.jpg"
             autoPlay
-            muted={!trailerSoundOn || trailerCinema}
+            muted
             loop
             playsInline
             preload="auto"
@@ -254,25 +276,21 @@ export function MainMenu(props: MainMenuProps) {
         )}
       </main>
 
-      {tab === 'play' ? (
-        <>
-          {!trailerSoundOn && !trailerCinema ? (
-            <span className="trailer-sound-hint" aria-hidden="true">
-              TAP FOR SOUND
-            </span>
-          ) : null}
-          <button
-            type="button"
-            className={`trailer-sound-toggle${trailerSoundOn && !trailerCinema ? ' is-on' : ''}`}
-            onClick={toggleTrailerSound}
-            aria-pressed={trailerSoundOn}
-            aria-label={trailerSoundOn ? 'Turn trailer sound off' : 'Turn trailer sound on'}
-          >
-            {trailerSoundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
-            {trailerSoundOn ? 'TRAILER SOUND ON' : 'TRAILER SOUND OFF'}
-          </button>
-        </>
+      {!musicOn && !trailerCinema ? (
+        <span className="menu-music-hint" aria-hidden="true">
+          TAP FOR SOUND
+        </span>
       ) : null}
+      <button
+        type="button"
+        className={`menu-music-toggle${musicOn && !trailerCinema ? ' is-on' : ''}`}
+        onClick={toggleMenuMusic}
+        aria-pressed={musicOn}
+        aria-label={musicOn ? 'Turn menu music off' : 'Turn menu music on'}
+      >
+        {musicOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
+        {musicOn ? 'MENU MUSIC ON' : 'MENU MUSIC OFF'}
+      </button>
 
       <DeveloperCredit />
 

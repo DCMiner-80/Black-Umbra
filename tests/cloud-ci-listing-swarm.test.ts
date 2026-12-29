@@ -121,7 +121,7 @@ describe('Community listing kit and CI browser checks', () => {
     const script = read('scripts/browser-ci.mjs');
     expect(script).toContain('video.menu-trailer-video');
     expect(script).toContain('/video/menu-loop.mp4');
-    expect(script).toContain('.trailer-sound-toggle');
+    expect(script).toContain('.menu-music-toggle');
     expect(script).toContain('.trailer-cc-toggle');
     expect(script).toContain('.trailer-text-version');
     expect(script).toContain('.onboarding-guide');

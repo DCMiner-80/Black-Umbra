@@ -20,7 +20,7 @@ What is inside
 - Practice Range: a private Training Range lobby with recruit bots and vehicles.
 - Forge: build and share custom maps with BU-FORGE-1: codes.
 - Theater: watch saved matches, scrub replays and export film files.
-- Trailer and menu loop: a 40-second gameplay trailer with live M.O.A.B. detonation, captions and a text version, plus a small 7.2-second sound loop on the main menu.
+- Trailer and menu music: a 40-second gameplay trailer with live M.O.A.B. detonation, captions and a text version, plus an original procedural main-menu score that changes layers across eight sections (about 83.5 seconds before it repeats) over a small silent 7.2-second visual loop.
 - Smarter bots, squads and reconnect: bots drive all six vehicles, fight enemy vehicles and flee an incoming M.O.A.B. Queue your whole squad together with skill-aware matchmaking. If your connection drops, a bot covers you and you can resume the same match.
 - Controls: keyboard and mouse with key rebinding, gamepad, and touch controls on phones and tablets. Quality settings are in Settings.
 

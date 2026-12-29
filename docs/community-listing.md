@@ -40,7 +40,7 @@ Use option 1.
 - **Practice Range:** a private Training Range lobby with recruit bots and vehicles.
 - **Forge:** build and share custom maps with `BU-FORGE-1:` codes.
 - **Theater:** watch saved matches, scrub replays and export film files.
-- **Trailer and menu loop:** a 40-second gameplay trailer with live M.O.A.B. detonation, captions and a text version, plus a small 7.2-second sound loop on the main menu.
+- **Trailer and menu music:** a 40-second gameplay trailer with live M.O.A.B. detonation, captions and a text version, plus an original procedural main-menu score that changes layers across eight sections (about 83.5 seconds before it repeats) over a small silent 7.2-second visual loop.
 - **Smarter bots, squads and reconnect:** bots drive all six vehicles, fight enemy vehicles and flee an incoming M.O.A.B. Queue your whole squad together with skill-aware matchmaking. If your connection drops, a bot covers you and you can resume the same match.
 - **Controls:** keyboard and mouse with key rebinding, gamepad, and touch controls on phones and tablets. Quality settings are in Settings.
 
@@ -63,7 +63,7 @@ Use option 1.
 
 - Capture fresh stills with `node scripts/capture-listing-shot.mjs` after a build. The script starts its own temporary server, registers a demo account on that temp server, and writes 1280x720 stills to `screenshots/community-listing/` (ignored by git):
   - `gameplay.png` — first-person live match view (best pick for the community card)
-  - `menu.png` — main menu over the small trailer loop (captured before sign-in; the daily-orders card sits below the fold)
+  - `menu.png` — main menu over the small silent visual loop (captured before sign-in; the daily-orders card sits below the fold)
   - `onboarding.png` — first-run NEW OPERATOR BRIEFING guide
   - `trailer-modal.png` — WATCH TRAILER player with captions turned on
   - `leaderboard.png` — Operator Account and global TOP OPERATORS leaderboard

@@ -305,44 +305,50 @@ async function main() {
     check('Full 40s trailer file is still served', fullHead.ok && fullHead.bytes > 5_000_000 && fullHead.type.startsWith('video/mp4'), `${fullHead.status} ${fullHead.bytes} bytes ${fullHead.type}`);
   }
 
-  // ---------- Sound toggle and mobile hint ----------
-  const soundToggle = page.locator('.trailer-sound-toggle').first();
-  if ((await soundToggle.count()) === 1 && (await soundToggle.isVisible())) {
-    const labelBefore = (await soundToggle.innerText()).replace(/\s+/g, ' ').trim();
-    const mutedBefore = await menuVideo.evaluate((v) => v.muted).catch(() => null);
-    const hintCount = await page.locator('.trailer-sound-hint').count();
-    const hintBefore = hintCount > 0 && (await page.locator('.trailer-sound-hint').first().isVisible().catch(() => false));
-    await soundToggle.click();
-    const soundOn = await waitFor(async () => {
-      const state = await menuVideo.evaluate((v) => v.muted).catch(() => true);
-      const cls = await soundToggle.getAttribute('class');
-      const pressed = await soundToggle.getAttribute('aria-pressed');
-      return state === false && /is-on/.test(cls || '') && pressed === 'true';
+  // ---------- Menu music toggle and mobile hint ----------
+  const musicToggle = page.locator('.menu-music-toggle').first();
+  const musicShell = page.locator('.menu-shell').first();
+  const readMusicState = () => musicShell.getAttribute('data-menu-music').catch(() => null);
+  if ((await musicToggle.count()) === 1 && (await musicToggle.isVisible())) {
+    const labelBefore = (await musicToggle.innerText()).replace(/\s+/g, ' ').trim();
+    const videoMuted = await menuVideo.evaluate((v) => v.muted).catch(() => null);
+    const musicBefore = await readMusicState();
+    const hintCount = await page.locator('.menu-music-hint').count();
+    const hintBefore = hintCount > 0 && (await page.locator('.menu-music-hint').first().isVisible().catch(() => false));
+    await musicToggle.click();
+    const musicOn = await waitFor(async () => {
+      const state = await readMusicState();
+      const cls = await musicToggle.getAttribute('class');
+      const pressed = await musicToggle.getAttribute('aria-pressed');
+      return state === 'on' && /is-on/.test(cls || '') && pressed === 'true';
     }, 3500);
-    const hintAfter = await page.locator('.trailer-sound-hint').first().isVisible().catch(() => false);
-    check('Trailer sound toggle starts off (muted) and turns sound on', /SOUND OFF/i.test(labelBefore) && mutedBefore === true && soundOn.ok, `${labelBefore} muted=${mutedBefore} hint=${hintBefore}->${hintAfter}`);
-    // webkitAudioDecodedByteCount is Chromium-only; this CI runs Playwright Chromium.
-    const audioDecoded = await waitFor(async () => {
-      const audio = await menuVideo.evaluate((v) => ({
-        decoded: typeof v.webkitAudioDecodedByteCount === 'number' ? v.webkitAudioDecodedByteCount : -1,
-        muted: v.muted,
-        paused: v.paused,
-      })).catch(() => null);
-      return audio && audio.decoded > 0 && audio.muted === false && audio.paused === false ? audio : null;
-    }, 4000);
-    check('Menu loop has an audio track and decodes sound after unmute', audioDecoded.ok, audioDecoded.ok ? `decoded=${audioDecoded.value.decoded} muted=${audioDecoded.value.muted} paused=${audioDecoded.value.paused}` : 'no unmuted audio decoded');
+    const hintAfter = await page.locator('.menu-music-hint').first().isVisible().catch(() => false);
+    check(
+      'Menu music toggle starts off, turns on and the background video stays muted',
+      /MUSIC OFF/i.test(labelBefore) && musicBefore === 'off' && videoMuted === true && musicOn.ok,
+      `${labelBefore} state=${musicBefore} videoMuted=${videoMuted} hint=${hintBefore}->${hintAfter}`,
+    );
+    const labelOn = (await musicToggle.innerText()).replace(/\s+/g, ' ').trim();
     if (hintCount > 0) {
-      check('Sound hint is shown while muted and hides once sound is on', hintBefore && !hintAfter, `before=${hintBefore} after=${hintAfter}`);
+      check('Menu music label and TAP FOR SOUND hint update when music is on', /MUSIC ON/i.test(labelOn) && hintBefore && !hintAfter, `${labelOn} before=${hintBefore} after=${hintAfter}`);
     } else {
-      check('Mobile sound hint element is present', false, '.trailer-sound-hint not found');
+      check('Mobile sound hint element is present', false, '.menu-music-hint not found');
     }
+    await musicToggle.click();
+    const musicOff = await waitFor(async () => (await readMusicState()) === 'off' && (await musicToggle.getAttribute('aria-pressed')) === 'false', 2500);
+    check('Menu music toggle turns music off again', musicOff.ok, `state=${await readMusicState()}`);
+    await musicToggle.click();
+    const musicOnAgain = await waitFor(async () => (await readMusicState()) === 'on', 2500);
+    check('Menu music toggle turns music back on', musicOnAgain.ok);
   } else {
-    check('Trailer sound toggle is present on Play tab', false);
+    check('Menu music toggle is present on the main menu', false);
   }
 
   // ---------- Trailer modal: playback, captions, text version ----------
   const trailerBtn = page.getByRole('button', { name: /WATCH TRAILER/i }).first();
   await trailerBtn.click();
+  const trailerPaused = await waitFor(async () => (await readMusicState()) === 'paused', 2500);
+  check('Menu music pauses while the trailer modal is open', trailerPaused.ok, `state=${await readMusicState()}`);
   const trailerVideo = page.locator('video.trailer-video').first();
   const trailerReady = await waitFor(async () => (await trailerVideo.count()) === 1 && (await trailerVideo.evaluate((v) => v.readyState)) >= 2, 15000);
   if (!trailerReady.ok) {
@@ -382,6 +388,8 @@ async function main() {
   const modalClose = page.locator('.modal-card .modal-close').first();
   if (await modalClose.count()) await modalClose.click().catch(() => {});
   await waitFor(async () => (await page.locator('video.trailer-video').count()) === 0, 5000);
+  const musicResumed = await waitFor(async () => (await readMusicState()) === 'on', 3000);
+  check('Menu music resumes after the trailer modal closes', musicResumed.ok, `state=${await readMusicState()}`);
 
   // ---------- Onboarding replay from the field manual ----------
   try {

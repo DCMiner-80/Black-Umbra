@@ -1327,6 +1327,8 @@ export default function App() {
               dailyChallenges={dailyChallenges}
               accountSignedIn={accountSignedIn}
               activePanel={activePanel}
+              musicVolume={settings.musicVolume}
+              masterVolume={settings.masterVolume}
               onQueue={handleQueue}
               onCancelQueue={handleCancelQueue}
               onCreateRoom={handleCreateRoom}
