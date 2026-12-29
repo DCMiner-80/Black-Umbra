@@ -103,6 +103,8 @@ export interface EngineCallbacks {
   onToggleMute?: (id: string) => void;
   onReportPlayer?: (id: string) => void;
   onKickPlayer?: (id: string) => void;
+  onPauseChange?: (paused: boolean) => void;
+  onMuteChange?: (muted: boolean) => void;
   initialSafety?: EngineSafetyState;
 }
 
@@ -918,10 +920,9 @@ export class GameEngine {
     this.clearInputs();
     this.sendNeutral();
     this.hud.setBriefing(false);
-    this.hud.setPaused(false);
     this.hud.setLocked(false);
     this.briefingOpen = false;
-    this.paused = false;
+    this.setPausedState(false);
     const canvas = this.renderer?.domElement;
     if (canvas && document.pointerLockElement === canvas) {
       try {
@@ -935,6 +936,11 @@ export class GameEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.paused) {
+      this.paused = false;
+      this.hud.setPaused(false);
+      this.callbacks.onPauseChange?.(false);
+    }
     cancelAnimationFrame(this.raf);
     this.audio.vehicleStop();
     this.vehicleAudioActive = false;
@@ -1530,10 +1536,9 @@ export class GameEngine {
     this.hud.setScoreboardVisible(false);
     this.scoreboardShown = false;
     this.hud.setBriefing(false);
-    this.hud.setPaused(false);
     this.hud.setLocked(false);
     this.briefingOpen = false;
-    this.paused = false;
+    this.setPausedState(false);
     if (this.renderer && document.pointerLockElement === this.renderer.domElement) {
       try {
         document.exitPointerLock();
@@ -1962,12 +1967,27 @@ export class GameEngine {
 
   private resumeBattle(): void {
     this.audio.ensure();
-    if (!this.audio.ready) this.audio.startMusic();
     if (this.fallbackActive) {
       this.activateFallback(false);
       return;
     }
+    this.setPausedState(false);
+    this.audio.startMusic();
     this.requestPointer();
+  }
+
+  /** Single place for pause changes so the HUD, React overlay and music stay in sync. */
+  private setPausedState(paused: boolean): void {
+    const next = Boolean(paused);
+    if (next === this.paused) return;
+    this.paused = next;
+    this.hud.setPaused(next);
+    this.callbacks.onPauseChange?.(next);
+    if (next) {
+      this.audio.stopMusic();
+    } else if (this.snapshot && this.renderer && !this.briefingOpen && !this.ended && !this.disposed) {
+      this.audio.startMusic();
+    }
   }
 
   private inputLive(): boolean {
@@ -1981,11 +2001,10 @@ export class GameEngine {
   private activateFallback(announce: boolean): void {
     this.fallbackActive = true;
     this.hasLockedOnce = true;
-    this.paused = false;
     this.briefingOpen = false;
     this.suppressPause = false;
     this.hud.setBriefing(false);
-    this.hud.setPaused(false);
+    this.setPausedState(false);
     this.hud.setLocked(true);
     this.audio.ensure();
     this.audio.startMusic();
@@ -2001,14 +2020,14 @@ export class GameEngine {
 
   private toggleFallbackPause(): void {
     if (this.ended || !this.fallbackActive) return;
-    this.paused = !this.paused;
+    const next = !this.paused;
     this.clearInputs();
     this.sendNeutral();
-    if (this.paused && this.scoreboardShown) {
+    if (next && this.scoreboardShown) {
       this.scoreboardShown = false;
       this.hud.setScoreboardVisible(false);
     }
-    this.hud.setPaused(this.paused);
+    this.setPausedState(next);
   }
 
   /** Touch PAUSE button: use the same pause state as Escape/free-cursor mode. */
@@ -2027,15 +2046,13 @@ export class GameEngine {
       } catch {
         // The explicit paused state below still opens the menu.
       }
-      this.paused = true;
-      this.hud.setPaused(true);
+      this.setPausedState(true);
       return;
     }
     this.fallbackActive = true;
     this.hasLockedOnce = true;
-    this.paused = true;
     this.hud.setLocked(true);
-    this.hud.setPaused(true);
+    this.setPausedState(true);
   }
 
   private leaveMatch(): void {
@@ -2081,11 +2098,10 @@ export class GameEngine {
     if (isLocked) {
       this.fallbackActive = false;
       this.hasLockedOnce = true;
-      this.paused = false;
       this.briefingOpen = false;
       this.suppressPause = false;
       this.hud.setBriefing(false);
-      this.hud.setPaused(false);
+      this.setPausedState(false);
       this.hud.setLocked(true);
       this.audio.ensure();
       this.audio.startMusic();
@@ -2103,8 +2119,7 @@ export class GameEngine {
       }
       this.sendNeutral();
       if (!this.ended && !this.suppressPause && this.hasLockedOnce) {
-        this.paused = true;
-        this.hud.setPaused(true);
+        this.setPausedState(true);
       }
     }
   }
@@ -2228,6 +2243,7 @@ export class GameEngine {
     if (code === 'KeyM') {
       const m = this.audio.toggleMuted();
       this.hud.setMuted(m);
+      this.callbacks.onMuteChange?.(m);
       return;
     }
     const handled = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyQ', 'KeyG', 'KeyF', 'KeyE', 'KeyX', 'KeyZ', 'Digit1', 'Digit2', 'ShiftLeft'];

@@ -1,4 +1,4 @@
-// Trailer follow-up work: lighter silent menu loop, procedural menu music and trailer captions/text.
+// Trailer follow-up work: lighter silent menu loop, arena menu music and trailer captions/text.
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,14 +59,14 @@ describe('menu music hint and gesture start', () => {
   it('shows TAP FOR SOUND while menu music is off and hides it when music is on', () => {
     expect(mainMenu).toContain('menu-music-hint');
     expect(mainMenu).toContain('TAP FOR SOUND');
-    expect(mainMenu).toMatch(/!musicOn && !trailerCinema \? \([\s\S]*?menu-music-hint/);
+    expect(mainMenu).toMatch(/!musicOn && !suppressed \? \([\s\S]*?menu-music-hint/);
     expect(mainMenu).toContain('MENU MUSIC OFF');
     expect(mainMenu).toContain('MENU MUSIC ON');
-    expect(mainMenu).toContain('menu-music-toggle${musicOn && !trailerCinema ? \' is-on\' : \'\'}');
-    expect(mainMenu).toContain('data-menu-music={musicOn ? (trailerCinema ? \'paused\' : \'on\') : \'off\'}');
+    expect(mainMenu).toContain('menu-music-toggle${musicOn && !suppressed ? \' is-on\' : \'\'}');
+    expect(mainMenu).toMatch(/data-menu-music=\{musicOn \? \(suppressed \? 'paused' : 'on'\) : 'off'\}/);
   });
 
-  it('starts the procedural score directly inside the gesture and toggle handlers', () => {
+  it('starts the non-looping arena score directly inside the gesture and toggle handlers', () => {
     const start = mainMenu.indexOf('const playMenuMusic = () => {');
     expect(start).toBeGreaterThan(-1);
     const end = mainMenu.indexOf('const connectionText =', start);
@@ -78,8 +78,11 @@ describe('menu music hint and gesture start', () => {
     expect(block).toContain('musicRef.current?.stop()');
     expect(block).toContain('if (musicOn) {');
     expect(mainMenu).toContain('onClick={toggleMenuMusic}');
-    expect(mainMenu).toContain('new MenuMusic()');
-    expect(mainMenu).toContain("import { MenuMusic } from './menuMusic';");
+    expect(mainMenu).toContain('new ArenaMusic()');
+    expect(mainMenu).toContain("import { ArenaMusic } from './arenaMusic';");
+    // The arena score is held while the trailer or Settings is open.
+    expect(mainMenu).toMatch(/const suppressed = trailerCinema \|\| activePanel === 'settings';/);
+    expect(mainMenu).toContain('musicRef.current?.setSuppressed(suppressed)');
     // The hint pill is styled near the toggle on desktop and phones, with reduced-motion support.
     expect(appCss).toMatch(/\.menu-music-hint \{[^}]*position: fixed;[^}]*pointer-events: none;/s);
     expect(appCss).toMatch(/@media \(max-width: 720px\) \{[\s\S]*?\.menu-music-hint \{/);

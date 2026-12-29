@@ -37,6 +37,7 @@ import type { CareerData, Progress } from './progression';
 import { getProgress } from './progression';
 import { EMBLEM_NAMES, emblemSvg } from './emblemArt';
 import { normalizeCloudCode } from './backup';
+import { useTacticalMusic } from './tacticalMusic';
 import { EmblemBadge, Modal, ModeGlyph, RangeField, Toggle, copyText, formatClock } from './ui';
 
 // ---------- Profile editor ----------
@@ -337,6 +338,7 @@ export function SettingsModal({
   onCloudSave?: () => Promise<{ ok: boolean; code?: string; message?: string }>;
   onCloudLoad?: (code: string) => Promise<{ ok: boolean; message?: string }>;
 }) {
+  const settingsMusicOn = useTacticalMusic(true, settings.musicVolume, settings.masterVolume);
   const set = <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => {
     onChange({ ...settings, [key]: value });
   };
@@ -460,7 +462,7 @@ export function SettingsModal({
         </>
       }
     >
-      <div className="settings-layout">
+      <div className="settings-layout" data-settings-music={settingsMusicOn ? 'on' : 'off'}>
         <section className="settings-section">
           <h3>
             <Crosshair size={17} /> Gameplay

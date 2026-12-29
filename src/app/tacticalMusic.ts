@@ -1,16 +1,18 @@
-// Procedural main-menu score for BLACK UMBRA.
+// Tactical background score for BLACK UMBRA (Settings, Lobby and in-game pause).
 // An original 32-bar form at 92 BPM (about 83.5 seconds) in eight 4-bar sections:
 // approach, signal, deployment, main theme, pressure, break, rebuild and full charge.
 // It uses only WebAudio, so no audio files load, and follows Music Volume x Master Volume.
 
-export const MENU_MUSIC_BPM = 92;
+import { useEffect, useRef, useState } from 'react';
+
+export const TACTICAL_MUSIC_BPM = 92;
 const STEPS_PER_BAR = 16;
-export const MENU_MUSIC_BARS_PER_SECTION = 4;
-export const MENU_MUSIC_SECTION_COUNT = 8;
-export const MENU_MUSIC_BARS = MENU_MUSIC_BARS_PER_SECTION * MENU_MUSIC_SECTION_COUNT;
-const STEP_SECONDS = 60 / MENU_MUSIC_BPM / 4;
+export const TACTICAL_MUSIC_BARS_PER_SECTION = 4;
+export const TACTICAL_MUSIC_SECTION_COUNT = 8;
+export const TACTICAL_MUSIC_BARS = TACTICAL_MUSIC_BARS_PER_SECTION * TACTICAL_MUSIC_SECTION_COUNT;
+const STEP_SECONDS = 60 / TACTICAL_MUSIC_BPM / 4;
 const BAR_SECONDS = STEP_SECONDS * STEPS_PER_BAR;
-export const MENU_MUSIC_CYCLE_SECONDS = BAR_SECONDS * MENU_MUSIC_BARS;
+export const TACTICAL_MUSIC_CYCLE_SECONDS = BAR_SECONDS * TACTICAL_MUSIC_BARS;
 
 const SCHEDULER_INTERVAL_MS = 60;
 const SCHEDULE_AHEAD_SECONDS = 0.24;
@@ -18,7 +20,7 @@ const SILENCE = 0.0001;
 
 const midiToHz = (midi: number) => 440 * Math.pow(2, (midi - 69) / 12);
 
-interface MenuMusicChord {
+interface TacticalMusicChord {
   name: string;
   /** Bass root in Hz. */
   bassHz: number;
@@ -28,7 +30,7 @@ interface MenuMusicChord {
   tonesHz: number[];
 }
 
-const CHORDS: Record<string, MenuMusicChord> = {
+const CHORDS: Record<string, TacticalMusicChord> = {
   // D minor key with a raised leading tone (C#) on the A major chord.
   Dm: { name: 'Dm', bassHz: midiToHz(38), subHz: midiToHz(26), tonesHz: [midiToHz(50), midiToHz(53), midiToHz(57), midiToHz(62), midiToHz(64)] },
   Bb: { name: 'Bb', bassHz: midiToHz(34), subHz: midiToHz(34), tonesHz: [midiToHz(46), midiToHz(50), midiToHz(53), midiToHz(57), midiToHz(62)] },
@@ -40,14 +42,14 @@ const CHORDS: Record<string, MenuMusicChord> = {
 };
 
 /** One chord per bar for the 16-bar progression; the form plays it twice with different layers. */
-export const MENU_MUSIC_PROGRESSION: readonly string[] = [
+export const TACTICAL_MUSIC_PROGRESSION: readonly string[] = [
   'Dm', 'Dm', 'Bb', 'Bb',
   'F', 'F', 'C', 'C',
   'Dm', 'Dm', 'Bb', 'Bb',
   'Gm', 'Gm', 'Asus', 'A',
 ];
 
-export type MenuMusicSectionId =
+export type TacticalMusicSectionId =
   | 'approach'
   | 'signal'
   | 'deployment'
@@ -57,9 +59,9 @@ export type MenuMusicSectionId =
   | 'rebuild'
   | 'full-charge';
 
-export interface MenuMusicSectionPlan {
+export interface TacticalMusicSectionPlan {
   index: number;
-  id: MenuMusicSectionId;
+  id: TacticalMusicSectionId;
   label: string;
   /** Start bar and count of bars (4). */
   startBar: number;
@@ -74,7 +76,7 @@ export interface MenuMusicSectionPlan {
   padCutoffHz: number;
 }
 
-export const MENU_MUSIC_SECTIONS: readonly MenuMusicSectionPlan[] = [
+export const TACTICAL_MUSIC_SECTIONS: readonly TacticalMusicSectionPlan[] = [
   { index: 0, id: 'approach', label: 'APPROACH', startBar: 0, bars: 4, pad: 0.62, sub: 0.52, bass: 0, arp: 0.4, lead: 0, drums: 0, padCutoffHz: 760 },
   { index: 1, id: 'signal', label: 'SIGNAL', startBar: 4, bars: 4, pad: 0.62, sub: 0.56, bass: 0.44, arp: 0.46, lead: 0, drums: 0.42, padCutoffHz: 900 },
   { index: 2, id: 'deployment', label: 'DEPLOYMENT', startBar: 8, bars: 4, pad: 0.55, sub: 0.52, bass: 0.7, arp: 0.5, lead: 0, drums: 0.8, padCutoffHz: 1150 },
@@ -87,17 +89,17 @@ export const MENU_MUSIC_SECTIONS: readonly MenuMusicSectionPlan[] = [
 
 const positiveMod = (value: number, divisor: number) => ((value % divisor) + divisor) % divisor;
 
-export function menuMusicSectionAt(bar: number): number {
-  return Math.floor(positiveMod(bar, MENU_MUSIC_BARS) / MENU_MUSIC_BARS_PER_SECTION);
+export function tacticalMusicSectionAt(bar: number): number {
+  return Math.floor(positiveMod(bar, TACTICAL_MUSIC_BARS) / TACTICAL_MUSIC_BARS_PER_SECTION);
 }
 
-export function menuMusicChordAt(bar: number): MenuMusicChord {
-  const index = positiveMod(bar, MENU_MUSIC_PROGRESSION.length);
-  return CHORDS[MENU_MUSIC_PROGRESSION[index]];
+export function tacticalMusicChordAt(bar: number): TacticalMusicChord {
+  const index = positiveMod(bar, TACTICAL_MUSIC_PROGRESSION.length);
+  return CHORDS[TACTICAL_MUSIC_PROGRESSION[index]];
 }
 
-export function menuMusicPlanAt(bar: number): MenuMusicSectionPlan {
-  return MENU_MUSIC_SECTIONS[menuMusicSectionAt(bar)];
+export function tacticalMusicPlanAt(bar: number): TacticalMusicSectionPlan {
+  return TACTICAL_MUSIC_SECTIONS[tacticalMusicSectionAt(bar)];
 }
 
 interface LeadNote {
@@ -232,14 +234,14 @@ const ARP_PATTERNS: Partial<Record<number, ArpHit[]>> = {
   7: arp8([2, 4, 3, 4, 2, 3, 4, 3], 0.8, 0.62),
 };
 
-export interface MenuMusicOptions {
+export interface TacticalMusicOptions {
   /** Effective volume (Master Volume x Music Volume), 0..1. */
   volume?: number;
   /** Test seam. Defaults to the browser AudioContext. */
   createAudioContext?: () => AudioContext;
 }
 
-export class MenuMusic {
+export class TacticalMusic {
   private readonly createContext: () => AudioContext;
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -260,7 +262,7 @@ export class MenuMusic {
   private nextStepTime = 0;
   private volume: number;
 
-  constructor(options: MenuMusicOptions = {}) {
+  constructor(options: TacticalMusicOptions = {}) {
     this.volume = clamp01(options.volume ?? 0.36);
     this.createContext = options.createAudioContext ?? (() => {
       const Ctor = window.AudioContext ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -378,6 +380,8 @@ export class MenuMusic {
         // The source already ended.
       }
     }
+    // Fade-out stopped every voice; clear stale entries so they do not hold the voice cap.
+    this.voices.clear();
   }
 
   private disconnectNodes(nodes: AudioNode[]): void {
@@ -435,7 +439,7 @@ export class MenuMusic {
 
     // A soft feedback delay widens the arpeggio and lead notes.
     const delay = ctx.createDelay(1.5);
-    delay.delayTime.value = (60 / MENU_MUSIC_BPM) * 0.75;
+    delay.delayTime.value = (60 / TACTICAL_MUSIC_BPM) * 0.75;
     const feedback = ctx.createGain();
     feedback.gain.value = 0.3;
     const wet = ctx.createGain();
@@ -475,7 +479,7 @@ export class MenuMusic {
     const ctx = this.ctx;
     if (!ctx || !this.active || this.suppressed || this.disposed) return;
     const now = ctx.currentTime;
-    const totalSteps = MENU_MUSIC_BARS * STEPS_PER_BAR;
+    const totalSteps = TACTICAL_MUSIC_BARS * STEPS_PER_BAR;
     if (this.nextStepTime < now - 0.25) {
       // Background tabs slow timers. Skip whole steps so the form stays aligned.
       const skip = Math.ceil((now + 0.06 - this.nextStepTime) / STEP_SECONDS);
@@ -490,7 +494,7 @@ export class MenuMusic {
     }
   };
 
-  private applySectionMix(plan: MenuMusicSectionPlan, when: number): void {
+  private applySectionMix(plan: TacticalMusicSectionPlan, when: number): void {
     const set = (node: GainNode | null, value: number) => {
       if (node) node.gain.setTargetAtTime(Math.max(SILENCE, value), when, 0.12);
     };
@@ -505,11 +509,11 @@ export class MenuMusic {
   private scheduleStep(step: number, when: number): void {
     const bar = Math.floor(step / STEPS_PER_BAR);
     const stepInBar = step % STEPS_PER_BAR;
-    const barInCycle = bar % MENU_MUSIC_BARS;
-    const plan = menuMusicPlanAt(barInCycle);
-    const barInSection = barInCycle % MENU_MUSIC_BARS_PER_SECTION;
-    const barInProgression = barInCycle % MENU_MUSIC_PROGRESSION.length;
-    const chord = menuMusicChordAt(barInCycle);
+    const barInCycle = bar % TACTICAL_MUSIC_BARS;
+    const plan = tacticalMusicPlanAt(barInCycle);
+    const barInSection = barInCycle % TACTICAL_MUSIC_BARS_PER_SECTION;
+    const barInProgression = barInCycle % TACTICAL_MUSIC_PROGRESSION.length;
+    const chord = tacticalMusicChordAt(barInCycle);
 
     if (stepInBar === 0) {
       this.applySectionMix(plan, when);
@@ -533,7 +537,7 @@ export class MenuMusic {
     if (plan.lead > 0) this.scheduleLead(plan, barInSection, stepInBar, when);
   }
 
-  private scheduleBass(id: MenuMusicSectionId, barInSection: number, stepInBar: number, when: number, rootHz: number): void {
+  private scheduleBass(id: TacticalMusicSectionId, barInSection: number, stepInBar: number, when: number, rootHz: number): void {
     let pattern: BassHit[];
     if (id === 'signal') pattern = BASS_QUARTER;
     else if (id === 'deployment') pattern = BASS_EIGHTHS;
@@ -551,7 +555,7 @@ export class MenuMusic {
     }
   }
 
-  private scheduleArp(plan: MenuMusicSectionPlan, barInSection: number, stepInBar: number, when: number, tones: number[]): void {
+  private scheduleArp(plan: TacticalMusicSectionPlan, barInSection: number, stepInBar: number, when: number, tones: number[]): void {
     const hit = ARP_PATTERNS[plan.index]?.find((item) => item.step === stepInBar);
     if (!hit) return;
     const octave = plan.index === 1 || plan.index === 2 ? 1 : 2;
@@ -563,7 +567,7 @@ export class MenuMusic {
     this.playArp(when, freq, vel, pan, decay);
   }
 
-  private scheduleLead(plan: MenuMusicSectionPlan, barInSection: number, stepInBar: number, when: number): void {
+  private scheduleLead(plan: TacticalMusicSectionPlan, barInSection: number, stepInBar: number, when: number): void {
     const notes = LEAD_LOOKUP.get(`${plan.index}:${barInSection}:${stepInBar}`);
     if (!notes) return;
     for (const item of notes) {
@@ -578,9 +582,9 @@ export class MenuMusic {
     }
   }
 
-  private scheduleDrums(plan: MenuMusicSectionPlan, barInSection: number, s: number, when: number): void {
+  private scheduleDrums(plan: TacticalMusicSectionPlan, barInSection: number, s: number, when: number): void {
     const oddBar = barInSection % 2 === 1;
-    const lastBar = barInSection === MENU_MUSIC_BARS_PER_SECTION - 1;
+    const lastBar = barInSection === TACTICAL_MUSIC_BARS_PER_SECTION - 1;
 
     let kickVel = 0;
     if (plan.id === 'signal') {
@@ -969,6 +973,74 @@ export class MenuMusic {
     source.stop(t + dur * 1.06);
     this.trackVoice(source, [filter, env]);
   }
+}
+
+/**
+ * Run the tactical background score while `active` is true.
+ * Returns true once the score is playing so callers can show a data marker.
+ */
+export function useTacticalMusic(active: boolean, musicVolume: number, masterVolume: number): boolean {
+  const musicRef = useRef<TacticalMusic | null>(null);
+  const musicAttemptRef = useRef(0);
+  const [playing, setPlaying] = useState(false);
+
+  // One score instance per mounted screen; always closed on unmount.
+  useEffect(() => {
+    const music = new TacticalMusic();
+    musicRef.current = music;
+    return () => {
+      musicAttemptRef.current += 1;
+      music.dispose();
+      musicRef.current = null;
+    };
+  }, []);
+
+  // The class clamps the product 0..1, matching Settings Master x Music volume.
+  useEffect(() => {
+    musicRef.current?.setVolume(musicVolume * masterVolume);
+  }, [musicVolume, masterVolume]);
+
+  const startMusic = () => {
+    const music = musicRef.current;
+    if (!music) return;
+    const attempt = ++musicAttemptRef.current;
+    void music.play()
+      .then((started) => {
+        if (musicAttemptRef.current === attempt) setPlaying(Boolean(started));
+      })
+      .catch(() => {
+        if (musicAttemptRef.current === attempt) setPlaying(false);
+      });
+  };
+
+  // Start on mount or activation, stop when the screen hides, and invalidate stale starts.
+  useEffect(() => {
+    if (!active) {
+      musicAttemptRef.current += 1;
+      setPlaying(false);
+      musicRef.current?.stop();
+      return;
+    }
+    startMusic();
+    return () => {
+      musicAttemptRef.current += 1;
+    };
+  }, [active]);
+
+  // Browsers block audio before the first gesture. Keep retrying on each click or key press
+  // until the score is playing, so a blocked attempt never removes the retry listeners.
+  useEffect(() => {
+    if (!active || playing) return;
+    const retry = () => startMusic();
+    window.addEventListener('pointerdown', retry);
+    window.addEventListener('keydown', retry);
+    return () => {
+      window.removeEventListener('pointerdown', retry);
+      window.removeEventListener('keydown', retry);
+    };
+  }, [active, playing]);
+
+  return playing;
 }
 
 function clamp01(value: number): number {

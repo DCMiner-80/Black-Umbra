@@ -17,6 +17,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { DEFAULT_SETTINGS } from '../../shared/types';
 import type {
   BotDifficulty,
   ChatMessage,
@@ -28,6 +29,7 @@ import type {
   Team,
 } from '../../shared/types';
 import { normalizeCode } from './joinCode';
+import { useTacticalMusic } from './tacticalMusic';
 import {
   BOT_DIFFICULTY,
   MODES,
@@ -59,6 +61,8 @@ interface LobbyProps {
   mutedIds?: string[];
   onToggleMute?: (playerId: string) => void;
   onReportPlayer?: (playerId: string) => void;
+  musicVolume?: number;
+  masterVolume?: number;
 }
 
 const MODE_ORDER: GameMode[] = ['slayer', 'ctf', 'koth', 'oddball', 'infection'];
@@ -136,7 +140,10 @@ export function Lobby({
   mutedIds = [],
   onToggleMute,
   onReportPlayer,
+  musicVolume = DEFAULT_SETTINGS.musicVolume,
+  masterVolume = DEFAULT_SETTINGS.masterVolume,
 }: LobbyProps) {
+  const lobbyMusicOn = useTacticalMusic(true, musicVolume, masterVolume);
   const mode = room.settings.mode;
   const modeDef = MODES[mode];
   const infection = mode === 'infection';
@@ -312,7 +319,7 @@ export function Lobby({
   const canEdit = isHost && room.status === 'lobby' && !room.isMatchmaking;
 
   return (
-    <div className="lobby-shell">
+    <div className="lobby-shell" data-lobby-music={lobbyMusicOn ? 'on' : 'off'}>
       <div className="lobby-bg" />
       <div className="lobby-grid-overlay" />
 

@@ -21,7 +21,7 @@ import type { SocketStatus } from './socket';
 import type { MenuTab } from './types';
 import { CustomGamesTab } from './CustomGamesTab';
 import { PlayTab } from './PlayTab';
-import { MenuMusic } from './menuMusic';
+import { ArenaMusic } from './arenaMusic';
 import { DeveloperCredit, EmblemBadge, LogoMark } from './ui';
 
 interface MainMenuProps {
@@ -88,10 +88,11 @@ export function MainMenu(props: MainMenuProps) {
     masterVolume = DEFAULT_SETTINGS.masterVolume,
   } = props;
 
-  const musicRef = useRef<MenuMusic | null>(null);
+  const musicRef = useRef<ArenaMusic | null>(null);
   const musicAttemptRef = useRef(0);
   const [musicOn, setMusicOn] = useState(false);
   const [trailerCinema, setTrailerCinema] = useState(false);
+  const suppressed = trailerCinema || activePanel === 'settings';
   const effectiveMusicVolume = musicVolume * masterVolume;
 
   useEffect(() => {
@@ -99,7 +100,7 @@ export function MainMenu(props: MainMenuProps) {
   }, [tab]);
 
   useEffect(() => {
-    const music = new MenuMusic();
+    const music = new ArenaMusic();
     musicRef.current = music;
     return () => {
       musicAttemptRef.current += 1;
@@ -112,12 +113,12 @@ export function MainMenu(props: MainMenuProps) {
     musicRef.current?.setVolume(effectiveMusicVolume);
   }, [effectiveMusicVolume]);
 
-  // The menu score plays under every menu tab. Pause it while the trailer modal is open.
+  // The arena score plays under every menu tab. Hold it while the trailer or Settings is open.
   useEffect(() => {
-    musicRef.current?.setSuppressed(trailerCinema);
-  }, [trailerCinema]);
+    musicRef.current?.setSuppressed(suppressed);
+  }, [suppressed]);
 
-  // Browsers block audio before the first click or key press. Start the menu score
+  // Browsers block audio before the first click or key press. Start the arena score
   // at the first interaction, or with the MENU MUSIC button.
   const playMenuMusic = () => {
     const attempt = ++musicAttemptRef.current;
@@ -130,10 +131,10 @@ export function MainMenu(props: MainMenuProps) {
   };
 
   useEffect(() => {
-    if (musicOn) return;
+    if (musicOn || activePanel === 'settings') return;
     const enableMusic = (event: Event) => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest?.('.menu-music-toggle')) return;
+      if (target?.closest?.('.menu-music-toggle, .modal-card, [data-no-music-autostart]')) return;
       playMenuMusic();
     };
     window.addEventListener('pointerdown', enableMusic, { once: true });
@@ -142,7 +143,7 @@ export function MainMenu(props: MainMenuProps) {
       window.removeEventListener('pointerdown', enableMusic);
       window.removeEventListener('keydown', enableMusic);
     };
-  }, [musicOn]);
+  }, [musicOn, activePanel]);
 
   // Start or stop directly inside the click so phones (iOS and Android) treat it as a user gesture.
   const toggleMenuMusic = () => {
@@ -164,7 +165,7 @@ export function MainMenu(props: MainMenuProps) {
         : 'CONNECTING';
 
   return (
-    <div className={`menu-shell menu-shell--${tab}`} data-menu-music={musicOn ? (trailerCinema ? 'paused' : 'on') : 'off'}>
+    <div className={`menu-shell menu-shell--${tab}`} data-menu-music={musicOn ? (suppressed ? 'paused' : 'on') : 'off'}>
       <div className={`menu-bg${tab === 'play' ? ' menu-bg--trailer' : ''}`} style={{ backgroundImage: `url(${tab === 'play' ? '/images/hero.jpg' : '/images/map-hero.jpg'})` }}>
         {tab === 'play' ? (
           <video
@@ -207,7 +208,7 @@ export function MainMenu(props: MainMenuProps) {
           <button type="button" className="topnav-item" onClick={onOpenTheater}>
             <Clapperboard size={15} /> THEATER
           </button>
-          <button type="button" className={`topnav-item${activePanel === 'settings' ? ' is-active' : ''}`} onClick={onOpenSettings}>
+          <button type="button" className={`topnav-item${activePanel === 'settings' ? ' is-active' : ''}`} onClick={onOpenSettings} data-no-music-autostart>
             <Settings size={15} /> SETTINGS
           </button>
           <button type="button" className={`topnav-item${activePanel === 'howto' ? ' is-active' : ''}`} onClick={onOpenHowTo}>
@@ -234,7 +235,7 @@ export function MainMenu(props: MainMenuProps) {
             </span>
             <ChevronDown size={15} />
           </button>
-          <button type="button" className="icon-btn topbar-gear" onClick={onOpenSettings} aria-label="Settings">
+          <button type="button" className="icon-btn topbar-gear" onClick={onOpenSettings} aria-label="Settings" data-no-music-autostart>
             <Settings size={18} />
           </button>
         </div>
@@ -276,14 +277,14 @@ export function MainMenu(props: MainMenuProps) {
         )}
       </main>
 
-      {!musicOn && !trailerCinema ? (
+      {!musicOn && !suppressed ? (
         <span className="menu-music-hint" aria-hidden="true">
           TAP FOR SOUND
         </span>
       ) : null}
       <button
         type="button"
-        className={`menu-music-toggle${musicOn && !trailerCinema ? ' is-on' : ''}`}
+        className={`menu-music-toggle${musicOn && !suppressed ? ' is-on' : ''}`}
         onClick={toggleMenuMusic}
         aria-pressed={musicOn}
         aria-label={musicOn ? 'Turn menu music off' : 'Turn menu music on'}

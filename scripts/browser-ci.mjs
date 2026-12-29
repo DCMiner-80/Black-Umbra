@@ -1,8 +1,8 @@
 // Automatic browser checks for CI (headless Chromium, built game, temp server).
 // Starts its own temporary production server on a free port (never 3010) with
 // temp cloud-save and account files, checks the main menu, trailer media,
-// sound toggle, captions, onboarding and Practice Range, then exits non-zero
-// if any check fails.
+// arena music toggle, Settings/Lobby/pause tactical music, captions, onboarding
+// and Practice Range, then exits non-zero if any check fails.
 //
 // Usage: node scripts/browser-ci.mjs
 import { chromium } from 'playwright';
@@ -309,6 +309,34 @@ async function main() {
   const musicToggle = page.locator('.menu-music-toggle').first();
   const musicShell = page.locator('.menu-shell').first();
   const readMusicState = () => musicShell.getAttribute('data-menu-music').catch(() => null);
+
+  // ---------- Opening Settings first keeps the arena score off ----------
+  try {
+    const settingsFirst = page.locator('.topnav button').filter({ hasText: /SETTINGS/i }).first();
+    await settingsFirst.click();
+    const settingsFirstOpen = await waitFor(async () => (await page.locator('.settings-layout').count()) > 0 && (await page.locator('.settings-layout').first().isVisible().catch(() => false)), 5000);
+    const settingsFirstMusic = settingsFirstOpen.ok
+      ? await waitFor(async () => (await page.locator('[data-settings-music="on"]').count()) > 0, 3500)
+      : { ok: false };
+    const menuDuring = await readMusicState();
+    const settingsFirstClose = page.locator('.modal-card .modal-close').first();
+    if (await settingsFirstClose.count()) await settingsFirstClose.click().catch(() => {});
+    await waitFor(async () => (await page.locator('.settings-layout').count()) === 0, 4000);
+    const menuAfter = await readMusicState();
+    const hintBack = (await page.locator('.menu-music-hint').count()) > 0 && await page.locator('.menu-music-hint').first().isVisible().catch(() => false);
+    check(
+      'Opening Settings first plays the tactical score while the arena score stays off',
+      settingsFirstOpen.ok && settingsFirstMusic.ok && menuDuring === 'off' && menuAfter === 'off' && hintBack,
+      `open=${settingsFirstOpen.ok} settingsMusic=${settingsFirstMusic.ok} menu=${menuDuring}->${menuAfter} hint=${hintBack}`,
+    );
+  } catch (err) {
+    check('Opening Settings first plays the tactical score while the arena score stays off', false, String(err?.message || err).slice(0, 200));
+  } finally {
+    const close = page.locator('.modal-card .modal-close').first();
+    if (await close.count()) await close.click().catch(() => {});
+    await waitFor(async () => (await page.locator('.settings-layout').count()) === 0, 3000).catch(() => {});
+  }
+
   if ((await musicToggle.count()) === 1 && (await musicToggle.isVisible())) {
     const labelBefore = (await musicToggle.innerText()).replace(/\s+/g, ' ').trim();
     const videoMuted = await menuVideo.evaluate((v) => v.muted).catch(() => null);
@@ -390,6 +418,34 @@ async function main() {
   await waitFor(async () => (await page.locator('video.trailer-video').count()) === 0, 5000);
   const musicResumed = await waitFor(async () => (await readMusicState()) === 'on', 3000);
   check('Menu music resumes after the trailer modal closes', musicResumed.ok, `state=${await readMusicState()}`);
+
+  // ---------- Settings: tactical score and arena music hold ----------
+  try {
+    const settingsBtn = page.locator('.topnav button').filter({ hasText: /SETTINGS/i }).first();
+    await settingsBtn.click();
+    const settingsPanel = page.locator('.settings-layout').first();
+    const settingsOpen = await waitFor(async () => (await settingsPanel.count()) > 0 && (await settingsPanel.isVisible().catch(() => false)), 5000);
+    const settingsMusic = settingsOpen.ok
+      ? await waitFor(async () => (await page.locator('[data-settings-music="on"]').count()) > 0 && (await readMusicState()) === 'paused', 3500)
+      : { ok: false };
+    const settingsAttr = await page.locator('[data-settings-music]').first().getAttribute('data-settings-music').catch(() => null);
+    check(
+      'Settings plays the tactical background score and holds the arena score',
+      settingsOpen.ok && settingsMusic.ok,
+      `open=${settingsOpen.ok} settingsMusic=${settingsAttr} menu=${await readMusicState()}`,
+    );
+    const settingsClose = page.locator('.modal-card .modal-close').first();
+    if (await settingsClose.count()) await settingsClose.click().catch(() => {});
+    await waitFor(async () => (await page.locator('.settings-layout').count()) === 0, 4000);
+    const arenaResumed = await waitFor(async () => (await readMusicState()) === 'on', 3000);
+    check('Arena score resumes after Settings closes', arenaResumed.ok, `state=${await readMusicState()}`);
+  } catch (err) {
+    check('Settings plays the tactical background score and holds the arena score', false, String(err?.message || err).slice(0, 200));
+  } finally {
+    const settingsClose = page.locator('.modal-card .modal-close').first();
+    if (await settingsClose.count()) await settingsClose.click().catch(() => {});
+    await waitFor(async () => (await page.locator('.settings-layout').count()) === 0, 3000).catch(() => {});
+  }
 
   // ---------- Onboarding replay from the field manual ----------
   try {
@@ -503,6 +559,11 @@ async function main() {
     await page.getByRole('button', { name: /PRACTICE RANGE/i }).first().click();
     const lobby = await waitFor(async () => (await page.locator('.code-badge-value').count()) > 0, 15000);
     check('Practice Range creates the Training Range lobby', lobby.ok);
+    const lobbyMusic = lobby.ok
+      ? await waitFor(async () => (await page.locator('[data-lobby-music="on"]').count()) > 0, 5000)
+      : { ok: false };
+    const lobbyMusicAttr = await page.locator('[data-lobby-music]').first().getAttribute('data-lobby-music').catch(() => null);
+    check('Lobby plays the tactical background score', lobbyMusic.ok, `marker=${lobbyMusicAttr}`);
     const startBtn = page.getByRole('button', { name: /START MATCH/i }).first();
     await startBtn.waitFor({ state: 'visible', timeout: 15000 });
     await startBtn.click();
@@ -512,6 +573,65 @@ async function main() {
     const canvas = await waitFor(async () => (await page.locator('canvas.bu-canvas').count()) > 0, 30000);
     const hud = canvas.ok ? await waitFor(async () => (await page.locator('.bu-killfeed, .bu-vitals, .bu-gear-row, .bu-announce').count()) > 0, 20000) : { ok: false };
     check('Practice Range match starts with canvas and HUD visible', canvas.ok && hud.ok, `canvas=${canvas.ok} hud=${hud.ok}`);
+
+    // Pause via Escape (free-cursor fallback or releasing pointer lock) or the touch pause control.
+    const isPausedForMusic = async () => {
+      const pausedClass = await page.evaluate(() => Boolean(document.querySelector('.bu-hud')?.classList.contains('paused')));
+      const pauseMusic = (await page.locator('[data-pause-music="on"]').count().catch(() => 0)) > 0;
+      return pausedClass && pauseMusic;
+    };
+    const readPauseMusic = () => page.locator('[data-pause-music]').first().getAttribute('data-pause-music').catch(() => null);
+    const tryPause = async () => {
+      await page.keyboard.press('Escape');
+      let pauseState = await waitFor(isPausedForMusic, 3000, 150);
+      if (pauseState.ok) return pauseState;
+      await page.locator('canvas.bu-canvas').first().click({ position: { x: 240, y: 240 }, timeout: 2500 }).catch(() => {});
+      await page.keyboard.press('Escape');
+      pauseState = await waitFor(isPausedForMusic, 3000, 150);
+      if (pauseState.ok) return pauseState;
+      await page.evaluate(() => {
+        const btn = document.querySelector('button[data-touch="pause"]');
+        if (!btn) return;
+        btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 71 }));
+      });
+      return waitFor(isPausedForMusic, 3000, 150);
+    };
+    if (hud.ok) {
+      const readHudPaused = () => page.evaluate(() => Boolean(document.querySelector('.bu-hud')?.classList.contains('paused'))).catch(() => false);
+      let pauseOk = false;
+      let pauseDetail = '';
+      try {
+        const paused = await tryPause();
+        const pauseClass = await readHudPaused();
+        pauseOk = paused.ok;
+        pauseDetail = `pauseMusic=${await readPauseMusic()} pauseClass=${pauseClass}`;
+      } catch (err) {
+        pauseDetail = String(err?.message || err).slice(0, 180);
+      }
+      check('Paused match plays the tactical background score', pauseOk, pauseDetail);
+      let resumeOk = false;
+      let resumeDetail = '';
+      try {
+        if (await readHudPaused()) {
+          const resumeBtn = page.locator('.bu-pause button[data-action="resume"]').first();
+          await resumeBtn.click({ timeout: 3000 }).catch(async () => {
+            await page.evaluate(() => document.querySelector('.bu-pause button[data-action="resume"]')?.click());
+          });
+          const resumed = await waitFor(async () => {
+            const pausedStill = await readHudPaused();
+            const pauseMusic = (await page.locator('[data-pause-music="on"]').count().catch(() => 0)) > 0;
+            return !pausedStill && !pauseMusic;
+          }, 5000, 150);
+          resumeOk = resumed.ok;
+          if (!resumeOk) resumeDetail = `pauseMusic=${await readPauseMusic()}`;
+        } else {
+          resumeDetail = 'pause menu did not open';
+        }
+      } catch (err) {
+        resumeDetail = String(err?.message || err).slice(0, 180);
+      }
+      check('Resume closes the pause overlay and returns to the match', resumeOk, resumeDetail);
+    }
   } catch (err) {
     check('Practice Range match starts with canvas and HUD visible', false, String(err?.message || err).slice(0, 200));
   }

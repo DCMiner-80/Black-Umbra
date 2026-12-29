@@ -1297,6 +1297,8 @@ export default function App() {
           mutedIds={mutedIds}
           onToggleMute={toggleMute}
           onReportPlayer={handleReportPlayer}
+          musicVolume={settings.musicVolume}
+          masterVolume={settings.masterVolume}
         />
       ) : screen === 'forge' ? (
         <Suspense fallback={<div className="screen-loading" role="status">LOADING FORGE…</div>}>

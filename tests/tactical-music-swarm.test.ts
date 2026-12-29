@@ -1,48 +1,48 @@
-// Main-menu music: a long procedural score with evolving sections.
+// Tactical background music (Settings, Lobby, in-game pause): a long procedural score with evolving sections.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  MENU_MUSIC_BARS,
-  MENU_MUSIC_BARS_PER_SECTION,
-  MENU_MUSIC_BPM,
-  MENU_MUSIC_CYCLE_SECONDS,
-  MENU_MUSIC_PROGRESSION,
-  MENU_MUSIC_SECTION_COUNT,
-  MENU_MUSIC_SECTIONS,
-  MenuMusic,
-  menuMusicChordAt,
-  menuMusicPlanAt,
-  menuMusicSectionAt,
-} from '../src/app/menuMusic';
+  TACTICAL_MUSIC_BARS,
+  TACTICAL_MUSIC_BARS_PER_SECTION,
+  TACTICAL_MUSIC_BPM,
+  TACTICAL_MUSIC_CYCLE_SECONDS,
+  TACTICAL_MUSIC_PROGRESSION,
+  TACTICAL_MUSIC_SECTION_COUNT,
+  TACTICAL_MUSIC_SECTIONS,
+  TacticalMusic,
+  tacticalMusicChordAt,
+  tacticalMusicPlanAt,
+  tacticalMusicSectionAt,
+} from '../src/app/tacticalMusic';
 
 const ROOT = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-describe('menu music arrangement', () => {
+describe('tactical music arrangement', () => {
   it('runs a long 32-bar form instead of repeating one short loop', () => {
-    expect(MENU_MUSIC_BPM).toBe(92);
-    expect(MENU_MUSIC_BARS).toBe(32);
-    expect(MENU_MUSIC_SECTION_COUNT).toBe(8);
-    expect(MENU_MUSIC_SECTIONS).toHaveLength(8);
-    expect(MENU_MUSIC_BARS % MENU_MUSIC_BARS_PER_SECTION).toBe(0);
-    expect(MENU_MUSIC_CYCLE_SECONDS).toBeGreaterThan(80);
-    expect(MENU_MUSIC_CYCLE_SECONDS).toBeLessThan(90);
+    expect(TACTICAL_MUSIC_BPM).toBe(92);
+    expect(TACTICAL_MUSIC_BARS).toBe(32);
+    expect(TACTICAL_MUSIC_SECTION_COUNT).toBe(8);
+    expect(TACTICAL_MUSIC_SECTIONS).toHaveLength(8);
+    expect(TACTICAL_MUSIC_BARS % TACTICAL_MUSIC_BARS_PER_SECTION).toBe(0);
+    expect(TACTICAL_MUSIC_CYCLE_SECONDS).toBeGreaterThan(80);
+    expect(TACTICAL_MUSIC_CYCLE_SECONDS).toBeLessThan(90);
     // Every bar maps to a section in order, and each section has its own label and id.
-    expect(new Set(MENU_MUSIC_SECTIONS.map((section) => section.label)).size).toBe(8);
-    expect(new Set(MENU_MUSIC_SECTIONS.map((section) => section.id)).size).toBe(8);
-    for (let bar = 0; bar < MENU_MUSIC_BARS; bar++) {
-      expect(menuMusicSectionAt(bar)).toBe(Math.floor(bar / MENU_MUSIC_BARS_PER_SECTION));
-      expect(menuMusicPlanAt(bar).index).toBe(menuMusicSectionAt(bar));
-      expect(MENU_MUSIC_SECTIONS[menuMusicSectionAt(bar)].startBar).toBe(menuMusicSectionAt(bar) * MENU_MUSIC_BARS_PER_SECTION);
+    expect(new Set(TACTICAL_MUSIC_SECTIONS.map((section) => section.label)).size).toBe(8);
+    expect(new Set(TACTICAL_MUSIC_SECTIONS.map((section) => section.id)).size).toBe(8);
+    for (let bar = 0; bar < TACTICAL_MUSIC_BARS; bar++) {
+      expect(tacticalMusicSectionAt(bar)).toBe(Math.floor(bar / TACTICAL_MUSIC_BARS_PER_SECTION));
+      expect(tacticalMusicPlanAt(bar).index).toBe(tacticalMusicSectionAt(bar));
+      expect(TACTICAL_MUSIC_SECTIONS[tacticalMusicSectionAt(bar)].startBar).toBe(tacticalMusicSectionAt(bar) * TACTICAL_MUSIC_BARS_PER_SECTION);
     }
     // The form repeats only after all 32 bars.
-    expect(menuMusicSectionAt(32)).toBe(0);
-    expect(menuMusicSectionAt(31)).toBe(7);
+    expect(tacticalMusicSectionAt(32)).toBe(0);
+    expect(tacticalMusicSectionAt(31)).toBe(7);
   });
 
   it('adds and removes layers across the sections so the music evolves', () => {
-    const byId = Object.fromEntries(MENU_MUSIC_SECTIONS.map((section) => [section.id, section]));
+    const byId = Object.fromEntries(TACTICAL_MUSIC_SECTIONS.map((section) => [section.id, section]));
     // The opening is sparse: pad, sub pulse and bells only.
     expect(byId.approach.drums).toBe(0);
     expect(byId.approach.bass).toBe(0);
@@ -73,30 +73,30 @@ describe('menu music arrangement', () => {
     expect(byId['full-charge'].padCutoffHz).toBeGreaterThan(byId.approach.padCutoffHz);
     // Each section changes at least one layer level from the previous one.
     const levels = ['pad', 'sub', 'bass', 'arp', 'lead', 'drums'] as const;
-    for (let i = 1; i < MENU_MUSIC_SECTIONS.length; i++) {
-      const previous = MENU_MUSIC_SECTIONS[i - 1];
-      const current = MENU_MUSIC_SECTIONS[i];
+    for (let i = 1; i < TACTICAL_MUSIC_SECTIONS.length; i++) {
+      const previous = TACTICAL_MUSIC_SECTIONS[i - 1];
+      const current = TACTICAL_MUSIC_SECTIONS[i];
       expect(levels.some((key) => current[key] !== previous[key])).toBe(true);
     }
   });
 
   it('walks an 8-chord D minor progression twice per form with valid chords', () => {
-    expect(MENU_MUSIC_PROGRESSION).toHaveLength(16);
-    const chords = new Set(MENU_MUSIC_PROGRESSION);
+    expect(TACTICAL_MUSIC_PROGRESSION).toHaveLength(16);
+    const chords = new Set(TACTICAL_MUSIC_PROGRESSION);
     expect([...chords]).toEqual(expect.arrayContaining(['Dm', 'Bb', 'F', 'C', 'Gm', 'Asus', 'A']));
-    for (let bar = 0; bar < MENU_MUSIC_BARS; bar++) {
-      const chord = menuMusicChordAt(bar);
+    for (let bar = 0; bar < TACTICAL_MUSIC_BARS; bar++) {
+      const chord = tacticalMusicChordAt(bar);
       expect(chord.tonesHz).toHaveLength(5);
       for (let i = 1; i < chord.tonesHz.length; i++) {
         expect(chord.tonesHz[i]).toBeGreaterThan(chord.tonesHz[i - 1]);
       }
       expect(chord.bassHz).toBeGreaterThan(30);
       expect(chord.subHz).toBeGreaterThan(30);
-      expect(chord.name).toBe(MENU_MUSIC_PROGRESSION[bar % 16]);
+      expect(chord.name).toBe(TACTICAL_MUSIC_PROGRESSION[bar % 16]);
     }
     // Wrapped and negative bar numbers stay in range.
-    expect(menuMusicChordAt(32).name).toBe(menuMusicChordAt(0).name);
-    expect(menuMusicChordAt(-1).name).toBe('A');
+    expect(tacticalMusicChordAt(32).name).toBe(tacticalMusicChordAt(0).name);
+    expect(tacticalMusicChordAt(-1).name).toBe('A');
   });
 });
 
@@ -251,15 +251,15 @@ class FakeAudioContext {
   }
 }
 
-describe('menu music player', () => {
+describe('tactical music player', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('resumes audio in play, schedules notes, pauses for the trailer and stops cleanly', async () => {
+  it('resumes audio in play, schedules notes, pauses when suppressed and stops cleanly', async () => {
     vi.useFakeTimers();
     const ctx = new FakeAudioContext();
-    const music = new MenuMusic({ volume: 0.36, createAudioContext: () => ctx as unknown as AudioContext });
+    const music = new TacticalMusic({ volume: 0.36, createAudioContext: () => ctx as unknown as AudioContext });
     const started = await music.play();
     expect(started).toBe(true);
     expect(ctx.resume).toHaveBeenCalledTimes(1);
@@ -313,12 +313,12 @@ describe('menu music player', () => {
   it('schedules every section across the full form and loops without stopping', async () => {
     vi.useFakeTimers();
     const ctx = new FakeAudioContext();
-    const music = new MenuMusic({ volume: 0.36, createAudioContext: () => ctx as unknown as AudioContext });
+    const music = new TacticalMusic({ volume: 0.36, createAudioContext: () => ctx as unknown as AudioContext });
     await music.play();
     // The opening approach has no drums.
     expect(ctx.bufferSources.length).toBe(0);
     // Step through the whole cycle plus a few bars, keeping the fake clock in sync.
-    const seconds = MENU_MUSIC_CYCLE_SECONDS + 3;
+    const seconds = TACTICAL_MUSIC_CYCLE_SECONDS + 3;
     for (let elapsed = 0; elapsed < seconds; elapsed += 0.5) {
       ctx.currentTime += 0.5;
       vi.advanceTimersByTime(500);
@@ -341,7 +341,7 @@ describe('menu music player', () => {
         resolve();
       };
     }));
-    const music = new MenuMusic({ createAudioContext: () => ctx as unknown as AudioContext });
+    const music = new TacticalMusic({ createAudioContext: () => ctx as unknown as AudioContext });
     const pending = music.play();
     music.stop();
     release();
@@ -353,7 +353,7 @@ describe('menu music player', () => {
   });
 
   it('returns false when the browser has no usable audio context', async () => {
-    const broken = new MenuMusic({
+    const broken = new TacticalMusic({
       createAudioContext: () => {
         throw new Error('no web audio');
       },
@@ -364,42 +364,78 @@ describe('menu music player', () => {
   });
 });
 
-describe('main menu music wiring', () => {
-  const mainMenu = read('src/app/MainMenu.tsx');
-  const app = read('src/App.tsx');
-  const css = read('src/styles/app.css');
+describe('tactical music hook wiring', () => {
+  const source = read('src/app/tacticalMusic.ts');
 
-  it('connects the score to the menu and keeps the background video muted', () => {
-    expect(mainMenu).toContain("import { MenuMusic } from './menuMusic';");
-    expect(mainMenu).toContain('new MenuMusic()');
-    expect(mainMenu).toContain('music.play()');
-    expect(mainMenu).toContain('musicRef.current?.stop()');
-    expect(mainMenu).toContain('musicAttemptRef');
-    expect(mainMenu).toContain('musicRef.current?.setSuppressed(trailerCinema)');
-    expect(mainMenu).toContain('data-menu-music={musicOn ? (trailerCinema ? \'paused\' : \'on\') : \'off\'}');
-    expect(mainMenu).toContain('className={`menu-music-toggle${musicOn && !trailerCinema ? \' is-on\' : \'\'}`}');
-    expect(mainMenu).toContain('TAP FOR SOUND');
-    expect(mainMenu).toContain('MENU MUSIC OFF');
-    expect(mainMenu).toContain('MENU MUSIC ON');
-    const videoStart = mainMenu.indexOf('<video');
-    const video = mainMenu.slice(videoStart, mainMenu.indexOf('/>', videoStart));
-    expect(video).toContain('src="/video/menu-loop.mp4"');
-    expect(video).toContain('autoPlay');
-    expect(video).toContain('muted');
-    expect(video).toContain('loop');
-    expect(video).toContain('playsInline');
-    expect(video).not.toContain('muted={');
+  it('exports a reusable hook that owns one TacticalMusic instance', () => {
+    expect(source).toContain("import { useEffect, useRef, useState } from 'react';");
+    expect(source).toContain('export function useTacticalMusic(active: boolean, musicVolume: number, masterVolume: number): boolean');
+    expect(source).toContain('new TacticalMusic()');
+    expect(source).toContain('musicRef.current = music;');
+    expect(source).toContain('music.dispose();');
+    expect(source).toContain('musicRef.current = null;');
+    expect(source).toContain('musicAttemptRef');
+    expect(source).toContain('if (musicAttemptRef.current === attempt) setPlaying(Boolean(started));');
+    expect(source).toContain('.catch(() => {');
   });
 
-  it('uses Master Volume x Music Volume and pauses for the trailer modal', () => {
-    expect(mainMenu).toContain('musicVolume = DEFAULT_SETTINGS.musicVolume');
-    expect(mainMenu).toContain('masterVolume = DEFAULT_SETTINGS.masterVolume');
-    expect(mainMenu).toContain('const effectiveMusicVolume = musicVolume * masterVolume;');
-    expect(app).toContain('musicVolume={settings.musicVolume}');
-    expect(app).toContain('masterVolume={settings.masterVolume}');
-    expect(mainMenu).toContain('onTrailerOpenChange={setTrailerCinema}');
-    expect(css).toMatch(/\.menu-music-hint \{[^}]*position: fixed;[^}]*pointer-events: none;/s);
-    expect(css).toMatch(/@media \(max-width: 720px\) \{[\s\S]*?\.menu-music-hint \{/);
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.menu-music-hint \{ animation: none; \}/);
+  it('syncs volume, starts only while active and keeps retrying on user gestures', () => {
+    expect(source).toContain('musicRef.current?.setVolume(musicVolume * masterVolume);');
+    expect(source).toContain('musicRef.current?.stop();');
+    expect(source).toContain('void music.play()');
+    expect(source).toContain('const retry = () => startMusic();');
+    expect(source).not.toContain('{ once: true }');
+    expect(source).toContain("window.addEventListener('pointerdown', retry);");
+    expect(source).toContain("window.addEventListener('keydown', retry);");
+    expect(source).toContain("window.removeEventListener('pointerdown', retry);");
+    expect(source).toContain("window.removeEventListener('keydown', retry);");
+    expect(source).not.toContain(".menu-music-toggle");
+    expect(source).toContain('if (!active || playing) return;');
+  });
+
+  it('wires the tactical score only into Settings, the Lobby and the pause menu', () => {
+    const modals = read('src/app/Modals.tsx');
+    const lobby = read('src/app/Lobby.tsx');
+    const gameView = read('src/game/GameView.tsx');
+    const mainMenu = read('src/app/MainMenu.tsx');
+    expect(modals).toContain('useTacticalMusic(true, settings.musicVolume, settings.masterVolume)');
+    expect(modals).toContain('data-settings-music');
+    expect(lobby).toContain('useTacticalMusic(true, musicVolume, masterVolume)');
+    expect(lobby).toContain('data-lobby-music');
+    expect(gameView).toContain('useTacticalMusic(paused && !muted, props.settings.musicVolume, props.settings.masterVolume)');
+    expect(gameView).toContain('data-pause-music');
+    expect(gameView).toContain('onMuteChange');
+    expect(mainMenu).not.toContain('useTacticalMusic');
+    expect(mainMenu).not.toContain('TacticalMusic');
+  });
+
+  it('pauses battle music with pause state and never restarts it after the match ends', () => {
+    const engine = read('src/game/engine.ts');
+    expect(engine).toContain('onPauseChange?: (paused: boolean) => void;');
+    expect(engine).toContain('onMuteChange?: (muted: boolean) => void;');
+    expect(engine).toContain('this.callbacks.onPauseChange?.(next);');
+    expect(engine).toContain('this.callbacks.onMuteChange?.(m);');
+    expect(engine).toContain('if (next) {');
+    expect(engine).toContain('this.audio.stopMusic();');
+    expect(engine).toContain('!this.briefingOpen && !this.ended && !this.disposed');
+    expect(engine).not.toContain('if (next === this.paused) {\n      this.hud.setPaused(next);');
+    const finishStart = engine.indexOf('private finishMatch(): void {');
+    const finishPause = engine.indexOf('this.setPausedState(false);', finishStart);
+    expect(finishStart).toBeGreaterThan(-1);
+    expect(finishPause).toBeGreaterThan(finishStart);
+    expect(engine.slice(finishStart, finishPause)).toContain('this.ended = true;');
+  });
+
+  it('skips arena auto-start on the Settings buttons so music off stays off', () => {
+    const mainMenu = read('src/app/MainMenu.tsx');
+    expect(mainMenu).toContain('[data-no-music-autostart]');
+    expect(mainMenu.match(/data-no-music-autostart/g)?.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('drops the old main-menu names and files', () => {
+    expect(source).not.toContain('MenuMusic');
+    expect(source).not.toContain('MENU_MUSIC_');
+    expect(fs.existsSync(path.join(ROOT, 'src/app/menuMusic.ts'))).toBe(false);
+    expect(fs.existsSync(path.join(ROOT, 'tests/menu-music-swarm.test.ts'))).toBe(false);
   });
 });

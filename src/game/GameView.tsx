@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import '@fontsource/rajdhani/500.css';
 import '@fontsource/rajdhani/600.css';
 import '@fontsource/rajdhani/700.css';
@@ -8,6 +8,7 @@ import '@fontsource/orbitron/800.css';
 import './game.css';
 import type { GameSettings, GameSnapshot, PlayerInput, PlayerProfile } from '../../shared/types';
 import { GameEngine, type EngineCallbacks, type EngineSafetyState } from './engine';
+import { useTacticalMusic } from '../app/tacticalMusic';
 
 export interface GameViewMember {
   id: string;
@@ -45,6 +46,9 @@ export interface GameViewProps {
 const GameView = forwardRef<GameViewHandle, GameViewProps>(function GameView(props, ref) {
   const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const pauseMusicOn = useTacticalMusic(paused && !muted, props.settings.musicVolume, props.settings.masterVolume);
   const callbacksRef = useRef({ onInput: props.onInput, onExit: props.onExit });
   callbacksRef.current.onInput = props.onInput;
   callbacksRef.current.onExit = props.onExit;
@@ -79,6 +83,8 @@ const GameView = forwardRef<GameViewHandle, GameViewProps>(function GameView(pro
       onToggleMute: (id) => safetyCallbacksRef.current.onToggleMute?.(id),
       onReportPlayer: (id) => safetyCallbacksRef.current.onReportPlayer?.(id),
       onKickPlayer: (id) => safetyCallbacksRef.current.onKickPlayer?.(id),
+      onPauseChange: (nextPaused) => setPaused(Boolean(nextPaused)),
+      onMuteChange: (nextMuted) => setMuted(Boolean(nextMuted)),
       initialSafety: safetyRef.current,
     };
     const engine = new GameEngine(el, initialPropsRef.current.settings, initialPropsRef.current.profile, callbacks);
@@ -110,7 +116,13 @@ const GameView = forwardRef<GameViewHandle, GameViewProps>(function GameView(pro
     [],
   );
 
-  return <div ref={containerRef} className="bu-game-root" />;
+  return (
+    <div
+      ref={containerRef}
+      className="bu-game-root"
+      data-pause-music={paused && !muted ? (pauseMusicOn ? 'on' : 'off') : 'off'}
+    />
+  );
 });
 
 export default GameView;
