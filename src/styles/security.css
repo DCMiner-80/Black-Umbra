@@ -1,0 +1,157 @@
+/* Account security: change passphrase, recovery codes and account recovery */
+
+.account-security {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel-soft);
+}
+
+.security-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 2px 0 0;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.security-head h3 svg {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.security-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.security-block,
+.recovery-codes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(11, 12, 12, 0.5);
+}
+
+.security-block h4,
+.recovery-codes h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-soft);
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.security-block h4 svg,
+.recovery-codes h4 svg {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.security-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.security-form,
+.account-recover-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.security-form .text-input,
+.account-recover-form .text-input {
+  width: 100%;
+}
+
+.security-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recovery-remaining {
+  margin: 0;
+  color: var(--text-soft);
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.recovery-code-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed rgba(var(--amber-rgb), 0.5);
+  border-radius: var(--radius);
+  background: rgba(var(--amber-rgb), 0.07);
+}
+
+.recovery-code-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recovery-code-list code {
+  display: block;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: rgba(11, 12, 12, 0.7);
+  color: #f0e0c2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.recovery-warning {
+  margin: 0;
+  color: #f0d4a2;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.account-recover-form .account-hint {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .account-security {
+    padding: 12px;
+  }
+
+  .security-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .recovery-code-list {
+    grid-template-columns: 1fr;
+  }
+}

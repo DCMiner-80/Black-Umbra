@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
   CloudUpload,
+  LifeBuoy,
   Loader2,
   LogIn,
   LogOut,
@@ -22,6 +23,9 @@ import {
   writeAccountToken,
 } from './account';
 import { Modal } from './ui';
+import { AccountRecovery } from './AccountRecovery';
+import { AccountSecurity } from './AccountSecurity';
+import { DailyChallengesPanel } from './DailyChallengesPanel';
 import '../styles/account.css';
 
 export interface AccountPanelProps {
@@ -40,10 +44,12 @@ export interface AccountPanelProps {
   /** Keeps the app's cloud recovery code in step with the account's linked code. */
   onCloudCodeChange?: (code: string) => void;
   pushToast?: (message: string, kind?: 'info' | 'error' | 'success') => void;
+  /** Called after the player signs out locally so the app can clear account state. */
+  onSignedOut?: () => void;
 }
 
-type AuthMode = 'signin' | 'register';
-type BusyKind = 'signin' | 'register' | 'sync' | 'logout' | null;
+type AuthMode = 'signin' | 'register' | 'recover';
+type BusyKind = 'signin' | 'register' | 'recover' | 'sync' | 'logout' | null;
 
 function errorMessageOf(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message) return err.message;
@@ -62,6 +68,7 @@ export function AccountPanel({
   onRestoreCloudCode,
   onCloudCodeChange,
   pushToast,
+  onSignedOut,
 }: AccountPanelProps) {
   const [mode, setMode] = useState<AuthMode>('signin');
   const [name, setName] = useState('');
@@ -75,6 +82,9 @@ export function AccountPanel({
   const [boardLoading, setBoardLoading] = useState(false);
   const [boardLoaded, setBoardLoaded] = useState(false);
   const [boardError, setBoardError] = useState('');
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
 
   const requestRef = useRef(request);
   requestRef.current = request;
@@ -90,6 +100,8 @@ export function AccountPanel({
   careerRef.current = career;
   const cloudCodeRef = useRef(cloudCode);
   cloudCodeRef.current = cloudCode;
+  const signedOutRef = useRef(onSignedOut);
+  signedOutRef.current = onSignedOut;
 
   const loadLeaderboard = useCallback(async (): Promise<void> => {
     setBoardLoading(true);
@@ -259,8 +271,176 @@ export function AccountPanel({
     }
   };
 
+  const submitRecover = async (args: { name: string; recoveryCode: string; newPassphrase: string }) => {
+    if (busy) return;
+    if (!connected) {
+      setError('Not connected to the game server yet. Wait for ONLINE and try again.');
+      return;
+    }
+    setBusy('recover');
+    setError('');
+    setNotice('');
+    const requestId = newRequestId('recover');
+    try {
+      const res = await requestRef.current({
+        type: 'accountRecover',
+        requestId,
+        name: args.name,
+        recoveryCode: args.recoveryCode,
+        newPassphrase: args.newPassphrase,
+      });
+      if (res.type === 'error') {
+        setError(res.message || 'Could not recover the account.');
+        return;
+      }
+      if (res.type !== 'accountState' || res.requestId !== requestId) {
+        throw new Error('Unexpected account response. Try again.');
+      }
+      if (!res.ok) {
+        setError(res.message || 'Wrong callsign or recovery code.');
+        return;
+      }
+      if (res.token) {
+        writeAccountToken(res.token);
+        setToken(res.token);
+      }
+      if (res.account) {
+        setAccount(res.account);
+        if (res.account.cloudCode) {
+          cloudCodeRef.current = res.account.cloudCode;
+          cloudCodeChangeRef.current?.(res.account.cloudCode);
+        }
+      }
+      if (res.leaderboard) {
+        setEntries(res.leaderboard);
+        setBoardLoaded(true);
+      }
+      setName('');
+      setPassphrase('');
+      setMode('signin');
+      const displayName = res.account?.name ?? args.name;
+      const base = `Account recovered as ${displayName}. Passphrase changed.`;
+      let restored = false;
+      const linkedCode = res.account?.cloudCode;
+      if (linkedCode) {
+        try {
+          const restoreResult = await restoreRef.current(linkedCode);
+          restored = restoreResult.ok;
+        } catch {
+          restored = false;
+        }
+      }
+      const noticeText = restored ? `${base} Cloud progress restored.` : base;
+      setNotice(noticeText);
+      pushToastRef.current?.(noticeText, 'success');
+      void loadLeaderboard();
+    } catch (err) {
+      setError(errorMessageOf(err, 'Could not recover the account. Try again.'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleChangePassphrase = async (
+    currentPassphrase: string,
+    newPassphrase: string,
+  ): Promise<{ ok: boolean; message?: string }> => {
+    if (!token) return { ok: false, message: 'Sign in again.' };
+    if (!connected) return { ok: false, message: 'Not connected to the game server yet. Wait for ONLINE and try again.' };
+    const requestToken = token;
+    const requestId = newRequestId('passphrase');
+    try {
+      const res = await requestRef.current({
+        type: 'accountChangePassphrase',
+        requestId,
+        token: requestToken,
+        currentPassphrase,
+        newPassphrase,
+      });
+      if (tokenRef.current !== requestToken) {
+        return { ok: false, message: 'Sign-in changed. Try again.' };
+      }
+      if (res.type === 'error') {
+        return { ok: false, message: res.message || 'Could not change the passphrase.' };
+      }
+      if (res.type !== 'accountState' || res.requestId !== requestId) {
+        return { ok: false, message: 'Unexpected account response. Try again.' };
+      }
+      if (!res.ok) {
+        if (/session expired/i.test(res.message ?? '')) {
+          writeAccountToken(null);
+          setToken('');
+          setAccount(null);
+          setError(res.message || 'Session expired. Sign in again.');
+        }
+        return { ok: false, message: res.message || 'Could not change the passphrase.' };
+      }
+      if (res.token) {
+        writeAccountToken(res.token);
+        setToken(res.token);
+      }
+      if (res.account) {
+        setAccount(res.account);
+        if (res.account.cloudCode) {
+          cloudCodeRef.current = res.account.cloudCode;
+          cloudCodeChangeRef.current?.(res.account.cloudCode);
+        }
+      }
+      if (res.leaderboard) {
+        setEntries(res.leaderboard);
+        setBoardLoaded(true);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, message: errorMessageOf(err, 'Could not change the passphrase. Try again.') };
+    }
+  };
+
+  const handleGenerateRecoveryCodes = async (
+    currentPassphrase: string,
+  ): Promise<{ ok: boolean; codes?: string[]; message?: string }> => {
+    if (!token) return { ok: false, message: 'Sign in again.' };
+    if (!connected) return { ok: false, message: 'Not connected to the game server yet. Wait for ONLINE and try again.' };
+    const requestToken = token;
+    const requestId = newRequestId('codes');
+    try {
+      const res = await requestRef.current({
+        type: 'accountGenerateRecoveryCodes',
+        requestId,
+        token: requestToken,
+        currentPassphrase,
+      });
+      if (tokenRef.current !== requestToken) {
+        return { ok: false, message: 'Sign-in changed. Try again.' };
+      }
+      if (res.type === 'error') {
+        return { ok: false, message: res.message || 'Could not generate recovery codes.' };
+      }
+      if (res.type !== 'accountState' || res.requestId !== requestId) {
+        return { ok: false, message: 'Unexpected account response. Try again.' };
+      }
+      if (!res.ok) {
+        if (/session expired/i.test(res.message ?? '')) {
+          writeAccountToken(null);
+          setToken('');
+          setAccount(null);
+          setError(res.message || 'Session expired. Sign in again.');
+        }
+        return { ok: false, message: res.message || 'Could not generate recovery codes.' };
+      }
+      if (res.account) setAccount(res.account);
+      if (res.leaderboard) {
+        setEntries(res.leaderboard);
+        setBoardLoaded(true);
+      }
+      return { ok: true, codes: res.recoveryCodes ?? [] };
+    } catch (err) {
+      return { ok: false, message: errorMessageOf(err, 'Could not generate recovery codes. Try again.') };
+    }
+  };
+
   const syncProgress = async () => {
-    if (busy || !token) return;
+    if (busy || securityBusy || !token) return;
     if (!connected) {
       setError('Not connected to the game server yet. Wait for ONLINE and try again.');
       return;
@@ -330,7 +510,7 @@ export function AccountPanel({
   };
 
   const signOut = async () => {
-    if (busy) return;
+    if (busy || securityBusy) return;
     setBusy('logout');
     setError('');
     setNotice('');
@@ -350,6 +530,7 @@ export function AccountPanel({
       setMode('signin');
       setError('');
       setNotice('Signed out. Your local progress stays on this device.');
+      signedOutRef.current?.();
       pushToastRef.current?.('Signed out of cloud account.', 'info');
     } finally {
       setBusy(null);
@@ -387,6 +568,7 @@ export function AccountPanel({
         ) : null}
 
         {signedIn && account ? (
+          <>
           <section className="account-card" aria-label="Signed in account">
             <div className="account-card-main">
               <span className="account-card-icon" aria-hidden="true">
@@ -420,25 +602,46 @@ export function AccountPanel({
                 type="button"
                 className="btn btn-primary btn-sm account-sync"
                 onClick={() => void syncProgress()}
-                disabled={!connected || busy !== null}
+                disabled={!connected || busy !== null || securityBusy}
               >
                 {busy === 'sync' ? <Loader2 size={14} className="account-spin" aria-hidden="true" /> : <CloudUpload size={14} aria-hidden="true" />}
                 {busy === 'sync' ? 'SYNCING…' : 'SYNC CLOUD SAVE'}
               </button>
-              <button type="button" className="btn btn-ghost btn-sm account-signout" onClick={() => void signOut()} disabled={busy !== null}>
+              <button type="button" className="btn btn-ghost btn-sm account-signout" onClick={() => void signOut()} disabled={busy !== null || securityBusy}>
                 {busy === 'logout' ? <Loader2 size={14} className="account-spin" aria-hidden="true" /> : <LogOut size={14} aria-hidden="true" />}
                 SIGN OUT
               </button>
             </div>
           </section>
+          <DailyChallengesPanel board={account.dailyChallenges} connected={connected} signedIn />
+          {account.recoveryCodesRemaining !== undefined ? (
+            <AccountSecurity
+              connected={connected}
+              recoveryCodesRemaining={account.recoveryCodesRemaining ?? 0}
+              onChangePassphrase={handleChangePassphrase}
+              onGenerateRecoveryCodes={handleGenerateRecoveryCodes}
+              onBusyChange={setSecurityBusy}
+              pushToast={pushToastRef.current}
+            />
+          ) : null}
+          </>
         ) : (
-          <section className="account-auth" aria-label="Account sign in">
+          <section
+            className="account-auth"
+            id="account-auth-panel"
+            role="tabpanel"
+            aria-labelledby={`account-tab-${mode}`}
+            aria-label="Account sign in"
+          >
             <div className="account-tabs" role="tablist" aria-label="Account options">
               <button
                 type="button"
                 role="tab"
+                id="account-tab-signin"
+                aria-controls="account-auth-panel"
                 aria-selected={mode === 'signin'}
                 className={`account-tab${mode === 'signin' ? ' is-active' : ''}`}
+                disabled={busy !== null}
                 onClick={() => {
                   setMode('signin');
                   setError('');
@@ -450,8 +653,11 @@ export function AccountPanel({
               <button
                 type="button"
                 role="tab"
+                id="account-tab-register"
+                aria-controls="account-auth-panel"
                 aria-selected={mode === 'register'}
                 className={`account-tab${mode === 'register' ? ' is-active' : ''}`}
+                disabled={busy !== null}
                 onClick={() => {
                   setMode('register');
                   setError('');
@@ -460,9 +666,35 @@ export function AccountPanel({
               >
                 <UserPlus size={14} aria-hidden="true" /> CREATE ACCOUNT
               </button>
+              <button
+                type="button"
+                role="tab"
+                id="account-tab-recover"
+                aria-controls="account-auth-panel"
+                aria-selected={mode === 'recover'}
+                className={`account-tab${mode === 'recover' ? ' is-active' : ''}`}
+                disabled={busy !== null}
+                onClick={() => {
+                  setMode('recover');
+                  setError('');
+                  setNotice('');
+                }}
+              >
+                <LifeBuoy size={14} aria-hidden="true" /> RECOVER ACCOUNT
+              </button>
             </div>
+            {mode === 'recover' ? (
+              <AccountRecovery
+                connected={connected}
+                busy={busy === 'recover'}
+                onSubmit={(args) => {
+                  void submitRecover(args);
+                }}
+              />
+            ) : (
+              <>
             <p className="account-note">
-              An optional callsign and passphrase keep your cloud save and leaderboard spot. There is no email. Leaderboard career points start at zero and update from matches you finish while signed in. Local play works without an account.
+              An optional callsign and passphrase keep your cloud save and leaderboard spot. There is no email. Leaderboard career points start at zero and update from matches you finish while signed in. Daily orders, passphrase change and recovery codes live inside the Operator Account after you sign in. Local play works without an account.
             </p>
             <form className="account-form" onSubmit={submitAuth}>
               <label className="field">
@@ -503,10 +735,12 @@ export function AccountPanel({
               </button>
               <p className="account-hint">
                 {mode === 'register'
-                  ? 'Your callsign is public on the leaderboard. Keep your passphrase private; it cannot be reset.'
-                  : 'Sign in on another device to restore your cloud save, then finish a match while signed in to add leaderboard points.'}
+                  ? 'Your callsign is public on the leaderboard. Keep your passphrase private. After sign-in, save recovery codes under ACCOUNT SECURITY to reset a forgotten passphrase.'
+                  : 'Sign in on another device to restore your cloud save, then finish a match while signed in to add leaderboard points. Forgot your passphrase? Use the RECOVER ACCOUNT tab and a saved recovery code.'}
               </p>
             </form>
+              </>
+            )}
           </section>
         )}
 

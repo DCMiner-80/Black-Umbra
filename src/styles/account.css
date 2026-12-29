@@ -35,6 +35,7 @@
 
 .account-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 12px;
   border-bottom: 1px solid var(--line);
@@ -337,6 +338,18 @@
 }
 
 @media (max-width: 640px) {
+  .account-tabs {
+    gap: 6px;
+  }
+
+  .account-tab {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 7px 10px;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+  }
+
   .leaderboard-row {
     grid-template-columns: 28px minmax(80px, 1fr) 88px 44px;
     font-size: 0.78rem;

@@ -14,6 +14,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { PlaylistId, PlayerProfile, QueueUpdate, RoomSettings, RoomSummary } from '../../shared/types';
+import type { DailyChallengeBoard } from '../../shared/challenges';
 import type { CareerData, Progress } from './progression';
 import type { SocketStatus } from './socket';
 import type { MenuTab } from './types';
@@ -33,6 +34,8 @@ interface MainMenuProps {
   roomsCount: number;
   rooms: RoomSummary[];
   queue: QueueUpdate;
+  dailyChallenges?: DailyChallengeBoard | null;
+  accountSignedIn?: boolean;
   activePanel: 'profile' | 'settings' | 'howto' | 'account' | null;
   onQueue: (playlist: PlaylistId) => void;
   onCancelQueue: () => void;
@@ -61,6 +64,8 @@ export function MainMenu(props: MainMenuProps) {
     roomsCount,
     rooms,
     queue,
+    dailyChallenges,
+    accountSignedIn,
     activePanel,
     onQueue,
     onCancelQueue,
@@ -224,6 +229,9 @@ export function MainMenu(props: MainMenuProps) {
             pingMs={pingMs}
             roomsCount={roomsCount}
             queue={queue}
+            dailyChallenges={dailyChallenges}
+            signedIn={accountSignedIn}
+            onOpenAccount={onOpenAccount}
             onQueue={onQueue}
             onCancelQueue={onCancelQueue}
             onGoCustom={() => onTab('custom')}

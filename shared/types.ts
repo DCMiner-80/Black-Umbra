@@ -1,5 +1,7 @@
 // Shared contracts used by both the browser client and the game server.
 
+import type { DailyChallengeBoard } from './challenges';
+
 export type Vec3 = [number, number, number];
 export type Team = 'alpha' | 'bravo';
 export type GameMode = 'slayer' | 'oddball' | 'ctf' | 'koth' | 'infection';
@@ -725,6 +727,10 @@ export interface AccountView {
   updatedAt: number;
   cloudCode?: string;
   career: AccountCareer;
+  /** Unused one-time recovery codes left on the account. */
+  recoveryCodesRemaining?: number;
+  /** Today's server-tracked daily challenges with this account's progress. */
+  dailyChallenges?: DailyChallengeBoard;
 }
 
 /** One row of the public global leaderboard. */
@@ -794,6 +800,21 @@ export type ClientMessage =
     }
   | { type: 'accountLogout'; requestId: string; token: string }
   | { type: 'accountMe'; requestId: string; token: string }
+  | {
+      type: 'accountChangePassphrase';
+      requestId: string;
+      token: string;
+      currentPassphrase: string;
+      newPassphrase: string;
+    }
+  | { type: 'accountGenerateRecoveryCodes'; requestId: string; token: string; currentPassphrase: string }
+  | {
+      type: 'accountRecover';
+      requestId: string;
+      name: string;
+      recoveryCode: string;
+      newPassphrase: string;
+    }
   | { type: 'leaderboardGet'; requestId: string }
   | { type: 'roomStart' }
   | { type: 'roomRematch' }
@@ -856,11 +877,13 @@ export type ServerMessage =
       type: 'accountState';
       requestId: string;
       ok: boolean;
-      action?: 'register' | 'login' | 'sync' | 'logout' | 'me';
+      action?: 'register' | 'login' | 'sync' | 'logout' | 'me' | 'changePassphrase' | 'recoveryCodes' | 'recover';
       message?: string;
       token?: string;
       account?: AccountView;
       leaderboard?: LeaderboardEntry[];
+      /** Plain one-time recovery codes, sent only once in the generate reply. */
+      recoveryCodes?: string[];
     }
   | { type: 'leaderboard'; requestId?: string; entries: LeaderboardEntry[]; updatedAt?: number };
 

@@ -21,11 +21,13 @@ import {
   Zap,
 } from 'lucide-react';
 import type { PlaylistId, QueueUpdate } from '../../shared/types';
+import type { DailyChallengeBoard } from '../../shared/challenges';
 import { MODES, PLAYLISTS, RANKS } from '../../shared/weapons';
 import type { CareerData, Progress } from './progression';
 import { kdRatio, winRate } from './progression';
 import type { SocketStatus } from './socket';
 import { TrailerModal } from './Modals';
+import { DailyChallengesPanel } from './DailyChallengesPanel';
 import { ModeGlyph, formatClock } from './ui';
 
 const PLAYLIST_ICONS: Record<PlaylistId, typeof Zap> = {
@@ -53,6 +55,9 @@ interface PlayTabProps {
   pingMs: number | null;
   roomsCount: number;
   queue: QueueUpdate;
+  dailyChallenges?: DailyChallengeBoard | null;
+  signedIn?: boolean;
+  onOpenAccount?: () => void;
   onQueue: (playlist: PlaylistId) => void;
   onCancelQueue: () => void;
   onGoCustom: () => void;
@@ -72,6 +77,9 @@ export function PlayTab({
   pingMs,
   roomsCount,
   queue,
+  dailyChallenges,
+  signedIn,
+  onOpenAccount,
   onQueue,
   onGoCustom,
   onPractice,
@@ -241,6 +249,14 @@ export function PlayTab({
             </div>
           </div>
         </section>
+
+        <DailyChallengesPanel
+          board={dailyChallenges}
+          compact
+          connected={connectedReady}
+          signedIn={signedIn}
+          onOpenAccount={onOpenAccount}
+        />
 
         <div ref={playlistsRef} id="playlists" className="section-heading playlists-anchor">
           <div>

@@ -4,6 +4,21 @@ import path from 'node:path';
 import type { AccountCareer, AccountView, LeaderboardEntry } from '../shared/types';
 import { normalizeCloudCode } from './cloudStore';
 import { RANKS, XP_PER_LEVEL } from '../shared/weapons';
+import {
+  applyMatchToDailyProgress,
+  dayKeyForTime,
+  sanitizeDailyProgress,
+  toDailyChallengeBoard,
+  type DailyChallengeProgress,
+} from '../shared/challenges';
+import {
+  RECOVERY_CODE_COUNT,
+  displayRecoveryCode,
+  generateRecoveryCodes,
+  validStoredRecoveryCode,
+  verifyRecoveryCode,
+  type StoredRecoveryCode,
+} from './recovery';
 
 export const ACCOUNT_LIMITS = {
   maxAccounts: 2000,
@@ -28,6 +43,8 @@ interface StoredAccount {
   updatedAt: number;
   cloudCode?: string;
   career: AccountCareer;
+  recoveryCodes?: StoredRecoveryCode[];
+  daily?: DailyChallengeProgress;
 }
 
 const ACCOUNT_FILE_VERSION = 2;
@@ -45,6 +62,9 @@ export interface AccountSession {
 
 export type AccountResult = { ok: true; session: AccountSession } | { ok: false; message: string };
 export type AccountMutationResult = { ok: true; account: AccountView } | { ok: false; message: string };
+export type AccountRecoveryCodesResult =
+  | { ok: true; codes: string[]; account: AccountView }
+  | { ok: false; message: string };
 
 export interface AccountStoreOptions {
   filePath?: string;
@@ -150,6 +170,20 @@ function validStoredAccount(raw: unknown): StoredAccount | null {
   if (typeof entry.createdAt !== 'number' || !Number.isFinite(entry.createdAt)) return null;
   if (typeof entry.updatedAt !== 'number' || !Number.isFinite(entry.updatedAt)) return null;
   const cloudCode = entry.cloudCode ? normalizeCloudCode(entry.cloudCode) : null;
+  let recoveryCodes: StoredRecoveryCode[] | undefined;
+  if (Array.isArray(entry.recoveryCodes)) {
+    const valid: StoredRecoveryCode[] = [];
+    for (const rawCode of entry.recoveryCodes) {
+      if (valid.length >= RECOVERY_CODE_COUNT) break;
+      const parsed = validStoredRecoveryCode(rawCode);
+      if (parsed) valid.push(parsed);
+    }
+    if (valid.length > 0) recoveryCodes = valid;
+  }
+  let daily: DailyChallengeProgress | undefined;
+  if (entry.daily && typeof entry.daily === 'object' && !Array.isArray(entry.daily)) {
+    daily = sanitizeDailyProgress(entry.daily, dayKeyForTime(Date.now()));
+  }
   return {
     name,
     salt: entry.salt,
@@ -157,6 +191,8 @@ function validStoredAccount(raw: unknown): StoredAccount | null {
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
     ...(cloudCode ? { cloudCode } : {}),
+    ...(recoveryCodes ? { recoveryCodes } : {}),
+    ...(daily ? { daily } : {}),
     career: sanitizeAccountCareer(entry.career),
   };
 }
@@ -274,24 +310,162 @@ export class AccountStore {
     if (!account) return { ok: false, message: 'Session expired. Sign in again.' };
     const raw = rawResult && typeof rawResult === 'object' ? (rawResult as Record<string, unknown>) : {};
     const won = raw.won === true;
-    const previous: StoredAccount = { ...account, career: { ...account.career } };
+    const kills = clampInt(raw.kills, 0, 250);
+    const deaths = clampInt(raw.deaths, 0, 250);
+    const assists = clampInt(raw.assists, 0, 250);
+    const captures = clampInt(raw.captures, 0, 50);
+    const medals = clampInt(raw.medals, 0, 30);
+    const xp = clampInt(raw.xp, 0, 5000);
+    const nowMs = Date.now();
+    const previous: StoredAccount = {
+      ...account,
+      career: { ...account.career },
+      ...(account.daily
+        ? {
+            daily: {
+              day: account.daily.day,
+              progress: { ...account.daily.progress },
+              completed: [...account.daily.completed],
+              bonusXpAwarded: account.daily.bonusXpAwarded,
+            },
+          }
+        : {}),
+    };
+    const dailyResult = applyMatchToDailyProgress(
+      account.daily,
+      { won, kills, assists, captures, medals, xp },
+      nowMs,
+    );
+    account.daily = dailyResult.state;
     account.career = {
       matches: account.career.matches + 1,
       wins: account.career.wins + (won ? 1 : 0),
-      kills: account.career.kills + clampInt(raw.kills, 0, 250),
-      deaths: account.career.deaths + clampInt(raw.deaths, 0, 250),
-      assists: account.career.assists + clampInt(raw.assists, 0, 250),
-      captures: account.career.captures + clampInt(raw.captures, 0, 50),
-      medals: account.career.medals + clampInt(raw.medals, 0, 30),
-      xp: account.career.xp + clampInt(raw.xp, 0, 5000),
+      kills: account.career.kills + kills,
+      deaths: account.career.deaths + deaths,
+      assists: account.career.assists + assists,
+      captures: account.career.captures + captures,
+      medals: account.career.medals + medals,
+      // Daily challenge bonuses join the same server-verified career XP total.
+      xp: account.career.xp + xp + dailyResult.bonusXp,
       winStreak: won ? account.career.winStreak + 1 : 0,
     };
-    account.updatedAt = Math.max(Date.now(), account.updatedAt + 1);
+    account.updatedAt = Math.max(nowMs, account.updatedAt + 1);
     if (!this.persist()) {
       this.accounts.set(entry.key, previous);
       return { ok: false, message: 'Accounts are temporarily unavailable. Try again.' };
     }
     return { ok: true, account: this.view(account) };
+  }
+
+  /**
+   * Change the passphrase for a signed-in account. Other sessions are signed
+   * out and the current caller gets a fresh session token.
+   */
+  changePassphrase(rawToken: unknown, rawCurrent: unknown, rawNext: unknown): AccountResult {
+    const entry = this.tokenEntry(rawToken);
+    if (!entry) return { ok: false, message: 'Session expired. Sign in again.' };
+    const account = this.accounts.get(entry.key);
+    if (!account) return { ok: false, message: 'Session expired. Sign in again.' };
+    const current = typeof rawCurrent === 'string' ? rawCurrent : '';
+    const currentOk =
+      current.length <= ACCOUNT_LIMITS.maxPassphrase && safeEqualHex(hashPassphrase(current, account.salt), account.hash);
+    if (!currentOk) return { ok: false, message: 'Current passphrase is wrong.' };
+    const next = validatePassphrase(rawNext);
+    if (!next) {
+      return { ok: false, message: `Passphrase must be ${ACCOUNT_LIMITS.minPassphrase}-${ACCOUNT_LIMITS.maxPassphrase} characters.` };
+    }
+    const previousSalt = account.salt;
+    const previousHash = account.hash;
+    const previousUpdatedAt = account.updatedAt;
+    const salt = randomBytes(16).toString('hex');
+    const hash = hashPassphrase(next, salt);
+    account.salt = salt;
+    account.hash = hash;
+    account.updatedAt = Math.max(Date.now(), account.updatedAt + 1);
+    const removedTokens = this.revokeTokensForAccount(entry.key);
+    if (!this.persist()) {
+      account.salt = previousSalt;
+      account.hash = previousHash;
+      account.updatedAt = previousUpdatedAt;
+      for (const [token, info] of removedTokens) this.tokens.set(token, info);
+      return { ok: false, message: 'Accounts are temporarily unavailable. Try again.' };
+    }
+    return { ok: true, session: this.issueSession(entry.key, this.view(account)) };
+  }
+
+  /**
+   * Replace the account's one-time recovery codes. Requires the current
+   * passphrase, so a stolen session token alone cannot mint new codes. The
+   * plain codes are returned once for the player to save; only hashes are
+   * stored. Old codes stop working.
+   */
+  generateRecoveryCodes(rawToken: unknown, rawCurrent: unknown): AccountRecoveryCodesResult {
+    const entry = this.tokenEntry(rawToken);
+    if (!entry) return { ok: false, message: 'Session expired. Sign in again.' };
+    const account = this.accounts.get(entry.key);
+    if (!account) return { ok: false, message: 'Session expired. Sign in again.' };
+    const current = typeof rawCurrent === 'string' ? rawCurrent : '';
+    const currentOk =
+      current.length <= ACCOUNT_LIMITS.maxPassphrase && safeEqualHex(hashPassphrase(current, account.salt), account.hash);
+    if (!currentOk) return { ok: false, message: 'Current passphrase is wrong.' };
+    const generated = generateRecoveryCodes(RECOVERY_CODE_COUNT);
+    const previousCodes = account.recoveryCodes;
+    const previousUpdatedAt = account.updatedAt;
+    account.recoveryCodes = generated.stored;
+    account.updatedAt = Math.max(Date.now(), account.updatedAt + 1);
+    if (!this.persist()) {
+      account.updatedAt = previousUpdatedAt;
+      if (previousCodes === undefined) delete account.recoveryCodes;
+      else account.recoveryCodes = previousCodes;
+      return { ok: false, message: 'Accounts are temporarily unavailable. Try again.' };
+    }
+    return { ok: true, codes: generated.plain.map(displayRecoveryCode), account: this.view(account) };
+  }
+
+  /**
+   * Reset a forgotten passphrase with a one-time recovery code. The used code is
+   * consumed, all sessions are signed out, and a fresh session is returned.
+   */
+  recover(rawName: unknown, rawCode: unknown, rawNewPassphrase: unknown): AccountResult {
+    const name = normalizeAccountName(rawName);
+    if (!name) {
+      return { ok: false, message: 'Callsign must be 2-16 letters, numbers, spaces, dots, dashes or underscores.' };
+    }
+    const passphrase = validatePassphrase(rawNewPassphrase);
+    if (!passphrase) {
+      return { ok: false, message: `Passphrase must be ${ACCOUNT_LIMITS.minPassphrase}-${ACCOUNT_LIMITS.maxPassphrase} characters.` };
+    }
+    const key = accountNameKey(name);
+    const account = this.accounts.get(key);
+    const generic: AccountResult = { ok: false, message: 'Wrong callsign or recovery code.' };
+    if (!account || !account.recoveryCodes || account.recoveryCodes.length === 0) {
+      // Recovery codes use a fast keyed hash, so unknown callsigns cost the same as known ones.
+      return generic;
+    }
+    const index = verifyRecoveryCode(rawCode, account.recoveryCodes);
+    if (index < 0) return generic;
+    const previousSalt = account.salt;
+    const previousHash = account.hash;
+    const previousUpdatedAt = account.updatedAt;
+    const previousCodes = account.recoveryCodes;
+    const remaining = previousCodes.filter((_, i) => i !== index);
+    const salt = randomBytes(16).toString('hex');
+    const hash = hashPassphrase(passphrase, salt);
+    account.salt = salt;
+    account.hash = hash;
+    if (remaining.length > 0) account.recoveryCodes = remaining;
+    else delete account.recoveryCodes;
+    account.updatedAt = Math.max(Date.now(), account.updatedAt + 1);
+    const removedTokens = this.revokeTokensForAccount(key);
+    if (!this.persist()) {
+      account.salt = previousSalt;
+      account.hash = previousHash;
+      account.updatedAt = previousUpdatedAt;
+      account.recoveryCodes = previousCodes;
+      for (const [token, info] of removedTokens) this.tokens.set(token, info);
+      return { ok: false, message: 'Accounts are temporarily unavailable. Try again.' };
+    }
+    return { ok: true, session: this.issueSession(key, this.view(account)) };
   }
 
   /** Link (or replace) the cloud save recovery code stored with this account. */
@@ -358,6 +532,18 @@ export class AccountStore {
     return entry;
   }
 
+  /** Remove every live session token for one account and return them for rollback. */
+  private revokeTokensForAccount(key: string): Map<string, { key: string; createdAt: number }> {
+    const removed = new Map<string, { key: string; createdAt: number }>();
+    for (const [token, info] of this.tokens) {
+      if (info.key === key) {
+        removed.set(token, info);
+        this.tokens.delete(token);
+      }
+    }
+    return removed;
+  }
+
   private issueSession(key: string, account: AccountView): AccountSession {
     // Keep a small number of live sessions per account by dropping the oldest.
     const existing: { token: string; createdAt: number }[] = [];
@@ -381,6 +567,8 @@ export class AccountStore {
       updatedAt: account.updatedAt,
       ...(account.cloudCode ? { cloudCode: account.cloudCode } : {}),
       career: { ...account.career },
+      recoveryCodesRemaining: account.recoveryCodes?.length ?? 0,
+      dailyChallenges: toDailyChallengeBoard(account.daily, Date.now()),
     };
   }
 

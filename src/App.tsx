@@ -17,6 +17,7 @@ import type {
   ServerMessage,
   VoicePresence,
 } from '../shared/types';
+import type { DailyChallengeBoard } from '../shared/challenges';
 import { defaultSettingsForMode } from '../shared/maps';
 import { GameSocket, type SocketStatus } from './app/socket';
 import {
@@ -197,6 +198,8 @@ export default function App() {
   const [cloudCode, setCloudCode] = useState<string>(() => readCloudCode());
   const cloudCodeRef = useRef(cloudCode);
   cloudCodeRef.current = cloudCode;
+  const [dailyChallenges, setDailyChallenges] = useState<DailyChallengeBoard | null>(null);
+  const [accountSignedIn, setAccountSignedIn] = useState<boolean>(() => Boolean(readAccountToken()));
 
   const socketRef = useRef<GameSocket | null>(null);
   const gameRef = useRef<GameViewHandle | null>(null);
@@ -536,6 +539,9 @@ export default function App() {
       const accountToken = readAccountToken();
       if (accountToken) {
         socket?.send({ type: 'accountMe', requestId: newRequestId('bind'), token: accountToken });
+      } else {
+        setDailyChallenges(null);
+        setAccountSignedIn(false);
       }
       return;
     }
@@ -583,6 +589,21 @@ export default function App() {
     switch (message.type) {
       case 'accountState':
       case 'leaderboard': {
+        // Track daily challenges and sign-in state from every account reply, including pending ones.
+        if (message.type === 'accountState') {
+          if (message.ok) {
+            if (message.action === 'logout') {
+              setAccountSignedIn(false);
+              setDailyChallenges(null);
+            } else {
+              if (message.account || message.token) setAccountSignedIn(true);
+              if (message.account?.dailyChallenges) setDailyChallenges(message.account.dailyChallenges);
+            }
+          } else if (/session expired/i.test(message.message ?? '')) {
+            setAccountSignedIn(false);
+            setDailyChallenges(null);
+          }
+        }
         if (message.requestId && pendingAccountRef.current.has(message.requestId)) {
           settleAccountRequest(message.requestId, message);
           break;
@@ -1303,6 +1324,8 @@ export default function App() {
               roomsCount={publicRoomCount}
               rooms={rooms}
               queue={queue}
+              dailyChallenges={dailyChallenges}
+              accountSignedIn={accountSignedIn}
               activePanel={activePanel}
               onQueue={handleQueue}
               onCancelQueue={handleCancelQueue}
@@ -1359,6 +1382,10 @@ export default function App() {
             request={requestAccount}
             onRestoreCloudCode={handleCloudLoad}
             onCloudCodeChange={handleAccountCloudCode}
+            onSignedOut={() => {
+              setDailyChallenges(null);
+              setAccountSignedIn(false);
+            }}
             pushToast={pushToast}
           />
 

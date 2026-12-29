@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -221,6 +221,10 @@ describe('AccountStore', () => {
   });
 
   it('credits only server match results, ignores client career sync, links a cloud code and persists', () => {
+    // Fixed UTC day with assist/capture/medal challenges so match XP totals are stable.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-05-29T12:00:00Z'));
+    try {
     const dir = makeTempDir();
     const file = path.join(dir, 'nested', 'accounts.json');
     const store = new AccountStore({ filePath: file });
@@ -245,14 +249,18 @@ describe('AccountStore', () => {
     const wild = store.creditMatch(token, { won: false, kills: 9999, deaths: -50, assists: 'oops', captures: 500, medals: 500, xp: 9_999_999 });
     expect(wild.ok).toBe(true);
     if (wild.ok) {
-      expect(wild.account.career).toMatchObject({ matches: 3, kills: 14 + 250, deaths: 9, assists: 4, captures: 51, medals: 32, xp: 1100 + 5000 });
+      expect(wild.account.career).toMatchObject({ matches: 3, kills: 14 + 250, deaths: 9, assists: 4, captures: 51, medals: 32 });
+      // The wild match finishes the capture and medal daily challenges once: +350 each bonus XP.
+      expect(wild.account.dailyChallenges?.earnedRewardXp).toBe(700);
+      expect(wild.account.career.xp).toBe(1100 + 5000 + 700);
     }
 
     // Sync refreshes the account but ignores the career sent by the client.
     const synced = store.sync(token, career({ xp: 9_000_000, wins: 500, kills: 99_999 }));
     expect(synced.ok).toBe(true);
     if (synced.ok) {
-      expect(synced.account.career).toMatchObject({ matches: 3, wins: 1, xp: 6100, kills: 264 });
+      expect(synced.account.career).toMatchObject({ matches: 3, wins: 1, kills: 264 });
+      expect(synced.account.career.xp).toBe(6800);
     }
 
     const linked = store.linkCloudCode(token, 'bu-AAAA-BBBB-CCCC');
@@ -267,13 +275,19 @@ describe('AccountStore', () => {
     const login = reopened.login('rook', 'syncpass1');
     expect(login.ok).toBe(true);
     if (login.ok) {
-      expect(login.session.account.career.xp).toBe(6100);
+      expect(login.session.account.career.xp).toBe(6800);
       expect(login.session.account.career.matches).toBe(3);
       expect(login.session.account.cloudCode).toBe('BU-AAAA-BBBB-CCCC');
+    }
+    } finally {
+      vi.useRealTimers();
     }
   });
 
   it('migrates a legacy version 1 accounts file once: backs it up, resets careers to zero and keeps later server stats', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-05-29T12:00:00Z'));
+    try {
     const dir = makeTempDir();
     const file = path.join(dir, 'accounts.json');
     const legacyHashA = 'ab'.repeat(16);
@@ -339,6 +353,9 @@ describe('AccountStore', () => {
     expect(fs.readdirSync(dir).filter((name) => name.endsWith('.bak'))).toHaveLength(1);
     expect(fs.readFileSync(backup, 'utf8')).toBe(raw);
     expect((JSON.parse(fs.readFileSync(file, 'utf8')) as { version: number }).version).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('waits for a backup before saving when the backup step fails, and keeps old stats out of version 2', () => {
@@ -390,6 +407,10 @@ describe('AccountStore', () => {
   });
 
   it('ranks the leaderboard by xp, wins, kills and name and survives a corrupt file', () => {
+    // Fixed UTC day with assist/capture/medal challenges: the ranking payloads earn no daily bonus.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-05-29T12:00:00Z'));
+    try {
     const dir = makeTempDir();
     const file = path.join(dir, 'accounts.json');
     fs.writeFileSync(file, '{ not json', 'utf8');
@@ -420,6 +441,9 @@ describe('AccountStore', () => {
     expect(board.map((e) => e.rank)).toEqual([1, 2, 3, 4]);
     expect(board[0]).toMatchObject({ name: 'Delta', xp: 5000, wins: 1, kills: 2, level: 4, rankName: 'Lieutenant' });
     expect(store.leaderboard(2)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -706,7 +730,15 @@ describe('accounts and leaderboard over WebSocket and HTTP', () => {
       client.send({ type: 'accountMe', requestId: 'credit-me', token: reg.token! });
       const me = await client.account('credit-me');
       expect(me.ok).toBe(true);
-      expect(me.account?.career).toMatchObject({ matches: 1, wins: 1, kills: 9, deaths: 3, assists: 2, captures: 1, medals: 2, xp: 850, winStreak: 1 });
+      expect(me.account?.career).toMatchObject({ matches: 1, wins: 1, kills: 9, deaths: 3, assists: 2, captures: 1, medals: 2, winStreak: 1 });
+      // Daily challenge bonus XP is credited once on top of the match XP and matches the board total.
+      const board = me.account?.dailyChallenges;
+      expect(board?.challenges).toHaveLength(3);
+      const earnedRewardXp = board?.earnedRewardXp ?? 0;
+      const rewardSum = (board?.challenges ?? []).filter((c) => c.completed).reduce((sum, c) => sum + c.rewardXp, 0);
+      expect(earnedRewardXp).toBe(rewardSum);
+      expect(board?.day).toBe(new Date().toISOString().slice(0, 10));
+      expect(me.account?.career.xp).toBe(850 + earnedRewardXp);
     } finally {
       await client.close();
     }

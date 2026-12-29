@@ -234,6 +234,9 @@ function isRoomAction(type: string): boolean {
     case 'accountSync':
     case 'accountLogout':
     case 'accountMe':
+    case 'accountChangePassphrase':
+    case 'accountGenerateRecoveryCodes':
+    case 'accountRecover':
     case 'leaderboardGet':
       return true;
     default:
@@ -658,6 +661,9 @@ export class RoomManager {
       msg.type === 'accountSync' ||
       msg.type === 'accountLogout' ||
       msg.type === 'accountMe' ||
+      msg.type === 'accountChangePassphrase' ||
+      msg.type === 'accountGenerateRecoveryCodes' ||
+      msg.type === 'accountRecover' ||
       msg.type === 'leaderboardGet'
     ) {
       this.handleAccountMessage(session, msg);
@@ -862,8 +868,20 @@ export class RoomManager {
       | 'accountSync'
       | 'accountLogout'
       | 'accountMe'
+      | 'accountChangePassphrase'
+      | 'accountGenerateRecoveryCodes'
+      | 'accountRecover'
       | 'leaderboardGet';
-    const action: 'register' | 'login' | 'sync' | 'logout' | 'me' | undefined =
+    const action:
+      | 'register'
+      | 'login'
+      | 'sync'
+      | 'logout'
+      | 'me'
+      | 'changePassphrase'
+      | 'recoveryCodes'
+      | 'recover'
+      | undefined =
       type === 'accountRegister'
         ? 'register'
         : type === 'accountLogin'
@@ -874,7 +892,13 @@ export class RoomManager {
               ? 'logout'
               : type === 'accountMe'
                 ? 'me'
-                : undefined;
+                : type === 'accountChangePassphrase'
+                  ? 'changePassphrase'
+                  : type === 'accountGenerateRecoveryCodes'
+                    ? 'recoveryCodes'
+                    : type === 'accountRecover'
+                      ? 'recover'
+                      : undefined;
     const rawId = (msg as { requestId?: unknown }).requestId;
     const rawRequestId = typeof rawId === 'string' ? rawId : '';
     const validRequestId = rawRequestId.length > 0 && rawRequestId.length <= 80 && rawRequestId.trim().length > 0;
@@ -893,7 +917,14 @@ export class RoomManager {
       return;
     }
 
-    const reply = (payload: { ok: boolean; message?: string; token?: string; account?: AccountView; leaderboard?: LeaderboardEntry[] }): void => {
+    const reply = (payload: {
+      ok: boolean;
+      message?: string;
+      token?: string;
+      account?: AccountView;
+      leaderboard?: LeaderboardEntry[];
+      recoveryCodes?: string[];
+    }): void => {
       this.send(session, { type: 'accountState', requestId, ...(action ? { action } : {}), ...payload });
     };
     if (!validRequestId) {
@@ -909,7 +940,7 @@ export class RoomManager {
     const tokenValue = (msg as { token?: unknown }).token;
     const token = typeof tokenValue === 'string' ? tokenValue : '';
 
-    if (type === 'accountRegister' || type === 'accountLogin') {
+    if (type === 'accountRegister' || type === 'accountLogin' || type === 'accountRecover') {
       if (now - session.accountAuthWindowAt >= ACCOUNT_AUTH_WINDOW_MS) {
         session.accountAuthWindowAt = now;
         session.accountAuthFailures = 0;
@@ -943,6 +974,22 @@ export class RoomManager {
         reply({ ok: true, ...(message ? { message } : {}), token: issuedToken, account, leaderboard: this.accountStore.leaderboard() });
         return;
       }
+      if (type === 'accountRecover') {
+        const result = this.accountStore.recover(
+          (msg as { name?: unknown }).name,
+          (msg as { recoveryCode?: unknown }).recoveryCode,
+          (msg as { newPassphrase?: unknown }).newPassphrase,
+        );
+        if (!result.ok) {
+          session.accountAuthFailures += 1;
+          reply({ ok: false, message: result.message });
+          return;
+        }
+        session.accountAuthFailures = 0;
+        session.accountToken = result.session.token;
+        reply({ ok: true, token: result.session.token, account: result.session.account, leaderboard: this.accountStore.leaderboard() });
+        return;
+      }
       const result = this.accountStore.login((msg as { name?: unknown }).name, (msg as { passphrase?: unknown }).passphrase);
       if (!result.ok) {
         session.accountAuthFailures += 1;
@@ -970,6 +1017,61 @@ export class RoomManager {
       this.accountStore.logout(token);
       if (session.accountToken === token) session.accountToken = null;
       reply({ ok: true, message: 'Signed out.' });
+      return;
+    }
+
+    if (type === 'accountChangePassphrase') {
+      if (now - session.accountAuthWindowAt >= ACCOUNT_AUTH_WINDOW_MS) {
+        session.accountAuthWindowAt = now;
+        session.accountAuthFailures = 0;
+      }
+      if (session.accountAuthFailures >= ACCOUNT_AUTH_MAX_FAILURES) {
+        reply({ ok: false, message: 'Too many account attempts. Wait a moment and try again.' });
+        return;
+      }
+      const result = this.accountStore.changePassphrase(
+        token,
+        (msg as { currentPassphrase?: unknown }).currentPassphrase,
+        (msg as { newPassphrase?: unknown }).newPassphrase,
+      );
+      if (!result.ok) {
+        session.accountAuthFailures += 1;
+        reply({ ok: false, message: result.message });
+        return;
+      }
+      session.accountAuthFailures = 0;
+      // The change revokes old sessions; this socket keeps working with the new token.
+      session.accountToken = result.session.token;
+      reply({ ok: true, token: result.session.token, account: result.session.account, leaderboard: this.accountStore.leaderboard() });
+      return;
+    }
+
+    if (type === 'accountGenerateRecoveryCodes') {
+      if (now - session.accountAuthWindowAt >= ACCOUNT_AUTH_WINDOW_MS) {
+        session.accountAuthWindowAt = now;
+        session.accountAuthFailures = 0;
+      }
+      if (session.accountAuthFailures >= ACCOUNT_AUTH_MAX_FAILURES) {
+        reply({ ok: false, message: 'Too many account attempts. Wait a moment and try again.' });
+        return;
+      }
+      const result = this.accountStore.generateRecoveryCodes(
+        token,
+        (msg as { currentPassphrase?: unknown }).currentPassphrase,
+      );
+      if (!result.ok) {
+        session.accountAuthFailures += 1;
+        reply({ ok: false, message: result.message });
+        return;
+      }
+      session.accountAuthFailures = 0;
+      session.accountToken = token;
+      reply({
+        ok: true,
+        recoveryCodes: result.codes,
+        account: result.account,
+        leaderboard: this.accountStore.leaderboard(),
+      });
       return;
     }
 
