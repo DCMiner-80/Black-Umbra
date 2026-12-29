@@ -811,6 +811,21 @@ export interface VoicePresence {
   speaking: boolean;
 }
 
+/** One ICE server entry for WebRTC speech (STUN discovery or TURN relay). */
+export interface IceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+/** Reply from GET /api/voice-config on the game server. */
+export interface VoiceConfigResponse {
+  ok: boolean;
+  /** True when at least one TURN relay entry is included. */
+  relay: boolean;
+  iceServers: IceServerConfig[];
+}
+
 export type ServerMessage =
   | { type: 'welcome'; id: string; profile: PlayerProfile; serverTime: number; resumeToken?: string; resumed?: boolean }
   | { type: 'rooms'; rooms: RoomSummary[] }

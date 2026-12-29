@@ -5,7 +5,8 @@ import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { RoomManager } from './rooms';
-import { applyLocalDeveloperModeKey } from './localEnv';
+import { applyLocalDeveloperModeKey, applyLocalVoiceRelayEnv } from './localEnv';
+import { VoiceRelay } from './voiceRelay';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
@@ -217,6 +218,7 @@ function defaultPort(): number {
 
 export function startServer(port = defaultPort(), host = process.env.HOST || '127.0.0.1'): Promise<ServerHandle> {
   const manager = new RoomManager();
+  const voiceRelay = new VoiceRelay();
   // 128 KB lets large cloud backup frames and WebRTC voice offers/answers with
   // many ICE candidates reach the room handler, which enforces the per-type
   // limit (16 KB normal, 48 KB voice, 64 KB cloudSave).
@@ -252,7 +254,7 @@ export function startServer(port = defaultPort(), host = process.env.HOST || '12
   }, 30_000);
   heartbeat.unref?.();
 
-  const handleRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
+  const handleRequest = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     try {
       if (req.method === 'OPTIONS') {
         res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
@@ -264,12 +266,19 @@ export function startServer(port = defaultPort(), host = process.env.HOST || '12
 
       if (pathname === '/api/health' && (req.method === 'GET' || req.method === 'HEAD')) {
         const s = manager.stats();
-        sendJson(res, 200, { ok: true, game: 'BLACK UMBRA', rooms: s.rooms, players: s.players, reports: s.reports, uptime: s.uptime });
+        sendJson(res, 200, { ok: true, game: 'BLACK UMBRA', rooms: s.rooms, players: s.players, reports: s.reports, voiceRelay: voiceRelay.configured, uptime: s.uptime });
         return;
       }
       if (pathname === '/api/leaderboard' && (req.method === 'GET' || req.method === 'HEAD')) {
         res.setHeader('Access-Control-Allow-Origin', '*');
         sendJson(res, 200, { ok: true, entries: manager.leaderboard(), updatedAt: Date.now() });
+        return;
+      }
+      if (pathname === '/api/voice-config' && (req.method === 'GET' || req.method === 'HEAD')) {
+        // The static Freebuff community page reads this from the game server.
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        const config = await voiceRelay.getIceServers();
+        sendJson(res, 200, config);
         return;
       }
       if (pathname.startsWith('/api/')) {
@@ -371,7 +380,9 @@ export function startServer(port = defaultPort(), host = process.env.HOST || '12
 
   const listen = (bindHost: string, bindPort: number): Promise<http.Server> =>
     new Promise<http.Server>((resolve, reject) => {
-      const srv = http.createServer(handleRequest);
+      const srv = http.createServer((req, res) => {
+        void handleRequest(req, res);
+      });
       srv.on('upgrade', handleUpgrade);
       const onError = (err: Error) => {
         srv.off('listening', onListening);
@@ -465,6 +476,9 @@ const isMain = (() => {
 })();
 
 if (isMain) {
+  if (applyLocalVoiceRelayEnv(ROOT_DIR).length > 0) {
+    console.log('[BLACK UMBRA] Voice relay settings loaded from local .env.local');
+  }
   if (applyLocalDeveloperModeKey(ROOT_DIR)) {
     console.log('[BLACK UMBRA] Developer Mode key loaded from local .env.local');
   }

@@ -23,6 +23,21 @@ services:
         sync: false
       - key: DEVELOPER_MODE_KEY
         sync: false
+      # Optional voice relay (TURN). Set Cloudflare Realtime TURN keys, or set
+      # TURN_URLS + TURN_USERNAME + TURN_CREDENTIAL for a static relay provider.
+      # Leave both groups empty to keep voice on STUN only. See docs/voice-relay.md.
+      - key: TURN_KEY_ID
+        sync: false
+      - key: TURN_KEY_API_TOKEN
+        sync: false
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
+      - key: TURN_TTL_SECONDS
+        sync: false
     disk:
       name: black-umbra-data
       mountPath: /var/data

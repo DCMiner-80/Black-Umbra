@@ -63,6 +63,7 @@ import {
 import type { MenuTab, ToastItem, ToastKind } from './app/types';
 import ResultsOverlay from './app/ResultsOverlay';
 import GameView, { type GameViewHandle } from './game/GameView';
+import { loadVoiceIceServers } from './app/voiceConfig';
 import { VoicePanel } from './voice/VoicePanel';
 import { createVoiceSignalBus } from './voice/signalBus';
 import { saveFilmToLibrary } from './theater/filmStore';
@@ -173,6 +174,7 @@ export default function App() {
   const [currentRoom, setCurrentRoom] = useState<RoomState | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [socketStatus, setSocketStatus] = useState<SocketStatus>('connecting');
+  const [voiceIceServers, setVoiceIceServers] = useState<RTCIceServer[]>([]);
   const [booted, setBooted] = useState(false);
   const [pingMs, setPingMs] = useState<number | null>(null);
   const [devStatus, setDevStatus] = useState<{ unlocked: boolean; enabled: boolean; attempted: boolean }>({
@@ -849,6 +851,18 @@ export default function App() {
     };
   }, []);
 
+  // TURN relay settings from the connected game server, for voice behind strict NAT.
+  useEffect(() => {
+    if (!connectedReady) return;
+    let cancelled = false;
+    void loadVoiceIceServers().then((servers) => {
+      if (!cancelled && servers.length > 0) setVoiceIceServers(servers);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [connectedReady]);
+
   // Latency probe.
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -1222,6 +1236,7 @@ export default function App() {
           socketRef.current?.send({ type: 'voicePresence', muted, speaking });
         }}
         signalBus={voiceBusRef.current}
+        iceServers={voiceIceServers}
         compact={compact}
         autoEnable={voiceArmed}
         onVoiceActiveChange={setVoiceArmed}

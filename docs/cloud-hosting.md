@@ -16,6 +16,15 @@ The Windows tunnel link (`https://black-umbra.dcminer80.dpdns.org/`) works only 
 
 The Render-hosted page serves both the game and `wss://<service-host>/ws` on the same host, so it needs no extra WebSocket setting.
 
+## Voice relay (TURN) settings
+
+Voice chat uses STUN only until you add TURN relay settings. Set one of these groups under **Environment** (the Blueprint also lists these names with `sync: false`):
+
+- Cloudflare Realtime TURN (recommended, 1,000 GB free each month): `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`. The server makes short-lived credentials at `GET /api/voice-config`; the key secret stays on the server.
+- Static relay (for example Metered): `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL`.
+
+Optional: `TURN_TTL_SECONDS` (60 to 172800, default 86400) sets the credential lifetime for Cloudflare TURN. Leave all TURN variables empty to keep voice on STUN only. Full steps are in `docs/voice-relay.md`. The static Freebuff community page reads `/api/voice-config` from the connected game server, so it needs no rebuild when relay settings change. `/api/health` shows `"voiceRelay":true` when a relay is configured.
+
 ## What `render.yaml` sets up
 
 - Region `oregon`, Node 22, plan `starter` (paid; stays awake). The free plan sleeps after idle time, which drops rooms. The build uses `npm ci --include=dev` so Vite and TypeScript are available even with `NODE_ENV=production`.

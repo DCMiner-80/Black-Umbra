@@ -41,6 +41,8 @@ export interface VoicePanelProps {
   sendSignal: (to: string, data: unknown) => void;
   sendPresence: (muted: boolean, speaking: boolean) => void;
   signalBus: VoiceSignalBus;
+  /** TURN relay servers from the game server. VoiceClient adds the STUN defaults. */
+  iceServers?: RTCIceServer[];
   compact?: boolean;
   className?: string;
   /** Start voice automatically when the user already enabled it for this session. */
@@ -62,6 +64,7 @@ interface MemberStatus {
 
 const FALLBACK_COLOR = '#62e8ff';
 const EMPTY_MUTED_IDS: string[] = [];
+const EMPTY_ICE_SERVERS: RTCIceServer[] = [];
 
 function openInOwnTab(): void {
   try {
@@ -107,6 +110,7 @@ export function VoicePanel({
   sendSignal,
   sendPresence,
   signalBus,
+  iceServers = EMPTY_ICE_SERVERS,
   compact = false,
   className,
   autoEnable = false,
@@ -130,11 +134,13 @@ export function VoicePanel({
   const settingsRef = useRef(settings);
   const membersRef = useRef(members);
   const mutedIdsRef = useRef(mutedIds);
+  const iceServersRef = useRef(iceServers);
   sendSignalRef.current = sendSignal;
   sendPresenceRef.current = sendPresence;
   settingsRef.current = settings;
   membersRef.current = members;
   mutedIdsRef.current = mutedIds;
+  iceServersRef.current = iceServers;
 
   // Build the authoritative client for this connection id / signal bus.
   useEffect(() => {
@@ -152,6 +158,7 @@ export function VoicePanel({
       },
       onSpeaking: (nextSpeaking) => setSpeaking(nextSpeaking),
       onPeers: (nextPeers) => setPeerStates(nextPeers),
+      iceServers: iceServersRef.current,
     });
 
     clientRef.current = client;
@@ -184,6 +191,11 @@ export function VoicePanel({
       client.destroy();
     };
   }, [selfId, signalBus]);
+
+  // Apply TURN relay settings when they arrive or change.
+  useEffect(() => {
+    clientRef.current?.setIceServers(iceServers);
+  }, [iceServers]);
 
   // Reconcile peer connections when the human squad roster changes.
   const peerKey = useMemo(() => peerKeyOf(members, selfId), [members, selfId]);
