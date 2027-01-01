@@ -60,8 +60,10 @@ import {
   type RaiderModel,
   type WeaponModelInfo,
 } from './models';
-import { PostFX, createEnvironmentMap, type PostFXFrame } from './postfx';
-import { resolveRenderProfile } from './pbr/renderQuality';
+import { PostFX, type PostFXFrame } from './postfx';
+import { createEnvironmentMap } from './pbr/environment';
+import { WeaponVisualFX, type WeaponVisualState } from './weaponVisuals';
+import { resolveRenderProfile, ultraPixelRatio, type RenderOverrides } from './pbr/renderQuality';
 import { makeSoftSprite } from './textures';
 
 export interface EngineCallbacks {
@@ -164,6 +166,28 @@ const _v = new THREE.Vector3();
 const VEHICLE_MOUSE_STEER_GAIN = 2.4;
 const VEHICLE_MOUSE_STEER_RETURN = 3.2;
 
+/** Rear afterburner heat-shimmer cone anchors in each vehicle's local space. */
+// Anchors match the physical exhaust outlets in models.ts: apex sits at the pipe mouth,
+// and each cone extends along +Z (behind the vehicle) from there.
+const BOOST_CONE_SPECS: Record<VehicleKind, { x: number; y: number; z: number; w: number; l: number }[]> = {
+  raider: [
+    { x: -0.42, y: 0.88, z: 1.77, w: 0.34, l: 2.3 },
+    { x: 0.42, y: 0.88, z: 1.77, w: 0.34, l: 2.3 },
+  ],
+  goliath: [
+    { x: -0.72, y: 2.02, z: 1.99, w: 0.38, l: 2.4 },
+    { x: 0.72, y: 2.02, z: 1.99, w: 0.38, l: 2.4 },
+  ],
+  prowler: [
+    { x: -0.34, y: 1.02, z: 1.92, w: 0.34, l: 2.1 },
+    { x: 0.34, y: 1.02, z: 1.92, w: 0.34, l: 2.1 },
+  ],
+  skybike: [
+    { x: -0.18, y: 0.70, z: 1.54, w: 0.32, l: 2.3 },
+    { x: 0.18, y: 0.70, z: 1.54, w: 0.32, l: 2.3 },
+  ],
+};
+
 /** Builds the right vehicle model for a vehicle kind (unknown kinds fall back to the Raider). */
 function createVehicleModel(kind: VehicleKind, factory: ModelFactory): RaiderModel {
   switch (normalizeVehicleKind(kind)) {
@@ -258,7 +282,8 @@ export class GameEngine {
   private envMap: { texture: THREE.Texture; dispose(): void } | null = null;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
-  private factory = new ModelFactory();
+  private factory: ModelFactory;
+  private overridesCache: RenderOverrides | null = null;
   private world: World | null = null;
   private fx: FxSystem | null = null;
   private pickups: PickupManager | null = null;
@@ -369,6 +394,14 @@ export class GameEngine {
   private muzzleFlashMats: THREE.MeshBasicMaterial[] = [];
   private activeViewModel: WeaponId | null = null;
   private readonly rig = new WeaponRig();
+  private weaponFx: WeaponVisualFX;
+  private readonly weaponFxState: WeaponVisualState = {
+    activeWeapon: 'pulse',
+    ads: 0,
+    sprinting: false,
+    firing: false,
+    alive: true,
+  };
   private readonly rigPose: RigPose = createRigPose();
   private readonly rigInput = createRigFrameInput();
   private readonly cameraDip = new Spring(190, 22);
@@ -386,6 +419,7 @@ export class GameEngine {
   private shieldHitPulse = 0;
   private shieldBreakPulse = 0;
   private empPulse = 0;
+  private blastPulse = 0;
   private punchX = 0;
   private punchY = 0;
   private readonly postFrame: PostFXFrame = {
@@ -395,6 +429,7 @@ export class GameEngine {
     shieldHit: 0,
     shieldBreak: 0,
     emp: 0,
+    blast: 0,
     hitPunchX: 0,
     hitPunchY: 0,
   };
@@ -452,6 +487,7 @@ export class GameEngine {
     const playerCfg = TUNING_CONFIG.player;
     const baseFov = clamp(settings.fov > 0 ? settings.fov : playerCfg.defaultFov, playerCfg.minFov, playerCfg.maxFov);
     this.settings = { ...settings, fov: baseFov };
+    this.factory = new ModelFactory(this.settings.quality);
     this.profile = { ...profile };
     this.callbacks = callbacks;
     this.camera = new THREE.PerspectiveCamera(baseFov, 16 / 9, 0.07, 520);
@@ -468,6 +504,7 @@ export class GameEngine {
     });
     this.hud.setFpsVisible(settings.showFps);
     this.shieldFx = new ShieldFeedback(container);
+    this.weaponFx = new WeaponVisualFX(this.settings.quality);
     this.fovSpring.snap(baseFov);
 
     // Muzzle flash and light (soft sprite planes, so the flash glows instead of showing a hard quad).
@@ -650,6 +687,7 @@ export class GameEngine {
     this.objectives?.dispose();
     this.ballistics?.dispose();
     this.ballistics = null;
+    this.weaponFx.dispose();
     this.rig.dispose();
     this.teardownPostFX();
     this.world?.dispose();
@@ -693,13 +731,30 @@ export class GameEngine {
     if (!this.renderer) return;
     this.resetDynamicResolution();
     this.applyRenderPixelRatio();
-    this.world = new World(this.scene, this.map, this.settings.quality);
+    this.world = new World(this.scene, this.map, this.settings.quality, this.renderOverrides());
     this.shadowDirty = true;
     this.setupPostFX();
     this.hud.setBases(this.map.bases);
-    this.fx = new FxSystem(this.scene, this.factory);
+    this.fx = new FxSystem(this.scene, this.factory, this.settings.quality);
     this.fx.setServerOffset(this.serverOffset ?? 0);
+    this.fx.onBlast = (strength, x, y, z) => {
+      const d = Math.hypot(this.camera.position.x - x, this.camera.position.y - y, this.camera.position.z - z);
+      const near = clamp(1 - d / 20, 0, 1);
+      if (near > 0.04) this.blastPulse = Math.max(this.blastPulse, strength * near);
+    };
     this.ballistics = new BallisticSystem(this.scene);
+    this.ballistics.onImpact = (x, y, z, hitPlayer) => {
+      if (hitPlayer || !this.fx) return;
+      const theme = this.map?.theme ?? 'canyon';
+      const mapId = this.map?.id ?? '';
+      // Wet dockyard floors (Harbor Zero and dock maps) splash water on low impacts.
+      const wetDock = mapId === 'harbor_zero' || mapId === 'iron_harbor' || mapId === 'ironclad_dockyard';
+      const mat = wetDock && y < 0.75 ? 'water' : theme === 'frost' ? 'snow' : theme === 'forge' ? 'metal' : 'concrete';
+      this.fx.impact({ x, y, z }, '#ffd9a0', 3, mat);
+    };
+    this.ballistics.onShellBounce = (x, y, z) => {
+      this.audio.shellBounceAt(x, y, z, performance.now());
+    };
     this.moveCtx.colliders = this.map.colliders;
     this.moveCtx.halfSize = this.map.halfSize;
     this.moveCtx.speedMultiplier = 1;
@@ -707,9 +762,12 @@ export class GameEngine {
     this.audio.setAcousticWorld(this.map.colliders, this.map.halfSize);
     this.pickups = new PickupManager(this.scene, this.factory);
     this.objectives = new ObjectiveViews(this.scene, this.factory, this.map.halfSize);
+    this.weaponFx.dispose();
+    this.weaponFx = new WeaponVisualFX(this.settings.quality);
     for (const id of Object.keys(WEAPONS) as WeaponId[]) {
       const model = createWeaponModel(this.factory, id, 'view');
       model.group.visible = false;
+      this.weaponFx.register(this.factory, id, model.group, 'view');
       this.viewModels.set(id, model);
       this.viewGroup.add(model.group);
     }
@@ -735,9 +793,28 @@ export class GameEngine {
   // Post-processing + PBR environment
   // =========================================================================
 
+  /** Ultra-only Settings overrides. Lower tiers ignore these and keep their fixed profiles. */
+  private renderOverrides(): RenderOverrides {
+    if (this.overridesCache) return this.overridesCache;
+    this.overridesCache = this.settings.quality === 'ultra'
+      ? {
+        shadowMapSize: this.settings.ultraShadowResolution,
+        volumetric: this.settings.ultraVolumetrics,
+        maxPixelRatio: this.settings.ultraResolutionScale,
+      }
+      : {};
+    return this.overridesCache;
+  }
+
   private currentPixelRatio(): number {
-    const cap = resolveRenderProfile(this.settings.quality).maxPixelRatio;
-    const base = Math.min(window.devicePixelRatio || 1, cap);
+    const profile = resolveRenderProfile(this.settings.quality, undefined, undefined, this.renderOverrides());
+    const cap = profile.maxPixelRatio;
+    const dpr = window.devicePixelRatio || 1;
+    if (profile.ultra) {
+      // Ultra (GPU Showcase): 1.0x equals device-native pixels (DPR aware), 1.25x/1.5x supersample.
+      return ultraPixelRatio(cap, dpr);
+    }
+    const base = Math.min(dpr, cap);
     return Math.max(0.5, base * this.renderScale);
   }
 
@@ -775,6 +852,13 @@ export class GameEngine {
    */
   private updateDynamicResolution(rawDt: number, active: boolean): void {
     if (!active || this.briefingOpen || document.hidden) {
+      this.clearPerfWindow();
+      return;
+    }
+    const profile = resolveRenderProfile(this.settings.quality, undefined, undefined, this.renderOverrides());
+    if (profile.ultra) {
+      // Ultra pins the internal resolution at native or above (floor 1.0x).
+      this.renderScale = 1;
       this.clearPerfWindow();
       return;
     }
@@ -859,7 +943,7 @@ export class GameEngine {
       height: this.viewH,
       pixelRatio: this.currentPixelRatio(),
     });
-    const env = createEnvironmentMap(this.renderer, this.map.theme);
+    const env = createEnvironmentMap(this.renderer, this.map.theme, this.settings.quality);
     if (env) {
       this.envMap = env;
       this.scene.environment = env.texture;
@@ -953,6 +1037,11 @@ export class GameEngine {
       if (!r) {
         const model = createVehicleModel(kind, this.factory);
         this.scene.add(model.group);
+        const cones = BOOST_CONE_SPECS[kind] ?? BOOST_CONE_SPECS.raider;
+        for (let i = 0; i < cones.length; i++) {
+          const c = cones[i];
+          this.fx?.attachBoostCone(`${v.id}:${i}`, v.id, model.group, c.x, c.y, c.z, c.w, c.l);
+        }
         r = {
           id: v.id,
           model,
@@ -1014,6 +1103,7 @@ export class GameEngine {
     }
     for (const [id, r] of this.vehicles) {
       if (!seen.has(id)) {
+        this.fx?.detachBoostCones(id);
         disposeModelGeometry(r.model.group);
         r.model.group.removeFromParent();
         this.vehicles.delete(id);
@@ -1045,6 +1135,7 @@ export class GameEngine {
       this.shieldHitPulse = 0;
       this.shieldBreakPulse = 0;
       this.empPulse = 0;
+      this.blastPulse = 0;
     } else if (local.alive) {
       if (!local.vehicleId) {
         if (justExitedVehicle) {
@@ -1201,6 +1292,7 @@ export class GameEngine {
           this.lastLocalShotPerf = nowPerf;
           // Multi-stage recoil: snappy viewmodel kick here, bounded camera kick inside the rig.
           this.rig.addShot(ev.weapon, !this.local?.vehicleId);
+          this.weaponFx.onShot(ev.weapon);
           this.muzzleUntil = nowPerf + 65;
           if (this.local?.vehicleId) this.shake = Math.min(1, this.shake + 0.1);
         } else {
@@ -1288,7 +1380,7 @@ export class GameEngine {
           this.hud.damageFrom(hitAngle, ev.damage / 40);
           // Shield flare overlay + post-processing impulses + directional camera punch.
           const loc = this.local;
-          this.shieldFx.onHit(ev.damage, ev.shieldBroken, (loc?.shield ?? 0) / Math.max(1, loc?.maxShield ?? 1));
+          this.shieldFx.onHit(ev.damage, ev.shieldBroken, (loc?.shield ?? 0) / Math.max(1, loc?.maxShield ?? 1), hitAngle);
           this.shieldHitPulse = Math.min(1.35, this.shieldHitPulse + clamp(ev.damage / 38, 0.35, 1));
           if (ev.shieldBroken) this.shieldBreakPulse = 1;
           const punch = clamp(ev.damage / 60, 0.22, 0.9);
@@ -1950,6 +2042,7 @@ export class GameEngine {
     this.shieldHitPulse *= Math.exp(-6.2 * dt);
     this.shieldBreakPulse *= Math.exp(-3.4 * dt);
     this.empPulse *= Math.exp(-3.6 * dt);
+    this.blastPulse *= Math.exp(-4.4 * dt);
     if (this.local?.vehicleId && active) {
       // Center the virtual wheel with real elapsed time so low frame rates do not slow it down.
       this.vehicleMouseSteer *= Math.exp(-VEHICLE_MOUSE_STEER_RETURN * rawDt);
@@ -2000,15 +2093,29 @@ export class GameEngine {
     this.updateHudLive(dt, serverNow, active);
     this.updateDynamicResolution(rawDt, active);
 
-    // Refresh shadow maps every second rendered frame, or every fourth frame under load.
+    // Shadow maps: ultra refreshes every frame; other tiers keep the throttled cadence.
     if (renderer.shadowMap.enabled) {
       this.shadowTick++;
-      const shadowCadence = this.fps < 34 ? 4 : 2;
-      if (this.shadowDirty || this.shadowTick % shadowCadence === 0) {
+      if (this.settings.quality === 'ultra') {
         renderer.shadowMap.needsUpdate = true;
         this.shadowDirty = false;
+      } else {
+        const shadowCadence = this.fps < 34 ? 4 : 2;
+        if (this.shadowDirty || this.shadowTick % shadowCadence === 0) {
+          renderer.shadowMap.needsUpdate = true;
+          this.shadowDirty = false;
+        }
       }
     }
+
+    // Weapon optics, barrel heat and viewmodel material animation.
+    const localShot = this.local;
+    this.weaponFxState.activeWeapon = localShot?.weapon ?? 'pulse';
+    this.weaponFxState.ads = this.rigPose.ads;
+    this.weaponFxState.sprinting = this.rigPose.sprint > 0.05;
+    this.weaponFxState.firing = performance.now() < this.muzzleUntil;
+    this.weaponFxState.alive = Boolean(localShot?.alive) && !localShot?.vehicleId;
+    this.weaponFx.update(dt, this.weaponFxState);
 
     if (this.postfx) {
       const local = this.local;
@@ -2023,6 +2130,7 @@ export class GameEngine {
       pf.shieldHit = clamp(this.shieldHitPulse, 0, 1.35);
       pf.shieldBreak = clamp(this.shieldBreakPulse, 0, 1);
       pf.emp = clamp(this.empPulse, 0, 1);
+      pf.blast = clamp(this.blastPulse + this.empPulse * 0.5 + this.shieldBreakPulse * 0.15, 0, 1);
       pf.hitPunchX = clamp(this.punchX, -1.2, 1.2);
       pf.hitPunchY = clamp(this.punchY, -1.2, 1.2);
       this.postfx.update(dt, this.time, pf);
@@ -2348,6 +2456,18 @@ export class GameEngine {
       r.speed = speed; r.steer = steer; r.boost = boost; r.health = health; r.wheelSpin = wheelSpin; r.driverId = driverId;
       r.turretYaw = turretYaw; r.turretPitch = turretPitch;
       const destroyed = health <= 0;
+      // Per-vehicle hull scorch: fades in below 50% HP and smoulders on wrecks.
+      if (r.model.scorch) {
+        const scorchAmt = destroyed ? 1 : Math.max(0, Math.min(1, 1 - health / (r.maxHealth * 0.5)));
+        r.model.scorch.visible = scorchAmt > 0.02;
+        const mats = r.model.scorchMats;
+        if (mats) {
+          mats.soot.opacity = Math.min(0.8, scorchAmt * 0.8);
+          mats.ember.opacity = scorchAmt > 0.55 && !destroyed
+            ? Math.min(0.7, ((scorchAmt - 0.55) / 0.45) * (0.55 + 0.22 * Math.sin(nowPerf * 0.012 + wheelSpin)))
+            : destroyed ? 0.12 : 0;
+        }
+      }
       const group = r.model.group;
       group.position.set(x, y + (destroyed ? -0.22 : 0), z);
       group.rotation.y = yaw;
@@ -2406,6 +2526,8 @@ export class GameEngine {
         glow.visible = boostingNow;
         if (boostingNow) glow.scale.set(glowX * glowS, glowY * glowS, glowX * glowS);
       }
+      // Animated heat-shimmer cones trail the exhaust while boosting.
+      this.fx?.setBoostCone(r.id, boostingNow, 0.45 + boost * 0.8);
       // Rear exhaust jets for boosting Skybike and Prowler models.
       if (spec.boostJets) {
         r.boostTimer -= dt;
@@ -2425,15 +2547,29 @@ export class GameEngine {
           }
         }
       }
-      // Damage smoke / wreck sparks.
+      // Boost dust kickup for ground vehicles (Skybike/Prowler use the jet path above).
+      if (boostingNow && !flying && this.fx) {
+        r.boostTimer -= dt;
+        if (r.boostTimer <= 0) {
+          r.boostTimer = 0.055;
+          const rearX = Math.sin(yaw);
+          const rearZ = Math.cos(yaw);
+          this.fx.groundDust(x - rearX * 1.75, y + 0.16, z - rearZ * 1.75, rearX, rearZ);
+        }
+      }
+      // Hull damage feedback below 50%: smoke, sparks and scorch trails.
       r.smokeTimer -= dt;
       if (r.smokeTimer <= 0 && this.fx) {
-        r.smokeTimer = destroyed ? 0.09 : health < r.maxHealth * 0.38 ? 0.16 : 1;
+        const damaged = health < r.maxHealth * 0.5;
+        r.smokeTimer = destroyed ? 0.09 : damaged ? 0.14 : 1;
         if (destroyed) {
           this.fx.sparks({ x: x - Math.sin(yaw) * 0.9, y: y + 1.2, z: z - Math.cos(yaw) * 0.9 }, Math.random() > 0.5 ? '#ff9d4b' : '#5a5a5a', 2, 2.4, 0.7, 5, 0.5);
           if (Math.random() > 0.55) this.fx.sparks({ x, y: y + 1.1, z }, '#ffcf8a', 2, 1.4, 0.3, 3, 0.2);
-        } else if (health < r.maxHealth * 0.38) {
+        } else if (damaged) {
           this.fx.sparks({ x: x + (Math.random() - 0.5) * 0.5, y: y + 1.45, z: z + 0.8 + (Math.random() - 0.5) * 0.5 }, '#676a70', 2, 1.8, 0.85, -2.5, 0.8);
+          if (health < r.maxHealth * 0.28 && Math.random() > 0.5) {
+            this.fx.sparks({ x: x + (Math.random() - 0.5) * 0.9, y: y + 1.2, z: z + (Math.random() - 0.5) * 0.9 }, '#ff9a4b', 2, 2.6, 0.4, 7, 0.4);
+          }
         }
       }
     }

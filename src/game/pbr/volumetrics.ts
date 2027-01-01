@@ -1,13 +1,22 @@
 import * as THREE from 'three';
 import type { MapTheme, Quality } from '../../../shared/types';
 import { TUNING_CONFIG } from '../../../shared/tuning';
-import { resolveRenderProfile } from './renderQuality';
+import { resolveRenderProfile, type RenderOverrides } from './renderQuality';
 
 interface ShaftView {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
   baseOpacity: number;
   phase: number;
+}
+
+interface FogLayer {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  baseOpacity: number;
+  phase: number;
+  driftX: number;
+  driftZ: number;
 }
 
 /**
@@ -19,6 +28,9 @@ export class Volumetrics {
   private readonly shafts: ShaftView[] = [];
   private readonly shaftGeo = new THREE.PlaneGeometry(1, 1);
   private shaftTex: THREE.CanvasTexture | null = null;
+  private readonly fogLayers: FogLayer[] = [];
+  private fogGeo: THREE.PlaneGeometry | null = null;
+  private fogTex: THREE.CanvasTexture | null = null;
   private dust: THREE.Points | null = null;
   private dustPos: Float32Array | null = null;
   private dustPhase: Float32Array | null = null;
@@ -28,9 +40,9 @@ export class Volumetrics {
   private dustBaseOpacity = 0;
   private readonly timeOffset: number;
 
-  constructor(parent: THREE.Object3D, theme: MapTheme, quality: Quality, halfSize: number) {
+  constructor(parent: THREE.Object3D, theme: MapTheme, quality: Quality, halfSize: number, overrides?: RenderOverrides) {
     this.timeOffset = theme === 'frost' ? 1.3 : theme === 'citadel' ? 2.1 : 0.4;
-    const profile = resolveRenderProfile(quality);
+    const profile = resolveRenderProfile(quality, undefined, undefined, overrides);
     if (profile.volumetricShafts <= 0) return;
 
     const cfg = TUNING_CONFIG.postfx.volumetricFog;
@@ -39,15 +51,16 @@ export class Volumetrics {
     const accent = theme === 'citadel' ? '#a98cff' : theme === 'forge' ? '#ffc46b' : theme === 'frost' ? '#bfe9ff' : '#ffbe86';
 
     this.shaftTex = makeShaftTexture();
-    const high = quality === 'high';
+    const ultra = String(quality) === 'ultra';
+    const high = quality === 'high' || ultra;
     const count = profile.volumetricShafts;
     for (let i = 0; i < count; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const lane = Math.floor(i / 2);
-      const x = side * (halfSize * (0.34 + lane * 0.24));
-      const z = -halfSize * (0.58 + (i % 3) * 0.08) + side * 2.5;
-      const w = high ? 11 + lane * 3 : 13;
-      const h = high ? 28 + lane * 4 : 26;
+      const x = side * (halfSize * (0.28 + lane * (ultra ? 0.2 : 0.24)));
+      const z = -halfSize * (0.58 + (i % 3) * (ultra ? 0.1 : 0.08)) + side * 2.5;
+      const w = (high ? 11 + lane * 3 : 13) * (ultra ? 1.16 : 1);
+      const h = (high ? 28 + lane * 4 : 26) * (ultra ? 1.18 : 1);
       const mat = new THREE.MeshBasicMaterial({
         map: this.shaftTex,
         color: new THREE.Color(i % 3 === 2 ? accent : sunTint),
@@ -66,8 +79,49 @@ export class Volumetrics {
       mesh.renderOrder = 4;
       mesh.frustumCulled = true;
       parent.add(mesh);
-      const baseOpacity = (i % 3 === 2 ? 0.055 : 0.085) * (0.65 + strength * 0.55);
+      const baseOpacity = (i % 3 === 2 ? 0.055 : 0.085) * (0.65 + strength * 0.55) * (ultra ? 1.22 : 1);
       this.shafts.push({ mesh, mat, baseOpacity, phase: i * 1.71 + this.timeOffset });
+    }
+
+    // Height-exponential ground fog: stacked soft cards whose density falls off
+    // exponentially with height. Indoor/industrial themes (forge/citadel/canyon
+    // landmark arenas) get denser haze that catches the volumetric shafts.
+    const fogCount = ultra ? 5 : high ? 3 : 1;
+    if (fogCount > 0 && halfSize > 0) {
+      this.fogTex = makeHeightFogTexture();
+      this.fogGeo = new THREE.PlaneGeometry(1, 1);
+      const indoor = theme === 'forge' || theme === 'citadel';
+      for (let i = 0; i < fogCount; i++) {
+        const height = 0.9 + i * (ultra ? 1.15 : 1.4);
+        const falloff = Math.exp(-height / Math.max(2, cfg.height * 0.55));
+        const mat = new THREE.MeshBasicMaterial({
+          map: this.fogTex,
+          color: new THREE.Color(theme === 'frost' ? '#dbeaf5' : theme === 'forge' ? '#d8b592' : theme === 'citadel' ? '#9aa7b4' : '#d6c2ab'),
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          fog: false,
+        });
+        const mesh = new THREE.Mesh(this.fogGeo, mat);
+        const scale = halfSize * (2.1 + i * 0.12);
+        mesh.position.set(0, height, 0);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.rotation.z = i * 0.9 + this.timeOffset;
+        mesh.scale.set(scale, scale, 1);
+        mesh.renderOrder = 3;
+        mesh.frustumCulled = false;
+        parent.add(mesh);
+        const baseOpacity = (indoor ? 0.075 : 0.055) * falloff * (0.75 + strength * 0.35);
+        this.fogLayers.push({
+          mesh,
+          mat,
+          baseOpacity,
+          phase: i * 1.37 + this.timeOffset,
+          driftX: (i % 2 === 0 ? 1 : -1) * (0.035 + i * 0.012),
+          driftZ: (i % 3 === 0 ? -1 : 1) * (0.025 + i * 0.01),
+        });
+      }
     }
 
     // Localized dust motes only on high; medium keeps the existing ambient particles.
@@ -129,6 +183,14 @@ export class Volumetrics {
       const flicker = 0.86 + 0.14 * Math.sin(time * 0.23 + s.phase);
       s.mat.opacity = s.baseOpacity * strength * flicker;
     }
+    for (let i = 0; i < this.fogLayers.length; i++) {
+      const f = this.fogLayers[i];
+      // Bounded drift: cards sway around the arena centre and never wander off in long matches.
+      f.mesh.position.x = Math.sin(time * 0.045 + f.phase) * Math.abs(f.driftX) * 80;
+      f.mesh.position.z = Math.cos(time * 0.037 + f.phase * 1.3) * Math.abs(f.driftZ) * 80;
+      f.mesh.rotation.z += dt * 0.012 * (i % 2 === 0 ? 1 : -1);
+      f.mat.opacity = f.baseOpacity * strength * (0.86 + 0.14 * Math.sin(time * 0.17 + f.phase));
+    }
     const pos = this.dustPos;
     const phase = this.dustPhase;
     if (!this.dust || !pos || !phase || !this.dustMat) return;
@@ -158,6 +220,16 @@ export class Volumetrics {
     this.shaftGeo.dispose();
     this.shaftTex?.dispose();
     this.shaftTex = null;
+    for (let i = 0; i < this.fogLayers.length; i++) {
+      const f = this.fogLayers[i];
+      f.mesh.removeFromParent();
+      f.mat.dispose();
+    }
+    this.fogLayers.length = 0;
+    this.fogGeo?.dispose();
+    this.fogGeo = null;
+    this.fogTex?.dispose();
+    this.fogTex = null;
     if (this.dust) {
       this.dust.removeFromParent();
       this.dust.geometry.dispose();
@@ -193,6 +265,53 @@ function makeShaftTexture(): THREE.CanvasTexture {
         img.data[i + 1] = 255;
         img.data[i + 2] = 255;
         img.data[i + 3] = Math.round(a * 255);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeHeightFogTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Layered soft noise puffs fade out at the card edge so the plane never
+    // shows a hard border; alpha controls the height falloff.
+    const img = ctx.createImageData(256, 256);
+    let seed = 0x51f0c3 >>> 0;
+    const rnd = (): number => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const puffs: { x: number; y: number; r: number; a: number }[] = [];
+    for (let i = 0; i < 26; i++) puffs.push({ x: rnd(), y: rnd(), r: 0.12 + rnd() * 0.22, a: 0.12 + rnd() * 0.2 });
+    for (let y = 0; y < 256; y++) {
+      for (let x = 0; x < 256; x++) {
+        const u = x / 255;
+        const v = y / 255;
+        const edge = Math.min(1, Math.min(u, 1 - u) * 7) * Math.min(1, Math.min(v, 1 - v) * 7);
+        let a = 0;
+        for (let i = 0; i < puffs.length; i++) {
+          const p = puffs[i];
+          const dx = u - p.x;
+          const dy = v - p.y;
+          const d2 = (dx * dx + dy * dy) / (p.r * p.r);
+          if (d2 < 1) a += (1 - d2) * (1 - d2) * p.a;
+        }
+        const alpha = Math.max(0, Math.min(1, a * edge));
+        const idx = (y * 256 + x) * 4;
+        img.data[idx] = 255;
+        img.data[idx + 1] = 255;
+        img.data[idx + 2] = 255;
+        img.data[idx + 3] = Math.round(alpha * 255);
       }
     }
     ctx.putImageData(img, 0, 0);

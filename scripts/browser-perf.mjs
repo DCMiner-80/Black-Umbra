@@ -1,6 +1,6 @@
 // Repeatable GPU/CPU performance benchmark for BLACK UMBRA.
 // Usage: node scripts/browser-perf.mjs
-// Env: PERF_QUALITY=low|medium|high, PERF_VIEWPORT=1280x720, PERF_BOTS=0,
+// Env: PERF_QUALITY=low|medium|high|ultra, PERF_VIEWPORT=1280x720, PERF_BOTS=0,
 //      PERF_IDLE_MS=6000, PERF_ACTION_MS=8000, PERF_WARMUP_MS=3000, PERF_PORT=3011
 // Starts its own temporary server on a free port (never port 3010), runs a zero-bot
 // Slayer match on Umbra Basin, and saves JSON under screenshots/perf/.
@@ -18,8 +18,8 @@ const WARMUP_MS = Math.max(500, Number(process.env.PERF_WARMUP_MS || 3000));
 const [vwRaw, vhRaw] = (process.env.PERF_VIEWPORT || '1280x720').split('x');
 const VIEWPORT = { width: Math.max(320, Number(vwRaw) || 1280), height: Math.max(240, Number(vhRaw) || 720) };
 const OUT_DIR = process.env.PERF_OUT_DIR || path.join('screenshots', 'perf');
-const ALLOWED_QUALITIES = new Set(['low', 'medium', 'high']);
-if (!ALLOWED_QUALITIES.has(QUALITY)) throw new Error(`PERF_QUALITY must be low, medium or high (got ${QUALITY})`);
+const ALLOWED_QUALITIES = new Set(['low', 'medium', 'high', 'ultra']);
+if (!ALLOWED_QUALITIES.has(QUALITY)) throw new Error(`PERF_QUALITY must be low, medium, high or ultra (got ${QUALITY})`);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const round = (n, places = 2) => (Number.isFinite(n) ? Number(n.toFixed(places)) : null);

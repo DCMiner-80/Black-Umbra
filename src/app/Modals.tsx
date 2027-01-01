@@ -162,6 +162,16 @@ const QUALITY_OPTIONS: { id: Quality; label: string }[] = [
   { id: 'low', label: 'Low' },
   { id: 'medium', label: 'Medium' },
   { id: 'high', label: 'High' },
+  { id: 'ultra', label: 'Ultra' },
+];
+const ULTRA_RESOLUTION_OPTIONS: { value: number; label: string }[] = [
+  { value: 1, label: '1.0x Native' },
+  { value: 1.25, label: '1.25x' },
+  { value: 1.5, label: '1.5x' },
+];
+const ULTRA_SHADOW_OPTIONS: { value: number; label: string }[] = [
+  { value: 2048, label: '2048' },
+  { value: 4096, label: '4096' },
 ];
 
 export function SettingsModal({
@@ -356,7 +366,56 @@ export function SettingsModal({
                   </button>
                 ))}
               </div>
+              <p className="settings-note">
+                Ultra (GPU Showcase): device-native 1.0x–1.5x resolution (1.0x default), 4096 shadows every frame, half-res ambient occlusion, high-res PBR maps, volumetric light shafts, and the full filmic effects stack. Use on a strong dedicated GPU.
+              </p>
             </div>
+            {settings.quality === 'ultra' ? (
+              <div className="ultra-options" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="field">
+                  <span className="field-label">Resolution Scale</span>
+                  <div className="segmented">
+                    {ULTRA_RESOLUTION_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`segmented-btn${settings.ultraResolutionScale === opt.value ? ' is-active' : ''}`}
+                        onClick={() => set('ultraResolutionScale', opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="settings-note">
+                    1.0x (default) matches your screen pixel density, including Retina displays. 1.25x and 1.5x supersample beyond it and use much more memory. Lower it if frame time is high.
+                  </p>
+                </div>
+                <div className="field">
+                  <span className="field-label">Shadow Resolution</span>
+                  <div className="segmented">
+                    {ULTRA_SHADOW_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`segmented-btn${settings.ultraShadowResolution === opt.value ? ' is-active' : ''}`}
+                        onClick={() => set('ultraShadowResolution', opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="settings-note">
+                    Ultra refreshes shadow maps every frame. 4096 is sharpest; 2048 is lighter on memory.
+                  </p>
+                </div>
+                <Toggle
+                  checked={settings.ultraVolumetrics}
+                  onChange={(v) => set('ultraVolumetrics', v)}
+                  label="Volumetric Effects"
+                  hint="Light shafts, dust motes and layered ground fog. Turn off to keep the rest of the Ultra preset without volumetrics."
+                />
+              </div>
+            ) : null}
             <Toggle
               checked={settings.subtitles}
               onChange={(v) => set('subtitles', v)}

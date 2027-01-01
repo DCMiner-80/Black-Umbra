@@ -79,6 +79,8 @@ export interface PostFXFrame {
   shieldBreak?: number;
   /** 0..1 EMP / explosion distortion impulse. */
   emp?: number;
+  /** 0..1 nearby blast impulse for radial blur and chromatic pulse on ultra. */
+  blast?: number;
   /** -1..1 directional camera punch along screen X / Y. */
   hitPunchX?: number;
   hitPunchY?: number;
@@ -125,6 +127,10 @@ const GRADE_SHADER = {
     shieldIntensity: { value: 0.85 },
     shieldBreakFlash: { value: 1 },
     punchMax: { value: 1.25 },
+    blast: { value: 0 },
+    lensFlare: { value: 0 },
+    anamorphic: { value: 0 },
+    radialBlur: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -157,6 +163,10 @@ const GRADE_SHADER = {
     uniform float shieldIntensity;
     uniform float shieldBreakFlash;
     uniform float punchMax;
+    uniform float blast;
+    uniform float lensFlare;
+    uniform float anamorphic;
+    uniform float radialBlur;
     varying vec2 vUv;
 
     float hash12(vec2 p) {
@@ -204,6 +214,37 @@ const GRADE_SHADER = {
       hdr.r = texture2D(tDiffuse, uv + ca).r;
       hdr.g = texture2D(tDiffuse, uv).g;
       hdr.b = texture2D(tDiffuse, uv - ca).b;
+
+      // Blast pulse: radial blur with chromatic separation when a nearby explosion hits.
+      if (blast > 0.001 && radialBlur > 0.0001) {
+        vec3 acc = hdr;
+        float blurAmt = blast * radialBlur * 0.04;
+        for (int i = 1; i <= 4; i++) {
+          float fi = float(i) / 4.0;
+          vec2 buv = clamp(uv - radial * blurAmt * fi * (0.35 + r), vec2(0.001), vec2(0.999));
+          acc.r += texture2D(tDiffuse, clamp(buv + ca * fi * 1.4, vec2(0.001), vec2(0.999))).r;
+          acc.g += texture2D(tDiffuse, buv).g;
+          acc.b += texture2D(tDiffuse, clamp(buv - ca * fi * 1.4, vec2(0.001), vec2(0.999))).b;
+        }
+        hdr = acc / 5.0;
+      }
+
+      // Ultra film stack: soft anamorphic streaks and veiling glare on HDR highlights.
+      // Gate on a high HDR threshold so sky and ordinary bright surfaces skip the 7 extra taps.
+      if ((lensFlare > 0.001 || anamorphic > 0.001) && max(hdr.r, max(hdr.g, hdr.b)) > 1.35) {
+        float hl = max(hdr.r, max(hdr.g, hdr.b));
+        float bright = smoothstep(1.35, 3.4, hl);
+        vec3 streak = vec3(0.0);
+        for (int i = -3; i <= 3; i++) {
+          float fi = float(i);
+          vec2 suv = clamp(uv + vec2(fi * 0.016, 0.0), vec2(0.001), vec2(0.999));
+          vec3 s = texture2D(tDiffuse, suv).rgb;
+          float sl = max(s.r, max(s.g, s.b));
+          streak += s * smoothstep(1.3, 3.2, sl) * (1.0 - abs(fi) / 4.2);
+        }
+        hdr += vec3(0.72, 0.84, 1.0) * streak * (anamorphic * 0.085 + blast * 0.12);
+        hdr += vec3(1.0, 0.85, 0.66) * bright * lensFlare * 0.075 * (0.65 + 0.35 * flash);
+      }
 
       // Lightning / explosion exposure lift.
       hdr *= 1.0 + flash * 0.6;
@@ -337,6 +378,7 @@ export class PostFX {
   private gtaoPass: GTAOPass | null = null;
   private gradeUniforms: GradeUniforms | null = null;
   private quality: Exclude<Quality, 'low'>;
+  private ultra = false;
   private themeSat: number;
   private ssrStrength = 0;
   private ssrEnabledHigh = false;
@@ -352,6 +394,7 @@ export class PostFX {
   private shieldHit = 0;
   private shieldBreak = 0;
   private emp = 0;
+  private blast = 0;
   private punchX = 0;
   private punchY = 0;
   private disposed = false;
@@ -364,7 +407,7 @@ export class PostFX {
   ) {
     this.renderer = renderer;
     this.enabled = false;
-    this.quality = opts.quality === 'high' ? 'high' : 'medium';
+    this.quality = opts.quality === 'ultra' ? 'ultra' : opts.quality === 'high' ? 'high' : 'medium';
     this.themeSat = THEME_SATURATION[opts.theme] ?? 1;
     this.width = Math.max(1, opts.width);
     this.height = Math.max(1, opts.height);
@@ -375,6 +418,7 @@ export class PostFX {
 
     // Low quality never builds a composer, bloom target, AO buffers or FXAA.
     const profile = resolveRenderProfile(opts.quality);
+    this.ultra = profile.ultra === true || String(opts.quality) === 'ultra';
     if (profile.direct) {
       renderer.toneMappingExposure = TUNING_CONFIG.postfx.exposure;
       return;
@@ -425,11 +469,13 @@ export class PostFX {
         TUNING_CONFIG.postfx.bloom.radius,
         TUNING_CONFIG.postfx.bloom.threshold,
       );
+      // Ultra runs the bloom mip chain at full resolution for crisp HDR energy.
+      const bloomScale = this.ultra ? Math.max(BLOOM_RENDER_SCALE, Math.min(1, profile.bloomScale || 1)) : BLOOM_RENDER_SCALE;
       const baseBloomSetSize = bloomPass.setSize.bind(bloomPass);
       bloomPass.setSize = (w: number, h: number) => {
         baseBloomSetSize(
-          Math.max(1, Math.round(w * BLOOM_RENDER_SCALE)),
-          Math.max(1, Math.round(h * BLOOM_RENDER_SCALE)),
+          Math.max(1, Math.round(w * bloomScale)),
+          Math.max(1, Math.round(h * bloomScale)),
         );
       };
       composer.addPass(bloomPass);
@@ -478,11 +524,13 @@ export class PostFX {
   private applyTuning(): void {
     const cfg = TUNING_CONFIG.postfx;
     const med = this.quality === 'medium';
-    this.renderer.toneMappingExposure = Math.max(0.2, Math.min(3, cfg.exposure));
+    const ultra = this.quality === 'ultra';
+    const ub = ultra ? cfg.ultra : null;
+    this.renderer.toneMappingExposure = Math.max(0.2, Math.min(3, cfg.exposure * (ultra ? 1.02 : 1)));
     if (this.bloomPass) {
-      this.bloomPass.strength = cfg.bloom.strength * TACTICAL_BLOOM.strength * (med ? MEDIUM_SCALE.bloom : 1);
-      this.bloomPass.radius = cfg.bloom.radius * TACTICAL_BLOOM.radius;
-      this.bloomPass.threshold = cfg.bloom.threshold * TACTICAL_BLOOM.threshold;
+      this.bloomPass.strength = cfg.bloom.strength * TACTICAL_BLOOM.strength * (med ? MEDIUM_SCALE.bloom : 1) * (ub ? ub.bloomStrength : 1);
+      this.bloomPass.radius = cfg.bloom.radius * TACTICAL_BLOOM.radius * (ub ? ub.bloomRadius : 1);
+      this.bloomPass.threshold = cfg.bloom.threshold * TACTICAL_BLOOM.threshold * (ub ? ub.bloomThreshold : 1);
     }
     if (this.gtaoPass) {
       this.gtaoPass.blendIntensity = cfg.ssao.intensity;
@@ -492,7 +540,11 @@ export class PostFX {
       if (aoU.thickness) aoU.thickness.value = cfg.ssao.thickness;
     }
     this.ssrEnabledHigh = Boolean(cfg.ssr.enabledHigh);
-    this.ssrStrength = this.quality === 'high' && this.ssrEnabledHigh ? clamp01(cfg.ssr.opacity) : 0;
+    if (ultra) {
+      this.ssrStrength = this.ssrEnabledHigh ? clamp01(resolveRenderProfile('ultra').ssrStrength) : 0;
+    } else {
+      this.ssrStrength = this.quality === 'high' && this.ssrEnabledHigh ? clamp01(cfg.ssr.opacity) : 0;
+    }
     const u = this.gradeUniforms;
     if (!u) return;
     u.grain.value = cfg.grade.grain * TACTICAL_GRADE.grain * (med ? MEDIUM_SCALE.grain : 1);
@@ -501,6 +553,17 @@ export class PostFX {
     u.contrast.value = cfg.grade.contrast * TACTICAL_GRADE.contrast;
     u.saturation.value = cfg.grade.saturation * this.themeSat;
     u.gradeAmount.value = cfg.grade.gradeAmount * (med ? MEDIUM_SCALE.grade : 1);
+    if (ultra) {
+      // Filmic ultra trim: controlled vignette, slightly deeper contrast, live ultra gains.
+      u.grain.value *= 0.94;
+      u.vignette.value *= Math.max(0.85, Math.min(1.25, ub?.vignette ?? 1.06));
+      u.chroma.value *= 0.9;
+      u.contrast.value *= 1.04;
+      u.saturation.value *= 1.03;
+    }
+    u.lensFlare.value = ultra ? Math.max(0, ub?.lensFlare ?? 0.55) : 0;
+    u.anamorphic.value = ultra ? Math.max(0, ub?.anamorphic ?? 0.5) : 0;
+    u.radialBlur.value = ultra ? Math.max(0, ub?.radialBlur ?? 0.4) : 0;
     u.ssrStrength.value = this.ssrStrength;
     u.empDistortion.value = cfg.emp.distortion;
     u.empChroma.value = cfg.emp.chroma;
@@ -544,6 +607,7 @@ export class PostFX {
     const targetShieldHit = clamp01(frame?.shieldHit ?? 0);
     const targetShieldBreak = clamp01(frame?.shieldBreak ?? 0);
     const targetEmp = clamp01(frame?.emp ?? 0);
+    const targetBlast = clamp01(frame?.blast ?? 0);
     const targetPunchX = cfg.cameraPunch.enabled ? Math.max(-1, Math.min(1, frame?.hitPunchX ?? 0)) : 0;
     const targetPunchY = cfg.cameraPunch.enabled ? Math.max(-1, Math.min(1, frame?.hitPunchY ?? 0)) : 0;
     if (step <= 0) {
@@ -553,6 +617,7 @@ export class PostFX {
       this.shieldHit = targetShieldHit;
       this.shieldBreak = targetShieldBreak;
       this.emp = targetEmp;
+      this.blast = targetBlast;
       this.punchX = targetPunchX;
       this.punchY = targetPunchY;
     } else {
@@ -565,6 +630,7 @@ export class PostFX {
       this.shieldHit += (targetShieldHit - this.shieldHit) * Math.min(1, step * 20);
       this.shieldBreak += (targetShieldBreak - this.shieldBreak) * Math.min(1, step * 18);
       this.emp += (targetEmp - this.emp) * Math.min(1, step * 14);
+      this.blast += (targetBlast - this.blast) * Math.min(1, step * 16);
       this.punchX += (targetPunchX - this.punchX) * Math.min(1, hitDecay * 2.2);
       this.punchY += (targetPunchY - this.punchY) * Math.min(1, hitDecay * 2.2);
     }
@@ -578,6 +644,7 @@ export class PostFX {
     u.shieldHit.value = this.shieldHit;
     u.shieldBreak.value = this.shieldBreak;
     u.emp.value = this.emp;
+    u.blast.value = this.ultra ? this.blast : 0;
     u.hitPunch.value.set(this.punchX, this.punchY);
     u.ssrStrength.value = this.ssrStrength;
   }

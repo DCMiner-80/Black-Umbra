@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Team, WeaponId } from '../../shared/types';
+import type { Quality, Team, WeaponId } from '../../shared/types';
 import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS } from '../../shared/weapons';
 import { TUNING_CONFIG, onTuningChange } from '../../shared/tuning';
 import { TextureKit } from './textures';
@@ -161,6 +161,59 @@ function makeRipstopTexture(): THREE.CanvasTexture | null {
   }
 }
 
+/** Subtle panel-line normal map for vehicle hulls and armour plates. */
+function makePanelNormalTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = 'rgb(128,128,255)';
+    ctx.fillRect(0, 0, size, size);
+    // Vertical panel seams: a narrow recessed groove with bevel faces on each side.
+    for (const x of [64, 192]) {
+      ctx.fillStyle = 'rgb(104,128,255)';
+      ctx.fillRect(x - 4, 0, 3, size);
+      ctx.fillStyle = 'rgb(152,128,255)';
+      ctx.fillRect(x + 1, 0, 3, size);
+      ctx.fillStyle = 'rgb(98,128,235)';
+      ctx.fillRect(x - 1, 0, 2, size);
+    }
+    // Horizontal plate seams.
+    const y = 128;
+    ctx.fillStyle = 'rgb(128,104,255)';
+    ctx.fillRect(0, y - 4, size, 3);
+    ctx.fillStyle = 'rgb(128,152,255)';
+    ctx.fillRect(0, y + 1, size, 3);
+    ctx.fillStyle = 'rgb(128,98,235)';
+    ctx.fillRect(0, y - 1, size, 2);
+    // Rivets along seams.
+    for (let i = 0; i < 8; i++) {
+      const px = 16 + i * 32;
+      for (const py of [y - 12, y + 12]) {
+        ctx.fillStyle = 'rgba(160,150,255,0.85)';
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.name = 'panel-line-normal';
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
 /** Shared geometry + PBR material library for all characters, weapons and vehicles. */
 export class ModelFactory {
   geos = new Map<GeoKey, THREE.BufferGeometry>();
@@ -176,7 +229,9 @@ export class ModelFactory {
   private armorRough?: THREE.Texture;
   private unsubscribeTuning: (() => void) | null = null;
 
-  constructor() {
+  constructor(quality: Quality = 'medium') {
+    // Clearcoat and panel normal maps are ultra-only upgrades; lower tiers keep standard PBR costs.
+    const enhanced = String(quality) === 'ultra';
     this.geos.set('box', new THREE.BoxGeometry(1, 1, 1));
     // Unit rounded box: one-segment bevel keeps plates soft-edged at a low triangle cost.
     this.geos.set('rbox', new RoundedBoxGeometry(1, 1, 1, 1, 0.16));
@@ -196,6 +251,18 @@ export class ModelFactory {
     this.geos.set('blade', new THREE.TubeGeometry(curveA, 18, 0.022, 6, false));
 
     this.kit = new TextureKit('umbra-models');
+    let panelNormal: THREE.Texture | undefined;
+    if (enhanced) {
+      try {
+        const panel = makePanelNormalTexture();
+        if (panel) {
+          panelNormal = panel;
+          this.textures.push(panel);
+        }
+      } catch {
+        // Panel normal detail is optional.
+      }
+    }
     let armorMap: THREE.Texture | undefined;
     try {
       const armor = this.kit.surface('armor', 'forge', { repeat: 1 });
@@ -233,22 +300,51 @@ export class ModelFactory {
       return out;
     };
 
+    const panel = (rough?: THREE.Texture, scale = 0.5): Partial<THREE.MeshStandardMaterialParameters> => {
+      const out: Partial<THREE.MeshStandardMaterialParameters> = {};
+      if (enhanced && panelNormal) {
+        out.normalMap = panelNormal;
+        out.normalScale = new THREE.Vector2(scale, scale);
+      }
+      if (rough) out.roughnessMap = rough;
+      return out;
+    };
+    const clearcoatFor = (key: MatKey): number => {
+      switch (key) {
+        case 'gun': return 0.62;
+        case 'dark': return 0.5;
+        case 'light': return 0.7;
+        case 'steel': return 0.66;
+        case 'nozzle': return 0.45;
+        case 'gunAlpha':
+        case 'gunBravo': return 0.56;
+        default: return 0;
+      }
+    };
+
     const std = (key: MatKey, color: string, metalness: number, roughness: number, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) => {
-      const m = new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
+      const coat = enhanced ? clearcoatFor(key) : 0;
+      const m: THREE.MeshStandardMaterial = coat > 0
+        ? new THREE.MeshPhysicalMaterial({
+          color, metalness, roughness, ...extra,
+          clearcoat: coat,
+          clearcoatRoughness: 0.26,
+        })
+        : new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
       this.mats.set(key, m);
       return m;
     };
 
     // Dark gunmetal armour plate.
-    std('dark', '#2c3340', 0.6, 0.5, detail(undefined, this.armorBump, this.armorRough, 0.022));
-    // Mid gunmetal with worn aluminium detail map.
-    std('gun', '#a9b3c1', 0.76, 0.4, detail(armorMap, this.armorBump, this.armorRough, 0.016));
+    std('dark', '#2c3340', 0.6, 0.5, { ...panel(this.armorRough, 0.5), bumpMap: this.armorBump ?? null, bumpScale: 0.018 });
+    // Mid gunmetal with worn aluminium detail map and clearcoat highlights.
+    std('gun', '#a9b3c1', 0.76, 0.4, { ...detail(armorMap, undefined, undefined, 0), ...panel(this.armorRough, 0.55), bumpMap: this.armorBump ?? null, bumpScale: 0.014 });
     // Machined bright edges / barrel steel.
-    std('light', '#eef2f8', 0.82, 0.3, detail(armorMap, this.armorBump, this.armorRough, 0.012));
-    std('steel', '#bcc5d1', 0.85, 0.32, detail(undefined, this.armorBump, this.armorRough, 0.012));
+    std('light', '#eef2f8', 0.82, 0.3, { ...detail(armorMap, undefined, undefined, 0), ...panel(this.armorRough, 0.5), bumpMap: this.armorBump ?? null, bumpScale: 0.01 });
+    std('steel', '#bcc5d1', 0.85, 0.32, { ...panel(this.armorRough, 0.5), bumpMap: this.armorBump ?? null, bumpScale: 0.01 });
     std('rubber', '#11141b', 0.04, 0.9);
     std('undersuit', '#1a1f29', 0.2, 0.68, detail(undefined, this.armorBump, this.armorRough, 0.03));
-    std('nozzle', '#333945', 0.72, 0.48, detail(armorMap, this.armorBump, this.armorRough, 0.02));
+    std('nozzle', '#333945', 0.72, 0.48, { ...detail(armorMap, undefined, undefined, 0), ...panel(this.armorRough, 0.5), bumpMap: this.armorBump ?? null, bumpScale: 0.018 });
     // Muted coated optic glass: a faint reflection, not a glowing energy strip.
     std('glass', '#9fb6bf', 0.22, 0.08, { emissive: '#6d8e99', emissiveIntensity: 0.12 });
 
@@ -273,12 +369,16 @@ export class ModelFactory {
     std('gunAlpha', '#16506b', 0.7, 0.36, {
       emissive: TEAM_COLORS.alpha,
       emissiveIntensity: 0.28,
-      ...detail(undefined, this.armorBump, this.armorRough, 0.018),
+      ...panel(this.armorRough, 0.55),
+      bumpMap: this.armorBump ?? null,
+      bumpScale: 0.016,
     });
     std('gunBravo', '#703620', 0.7, 0.36, {
       emissive: TEAM_COLORS.bravo,
       emissiveIntensity: 0.28,
-      ...detail(undefined, this.armorBump, this.armorRough, 0.018),
+      ...panel(this.armorRough, 0.55),
+      bumpMap: this.armorBump ?? null,
+      bumpScale: 0.016,
     });
 
     // PBR response for metals, armor and visors is live-tunable through TUNING_CONFIG.pbr.
@@ -1509,12 +1609,134 @@ const _camDir = new THREE.Vector3();
 // Raider vehicle
 // ---------------------------------------------------------------------------
 
+let scorchAlphaTex: THREE.CanvasTexture | null = null;
+
+/** Soft-edged soot blotch alpha map shared by every vehicle scorch overlay. */
+function scorchAlphaMap(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  if (scorchAlphaTex) return scorchAlphaTex;
+  try {
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, size, size);
+    const rng = seededRandom(0x5c07c4);
+    // White soft blotches in the red channel; dark gaps break up the soot edge.
+    for (let i = 0; i < 9; i++) {
+      const cx = 16 + rng() * 32;
+      const cy = 16 + rng() * 32;
+      const r = 10 + rng() * 16;
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, `rgba(255,255,255,${0.65 + rng() * 0.3})`);
+      g.addColorStop(0.6, 'rgba(255,255,255,0.4)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    scorchAlphaTex = new THREE.CanvasTexture(canvas);
+    scorchAlphaTex.colorSpace = THREE.NoColorSpace;
+    scorchAlphaTex.wrapS = THREE.ClampToEdgeWrapping;
+    scorchAlphaTex.wrapT = THREE.ClampToEdgeWrapping;
+    scorchAlphaTex.needsUpdate = true;
+    return scorchAlphaTex;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Adds per-vehicle soot and ember decals after static merging. The engine fades
+ * opacity in as hull HP drops below 50%, so every vehicle keeps its own scorch state.
+ */
+function createVehicleScorch(
+  f: ModelFactory,
+  group: THREE.Group,
+  kind: 'raider' | 'goliath' | 'prowler' | 'skybike',
+): { group: THREE.Group; mats: { soot: THREE.MeshBasicMaterial; ember: THREE.MeshBasicMaterial } } {
+  const overlay = new THREE.Group();
+  overlay.name = `scorch-${kind}`;
+  overlay.visible = false;
+  const alpha = scorchAlphaMap();
+  const soot = new THREE.MeshBasicMaterial({
+    color: '#0b0907',
+    alphaMap: alpha,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const ember = new THREE.MeshBasicMaterial({
+    color: '#ff7a2a',
+    alphaMap: alpha,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  f.extraMats.push(soot, ember);
+  const add = (mat: THREE.MeshBasicMaterial, pos: V3, scale: [number, number], rot: V3): THREE.Mesh => {
+    const mesh = new THREE.Mesh(f.geo('plane'), mat);
+    mesh.position.set(pos[0], pos[1], pos[2]);
+    mesh.scale.set(scale[0], scale[1], 1);
+    mesh.rotation.set(rot[0], rot[1], rot[2]);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.renderOrder = 3;
+    overlay.add(mesh);
+    return mesh;
+  };
+  const UP: V3 = [-Math.PI / 2, 0, 0];
+  const SIDE_R: V3 = [0, Math.PI / 2, 0];
+  const SIDE_L: V3 = [0, -Math.PI / 2, 0];
+  if (kind === 'raider') {
+    add(soot, [0.25, 1.145, 1.05], [1.15, 0.9], [-Math.PI / 2, 0, 0.2]);
+    add(soot, [-0.35, 1.165, -0.85], [0.85, 0.62], [-Math.PI / 2, 0, -0.3]);
+    add(soot, [0.77, 0.9, 0.35], [1.5, 0.42], SIDE_R);
+    add(soot, [-0.77, 0.92, 0.15], [1.1, 0.36], SIDE_L);
+    add(ember, [0.1, 1.16, 0.95], [0.55, 0.45], [-Math.PI / 2, 0, 0.4]);
+    add(ember, [-0.15, 1.15, 1.25], [0.32, 0.28], [-Math.PI / 2, 0, -0.2]);
+  } else if (kind === 'goliath') {
+    add(soot, [0.45, 1.365, 0.65], [1.8, 1.6], [-Math.PI / 2, 0, 0.1]);
+    add(soot, [0.2, 1.39, -1.15], [1.1, 0.7], [-Math.PI / 2, 0, -0.2]);
+    add(soot, [1.185, 1.05, 0.25], [2.6, 0.62], SIDE_R);
+    add(soot, [-1.185, 1.05, 0.1], [1.8, 0.5], SIDE_L);
+    add(ember, [0.6, 1.38, 1.35], [0.9, 0.7], [-Math.PI / 2, 0, 0.3]);
+    add(ember, [-0.7, 1.38, 0.2], [0.5, 0.6], [-Math.PI / 2, 0, -0.4]);
+  } else if (kind === 'prowler') {
+    add(soot, [0.2, 0.995, 0.15], [0.9, 1.25], [-Math.PI / 2, 0, 0.15]);
+    add(soot, [0.1, 0.985, -1.0], [0.85, 0.62], [-Math.PI / 2, 0, -0.25]);
+    add(soot, [0.68, 0.82, 0.05], [1.4, 0.3], SIDE_R);
+    add(soot, [-0.68, 0.84, -0.2], [0.9, 0.28], SIDE_L);
+    add(ember, [0.2, 1.0, 0.55], [0.44, 0.4], [-Math.PI / 2, 0, 0.2]);
+  } else {
+    add(soot, [0.08, 1.1, 0.1], [0.62, 1.0], UP);
+    add(soot, [0, 1.02, -1.0], [0.5, 0.45], UP);
+    add(soot, [0.3, 0.9, 0.05], [1.05, 0.28], SIDE_R);
+    add(soot, [-0.3, 0.9, 0.05], [1.05, 0.28], SIDE_L);
+    add(ember, [0, 1.12, 0.45], [0.36, 0.5], UP);
+  }
+  group.add(overlay);
+  return { group: overlay, mats: { soot, ember } };
+}
+
 export interface RaiderModel {
   group: THREE.Group;
   wheels: THREE.Object3D[];
   boostGlows: THREE.Mesh[];
   /** Rotating turret groups. Each group pivots at its mount; yaw turns, pitch tilts. */
   turrets?: THREE.Group[];
+  /** Per-vehicle hull scorch decals (hidden until hull HP drops below 50%). */
+  scorch?: THREE.Group;
+  scorchMats?: { soot: THREE.MeshBasicMaterial; ember: THREE.MeshBasicMaterial };
 }
 
 export function createRaiderModel(f: ModelFactory): RaiderModel {
@@ -1698,8 +1920,9 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
     wheels.push(wg);
   }
   mergeGroup(group);
+  const scorch = createVehicleScorch(f, group, 'raider');
 
-  return { group, wheels, boostGlows: [boostGlow], turrets: [turret] };
+  return { group, wheels, boostGlows: [boostGlow], turrets: [turret], scorch: scorch.group, scorchMats: scorch.mats };
 }
 
 // ---------------------------------------------------------------------------
@@ -1838,8 +2061,9 @@ export function createGoliathModel(f: ModelFactory): RaiderModel {
   }
 
   mergeGroup(group);
+  const scorch = createVehicleScorch(f, group, 'goliath');
 
-  return { group, wheels, boostGlows, turrets: [turret] };
+  return { group, wheels, boostGlows, turrets: [turret], scorch: scorch.group, scorchMats: scorch.mats };
 }
 
 // ---------------------------------------------------------------------------
@@ -2001,8 +2225,9 @@ export function createProwlerModel(f: ModelFactory): RaiderModel {
   }
 
   mergeGroup(group);
+  const scorch = createVehicleScorch(f, group, 'prowler');
 
-  return { group, wheels, boostGlows, turrets };
+  return { group, wheels, boostGlows, scorch: scorch.group, scorchMats: scorch.mats, turrets };
 }
 
 // ---------------------------------------------------------------------------
@@ -2202,6 +2427,7 @@ export function createSkybikeModel(f: ModelFactory): RaiderModel {
   }
 
   mergeGroup(group);
+  const scorch = createVehicleScorch(f, group, 'skybike');
 
-  return { group, wheels, boostGlows };
+  return { group, wheels, boostGlows, scorch: scorch.group, scorchMats: scorch.mats };
 }

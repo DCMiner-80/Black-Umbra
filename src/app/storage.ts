@@ -77,7 +77,26 @@ export function saveProfile(profile: PlayerProfile): void {
 
 // ---------- Settings ----------
 
-const QUALITIES: Quality[] = ['low', 'medium', 'high'];
+const QUALITIES: Quality[] = ['low', 'medium', 'high', 'ultra'];
+const ULTRA_SCALES = [1, 1.25, 1.5] as const;
+const ULTRA_SHADOWS = [2048, 4096] as const;
+
+/** Snap saved ultra values to the offered presets so bad or old data loads cleanly. */
+function sanitizeUltraScale(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_SETTINGS.ultraResolutionScale;
+  let best: number = ULTRA_SCALES[0];
+  for (const s of ULTRA_SCALES) {
+    if (Math.abs(s - n) < Math.abs(best - n)) best = s;
+  }
+  return best;
+}
+
+function sanitizeUltraShadow(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_SETTINGS.ultraShadowResolution;
+  return n < 3072 ? ULTRA_SHADOWS[0] : ULTRA_SHADOWS[1];
+}
 
 export function loadSettings(): GameSettings {
   const stored = readJson(SETTINGS_KEY);
@@ -97,6 +116,9 @@ export function loadSettings(): GameSettings {
     voiceVolume: clampNumber(raw.voiceVolume, 0, 1, DEFAULT_SETTINGS.voiceVolume),
     invertY: bool(raw.invertY, DEFAULT_SETTINGS.invertY),
     quality,
+    ultraResolutionScale: sanitizeUltraScale(raw.ultraResolutionScale),
+    ultraShadowResolution: sanitizeUltraShadow(raw.ultraShadowResolution),
+    ultraVolumetrics: bool(raw.ultraVolumetrics, DEFAULT_SETTINGS.ultraVolumetrics),
     showFps: bool(raw.showFps, DEFAULT_SETTINGS.showFps),
     crosshairColor: crosshair,
     subtitles: bool(raw.subtitles, DEFAULT_SETTINGS.subtitles),

@@ -18,7 +18,7 @@
  * material.metalness = 1 when you attach those maps.
  */
 import * as THREE from 'three';
-import type { MapTheme } from '../../shared/types';
+import type { MapTheme, Quality } from '../../shared/types';
 
 export type SurfaceKind =
   | 'rock'
@@ -42,6 +42,19 @@ export interface SurfaceSet {
   metalnessMap?: THREE.CanvasTexture;
   /** Tangent-space normal map derived from the height map with a seamless Sobel filter. */
   normalMap: THREE.CanvasTexture;
+  /** Grayscale ambient-occlusion map derived from height cavities. */
+  aoMap?: THREE.CanvasTexture;
+}
+
+/** Ultra world surfaces default to 1024px colour/normal/roughness maps. */
+export const ULTRA_SURFACE_SIZE = 1024;
+/** Ultra ambient-occlusion maps are low-frequency, so they are capped at 512px. */
+export const ULTRA_AO_MAX = 512;
+
+/** Half-resolution AO (capped at 512px) cuts AO memory by 75% and build work by 4x. */
+export function ultraAoResolution(surfaceResolution: number): number {
+  const res = Number.isFinite(surfaceResolution) && surfaceResolution > 0 ? surfaceResolution : ULTRA_SURFACE_SIZE;
+  return Math.max(128, Math.min(ULTRA_AO_MAX, Math.round(res / 2)));
 }
 
 export interface SurfaceOptions {
@@ -49,6 +62,15 @@ export interface SurfaceOptions {
   repeat?: number;
   seed?: number;
   variant?: string;
+  /** Explicit pixel resolution (128–2048). Ultra defaults to ULTRA_SURFACE_SIZE when omitted. */
+  resolution?: number;
+}
+
+/** Target resolution for the surface currently being built. 0 keeps each builder's native size. */
+let activeSurfaceTarget = 0;
+
+function layerSize(base: number): number {
+  return activeSurfaceTarget > 0 ? activeSurfaceTarget : base;
 }
 
 // Normal-map strength per surface kind. Metals and armor get crisp bevels; ground stays subtle.
@@ -119,31 +141,212 @@ function heightToNormalCanvas(height: HTMLCanvasElement, strength: number): HTML
   return out;
 }
 
+/**
+ * Screen-space ambient-occlusion approximation baked from the height map.
+ * Darkens pixels that sit below surrounding height samples so crevices read
+ * deeper without a runtime AO pass on world geometry.
+ */
+function heightToAoCanvas(
+  height: HTMLCanvasElement,
+  radius: number,
+  strength: number,
+  targetSize = height.width,
+): HTMLCanvasElement {
+  const srcW = height.width;
+  const srcH = height.height;
+  // Build AO at targetSize, sampling the full-res height map with wrapped source
+  // offsets. This keeps the same cavity radius and seams while skipping pixels.
+  const requested = Number.isFinite(targetSize) ? Math.round(targetSize) : srcW;
+  const scale = Math.min(1, Math.max(8, requested) / Math.max(srcW, srcH));
+  const w = Math.max(8, Math.round(srcW * scale));
+  const h = Math.max(8, Math.round(srcH * scale));
+  const stepX = srcW / w;
+  const stepY = srcH / h;
+  const srcCtx = height.getContext('2d', { willReadFrequently: true });
+  if (!srcCtx) throw new Error('2D canvas is not available');
+  const src = srcCtx.getImageData(0, 0, srcW, srcH).data;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const outCtx = out.getContext('2d');
+  if (!outCtx) throw new Error('2D canvas is not available');
+  const img = outCtx.createImageData(w, h);
+  const dst = img.data;
+  const r1 = Math.max(1, Math.round(radius));
+  const r2 = r1 * 2;
+  const offsets: [number, number][] = [
+    [r1, 0], [-r1, 0], [0, r1], [0, -r1],
+    [r1, r1], [-r1, r1], [r1, -r1], [-r1, -r1],
+    [r2, 0], [-r2, 0], [0, r2], [0, -r2],
+  ];
+  for (let y = 0; y < h; y++) {
+    const sy0 = Math.min(srcH - 1, Math.floor(y * stepY));
+    for (let x = 0; x < w; x++) {
+      const sx0 = Math.min(srcW - 1, Math.floor(x * stepX));
+      const ci = (sy0 * srcW + sx0) * 4;
+      const di = (y * w + x) * 4;
+      const center = src[ci] / 255;
+      let occ = 0;
+      for (let o = 0; o < offsets.length; o++) {
+        const sx = (sx0 + offsets[o][0] + srcW) % srcW;
+        const sy = (sy0 + offsets[o][1] + srcH) % srcH;
+        const sample = src[(sy * srcW + sx) * 4] / 255;
+        const dh = sample - center;
+        if (dh > 0) occ += dh;
+      }
+      const ao = Math.max(0, Math.min(1, 1 - (occ / offsets.length) * strength));
+      const v = Math.round(ao * 255);
+      dst[di] = v;
+      dst[di + 1] = v;
+      dst[di + 2] = v;
+      dst[di + 3] = 255;
+    }
+  }
+  outCtx.putImageData(img, 0, 0);
+  return out;
+}
+
+/**
+ * Ultra-only material decorations layered on top of the base procedural build:
+ * wet dockyard puddles (citadel/Harbor Zero), crystalline ice veins (frost),
+ * and molten smelter seams (canyon/Cinder Reach and forge). All deterministic.
+ */
+function decorateUltraBuffers(kind: SurfaceKind, theme: MapTheme, buffers: SurfaceBuffers, seed: number): void {
+  try {
+    const colCtx = buffers.color.getContext('2d');
+    const roughCtx = buffers.rough.getContext('2d');
+    const size = buffers.color.width;
+    if (!colCtx || !roughCtx) return;
+    const rng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
+    if ((theme === 'citadel' || theme === 'forge') && (kind === 'ground' || kind === 'stone')) {
+      // Wet dockyard asphalt: low-roughness puddles catch sky IBL speculars.
+      const puddles = Math.round(8 + rng() * 6);
+      for (let i = 0; i < puddles; i++) {
+        const px = rng() * size;
+        const py = rng() * size;
+        const pr = size * (0.035 + rng() * 0.05);
+        const g = roughCtx.createRadialGradient(px, py, pr * 0.1, px, py, pr);
+        g.addColorStop(0, 'rgba(28,28,28,0.95)');
+        g.addColorStop(0.65, 'rgba(70,70,70,0.65)');
+        g.addColorStop(1, 'rgba(128,128,128,0)');
+        roughCtx.fillStyle = g;
+        roughCtx.beginPath();
+        roughCtx.ellipse(px, py, pr * 1.35, pr * 0.72, rng() * Math.PI, 0, Math.PI * 2);
+        roughCtx.fill();
+        const sheen = colCtx.createLinearGradient(px - pr, py - pr, px + pr, py + pr);
+        sheen.addColorStop(0, 'rgba(190,210,225,0.12)');
+        sheen.addColorStop(0.5, 'rgba(90,110,130,0.05)');
+        sheen.addColorStop(1, 'rgba(255,255,255,0)');
+        colCtx.fillStyle = sheen;
+        colCtx.beginPath();
+        colCtx.ellipse(px, py, pr * 1.35, pr * 0.72, rng() * Math.PI, 0, Math.PI * 2);
+        colCtx.fill();
+      }
+    }
+    if (theme === 'frost' && (kind === 'ice' || kind === 'ground' || kind === 'snow')) {
+      // Crystalline ice: bright fracture veins with very low roughness.
+      const veins = kind === 'ice' ? 16 : 8;
+      for (let i = 0; i < veins; i++) {
+        let x = rng() * size;
+        let y = rng() * size;
+        const len = size * (0.08 + rng() * 0.16);
+        const ang = rng() * Math.PI;
+        colCtx.strokeStyle = i % 3 === 0 ? 'rgba(235,250,255,0.5)' : 'rgba(170,220,245,0.28)';
+        colCtx.lineWidth = size * 0.0016;
+        roughCtx.strokeStyle = 'rgba(36,36,36,0.85)';
+        roughCtx.lineWidth = size * 0.0026;
+        for (const c of [colCtx, roughCtx]) {
+          c.beginPath();
+          c.moveTo(x, y);
+          let px = x;
+          let py = y;
+          for (let s = 1; s <= 5; s++) {
+            px += Math.cos(ang + (rng() - 0.5) * 0.7) * (len / 5);
+            py += Math.sin(ang + (rng() - 0.5) * 0.7) * (len / 5);
+            c.lineTo(px, py);
+          }
+          c.stroke();
+        }
+      }
+    }
+    if ((theme === 'canyon' || theme === 'forge') && (kind === 'metal' || kind === 'grate' || kind === 'ground')) {
+      // Molten smelter seams and scorched heat discoloration on steel.
+      const seams = kind === 'metal' ? 10 : 5;
+      for (let i = 0; i < seams; i++) {
+        const x0 = rng() * size;
+        const y0 = rng() * size;
+        const len = size * (0.06 + rng() * 0.14);
+        const ang = rng() * Math.PI * 2;
+        const grad = colCtx.createLinearGradient(x0, y0, x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len);
+        grad.addColorStop(0, 'rgba(255,160,70,0)');
+        grad.addColorStop(0.35, 'rgba(255,150,55,0.55)');
+        grad.addColorStop(0.6, 'rgba(255,220,140,0.7)');
+        grad.addColorStop(1, 'rgba(120,45,12,0)');
+        colCtx.strokeStyle = grad;
+        colCtx.lineWidth = size * (kind === 'metal' ? 0.0022 : 0.0014);
+        colCtx.beginPath();
+        colCtx.moveTo(x0, y0);
+        const mx = x0 + Math.cos(ang) * len * 0.5 + (rng() - 0.5) * len * 0.2;
+        const my = y0 + Math.sin(ang) * len * 0.5 + (rng() - 0.5) * len * 0.2;
+        colCtx.quadraticCurveTo(mx, my, x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len);
+        colCtx.stroke();
+      }
+    }
+  } catch {
+    // Decorative layers are optional; base maps remain valid.
+  }
+}
+
 export class TextureKit {
   private readonly baseSeed: number;
+  private readonly quality: Quality;
   private readonly cache = new Map<string, SurfaceSet>();
   private readonly textures: THREE.CanvasTexture[] = [];
 
-  constructor(seed: number | string = 'black-umbra') {
+  constructor(seed: number | string = 'black-umbra', quality: Quality = 'medium') {
     this.baseSeed = typeof seed === 'number' ? seed >>> 0 : hashStr(seed);
+    this.quality = quality;
   }
 
-  /** Returns a cached SurfaceSet for (kind, theme, variant, repeat). */
+  /** Returns a cached SurfaceSet for (kind, theme, variant, repeat, resolution). */
   surface(kind: SurfaceKind, theme: MapTheme, opts: SurfaceOptions = {}): SurfaceSet {
     const repeat = Number.isFinite(opts.repeat) && (opts.repeat as number) > 0 ? (opts.repeat as number) : 1;
     const variant = opts.variant ?? '';
-    const key = `${kind}|${theme}|${variant}|${repeat}|${opts.seed ?? ''}`;
+    const ultra = String(this.quality) === 'ultra';
+    const resolution = Number.isFinite(opts.resolution)
+      ? Math.max(128, Math.min(2048, Math.round(opts.resolution as number)))
+      : ultra
+        ? ULTRA_SURFACE_SIZE
+        : 0;
+    const key = `${kind}|${theme}|${variant}|${repeat}|${opts.seed ?? ''}|${resolution}`;
     const cached = this.cache.get(key);
     if (cached) return cached;
 
     const seed = (hashStr(`${key}|${this.baseSeed}`) ^ (opts.seed ?? 0)) >>> 0;
-    const buffers = buildSurface(kind, theme, seed);
+    activeSurfaceTarget = resolution;
+    let buffers: SurfaceBuffers;
+    try {
+      buffers = buildSurface(kind, theme, seed);
+      if (ultra) decorateUltraBuffers(kind, theme, buffers, seed);
+    } finally {
+      activeSurfaceTarget = 0;
+    }
 
     let normalCanvas: HTMLCanvasElement | null = null;
+    let aoCanvas: HTMLCanvasElement | null = null;
     try {
-      normalCanvas = heightToNormalCanvas(buffers.height, NORMAL_STRENGTH[kind] ?? 2.2);
+      const strength = (NORMAL_STRENGTH[kind] ?? 2.2) * (ultra ? 1.18 : 1);
+      normalCanvas = heightToNormalCanvas(buffers.height, strength);
     } catch {
       normalCanvas = null;
+    }
+    // Authored AO is an ultra-only upgrade; lower tiers keep their original material cost.
+    if (ultra) {
+      try {
+        aoCanvas = heightToAoCanvas(buffers.height, 3.2, 1, ultraAoResolution(resolution));
+      } catch {
+        aoCanvas = null;
+      }
     }
 
     const set: SurfaceSet = {
@@ -153,6 +356,7 @@ export class TextureKit {
       normalMap: normalCanvas ? this.track(normalCanvas, false, repeat) : this.track(buffers.height, false, repeat),
     };
     if (buffers.metal) set.metalnessMap = this.track(buffers.metal, false, repeat);
+    if (aoCanvas) set.aoMap = this.track(aoCanvas, false, repeat);
 
     this.cache.set(key, set);
     return set;
@@ -163,7 +367,7 @@ export class TextureKit {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = String(this.quality) === 'ultra' ? 8 : 4;
     tex.repeat.set(repeat, repeat);
     tex.needsUpdate = true;
     this.textures.push(tex);
@@ -705,7 +909,7 @@ const STONE_PAL: Record<MapTheme, { dark: RGB; base: RGB; light: RGB; seam: RGB;
 // ---------------------------------------------------------------------------
 
 function buildRock(theme: MapTheme, seed: number): SurfaceBuffers {
-  const size = 512;
+  const size = layerSize(512);
   const P = ROCK_PAL[theme];
   const col = makeLayer(size);
   const hgt = makeLayer(size);
@@ -774,7 +978,7 @@ function buildGround(theme: MapTheme, seed: number): SurfaceBuffers {
 }
 
 function buildCanyonGround(seed: number): SurfaceBuffers {
-  const size = 512;
+  const size = layerSize(512);
   const col = makeLayer(size);
   const hgt = makeLayer(size);
   const rgh = makeLayer(size);
@@ -828,7 +1032,7 @@ function buildCanyonGround(seed: number): SurfaceBuffers {
 }
 
 function buildCitadelGround(seed: number): SurfaceBuffers {
-  const size = 512;
+  const size = layerSize(512);
   const col = makeLayer(size);
   const hgt = makeLayer(size);
   const rgh = makeLayer(size);
@@ -887,7 +1091,7 @@ function buildCitadelGround(seed: number): SurfaceBuffers {
 }
 
 function buildFrostGround(seed: number): SurfaceBuffers {
-  const size = 512;
+  const size = layerSize(512);
   const col = makeLayer(size);
   const hgt = makeLayer(size);
   const rgh = makeLayer(size);
@@ -937,7 +1141,7 @@ function buildFrostGround(seed: number): SurfaceBuffers {
 }
 
 function buildForgeGround(seed: number): SurfaceBuffers {
-  const size = 512;
+  const size = layerSize(512);
   const col = makeLayer(size);
   const hgt = makeLayer(size);
   const rgh = makeLayer(size);
@@ -1018,7 +1222,7 @@ function buildForgeGround(seed: number): SurfaceBuffers {
 // ---------------------------------------------------------------------------
 
 function buildMetal(theme: MapTheme, seed: number): SurfaceBuffers {
-  const size = 256;
+  const size = layerSize(256);
   const P = METAL_PAL[theme];
   const col = makeLayer(size);
   const hgt = makeLayer(size);
@@ -1118,7 +1322,7 @@ function buildMetal(theme: MapTheme, seed: number): SurfaceBuffers {
 // ---------------------------------------------------------------------------
 
 function buildCrate(theme: MapTheme, seed: number): SurfaceBuffers {
-  const size = 256;
+  const size = layerSize(256);
   const P = CRATE_PAL[theme];
   const col = makeLayer(size);
   const hgt = makeLayer(size);
@@ -1246,7 +1450,7 @@ function buildCrate(theme: MapTheme, seed: number): SurfaceBuffers {
 // ---------------------------------------------------------------------------
 
 function buildStone(theme: MapTheme, seed: number): SurfaceBuffers {
-  const size = 512;
+  const size = layerSize(512);
   const P = STONE_PAL[theme];
   const col = makeLayer(size);
   const hgt = makeLayer(size);
@@ -1328,7 +1532,7 @@ function buildStone(theme: MapTheme, seed: number): SurfaceBuffers {
 // ---------------------------------------------------------------------------
 
 function buildSnow(seed: number): SurfaceBuffers {
-  const size = 256;
+  const size = layerSize(256);
   const col = makeLayer(size);
   const hgt = makeLayer(size);
   const rgh = makeLayer(size);
@@ -1366,7 +1570,7 @@ function buildSnow(seed: number): SurfaceBuffers {
 }
 
 function buildIce(seed: number): SurfaceBuffers {
-  const size = 256;
+  const size = layerSize(256);
   const col = makeLayer(size);
   const hgt = makeLayer(size);
   const rgh = makeLayer(size);
@@ -1416,7 +1620,7 @@ function buildIce(seed: number): SurfaceBuffers {
 // ---------------------------------------------------------------------------
 
 function buildGrate(theme: MapTheme, seed: number): SurfaceBuffers {
-  const size = 256;
+  const size = layerSize(256);
   const P = METAL_PAL[theme];
   const col = makeLayer(size);
   const hgt = makeLayer(size);
@@ -1478,7 +1682,7 @@ function buildGrate(theme: MapTheme, seed: number): SurfaceBuffers {
 // ---------------------------------------------------------------------------
 
 function buildArmor(seed: number): SurfaceBuffers {
-  const size = 256;
+  const size = layerSize(256);
   const col = makeLayer(size);
   const hgt = makeLayer(size);
   const rgh = makeLayer(size);

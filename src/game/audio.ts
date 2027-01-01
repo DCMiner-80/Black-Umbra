@@ -508,6 +508,7 @@ export class SoundSystem {
   private listenerZ = 0;
   private listenerYaw = 0;
   private lastWhizAt = -Infinity;
+  private lastShellBounceAt = -Infinity;
   private lastEnvTargetAt = -Infinity;
   private readonly occlusionCache = new OcclusionCache(64);
   private readonly envSampler = new EnvironmentSampler();
@@ -1328,6 +1329,35 @@ export class SoundSystem {
   }
 
   /**
+   * Small brass casing tinkle when a shell hits the deck. Spatialized and
+   * occluded like other world sounds, with a short cooldown so bursts stay clean.
+   */
+  shellBounceAt(x: number, y: number, z: number, nowMs: number): void {
+    if (!this.canPlay()) return;
+    const now = Number.isFinite(nowMs) ? nowMs : 0;
+    if (now - this.lastShellBounceAt < 32) return;
+    this.lastShellBounceAt = now;
+    let dest: AudioNode | null = null;
+    let v = 0.16;
+    if (this.worldReady && this.listenerReady) {
+      const occ = this.occlude(x, y, z, now);
+      const plan = planSpatialVoice(x, y, z, this.listenerX, this.listenerY, this.listenerZ, this.listenerYaw, occ, this.voicePlan);
+      if (!Number.isFinite(plan.gain) || plan.gain <= 0.015) return;
+      const chain = this.acquireSpatialChain(Math.min(plan.cutoffHz, 7000), plan.pan, 0.008);
+      dest = chain ? chain.input : null;
+      v = clampNumber(plan.gain * 0.42, 0.015, 0.38, 0.12);
+    }
+    this.synthShellBounce(v, dest);
+  }
+
+  private synthShellBounce(v: number, dest: AudioNode | null): void {
+    // Bright metallic click with two tiny inharmonic pings, like thin brass hitting concrete.
+    this.routeNoise(dest, 0.045, 0.38 * v, 'bandpass', 4200, 2600, 2.2);
+    this.routeTone(dest, 'sine', 2950, 2480, 0.11, 0.22 * v, 0.004);
+    this.routeTone(dest, 'triangle', 4380, 4010, 0.075, 0.13 * v, 0.018);
+  }
+
+  /**
    * Supersonic bullet crack / plasma sizzle when an enemy round passes close to
    * the listener. Closest-approach test is pure; panned to the miss side. Whiz
    * cues bypass wall occlusion but run through a low-pass set by whiz.lowpassHz.
@@ -1859,5 +1889,6 @@ export class SoundSystem {
     this.occlusionCache.reset();
     this.envSampler.reset();
     this.lastWhizAt = -Infinity;
+    this.lastShellBounceAt = -Infinity;
   }
 }

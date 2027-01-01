@@ -178,6 +178,16 @@ export interface PostFXTuning {
   cameraPunch: { enabled: boolean; maxStrength: number; decay: number };
   emp: { duration: number; distortion: number; chroma: number; contrast: number };
   shieldFlare: { intensity: number; breakFlash: number; rechargeGlow: number };
+  /** Ultra (GPU Showcase) multipliers layered over the base filmic settings. */
+  ultra: {
+    bloomStrength: number;
+    bloomRadius: number;
+    bloomThreshold: number;
+    lensFlare: number;
+    anamorphic: number;
+    radialBlur: number;
+    vignette: number;
+  };
   toneMapping: 'aces';
 }
 
@@ -195,6 +205,7 @@ export interface PBRTuning {
   shadowBias: number;
   shadowNormalBias: number;
   shadowMapSizeHigh: number;
+  shadowMapSizeUltra: number;
   shadowMapSizeMedium: number;
   shadowMapSizeLow: number;
 }
@@ -520,6 +531,15 @@ export const TUNING_DEFAULTS = {
     cameraPunch: { enabled: true, maxStrength: 1.25, decay: 9 },
     emp: { duration: 0.62, distortion: 0.018, chroma: 0.014, contrast: 0.22 },
     shieldFlare: { intensity: 0.85, breakFlash: 1, rechargeGlow: 0.32 },
+    ultra: {
+      bloomStrength: 1.18,
+      bloomRadius: 1.08,
+      bloomThreshold: 1.08,
+      lensFlare: 0.55,
+      anamorphic: 0.5,
+      radialBlur: 0.4,
+      vignette: 1.08,
+    },
     toneMapping: 'aces',
   } as PostFXTuning,
   pbr: {
@@ -536,6 +556,7 @@ export const TUNING_DEFAULTS = {
     shadowBias: -0.0005,
     shadowNormalBias: 0.04,
     shadowMapSizeHigh: 1536,
+    shadowMapSizeUltra: 4096,
     shadowMapSizeMedium: 768,
     shadowMapSizeLow: 512,
   } as PBRTuning,

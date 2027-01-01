@@ -13,7 +13,7 @@ BLACK UMBRA is a fast browser-based modern tactical arena shooter for 2 or more 
 - 4 playlists, matchmaking, custom lobbies with join codes, and bots to fill empty slots.
 - The main menu shows at once: a slow or offline game server never blocks the landing page. The top bar shows CONNECTING, RECONNECTING or OFFLINE, and playlists unlock when the server connects.
 - 6 arenas (Umbra Basin, Citadel Nine, Frostline, Umbra Depths, Cinder Reach and Harbor Zero) with tunnels, decks, ramps and vehicles, plus custom maps from the Forge editor. Umbra Depths has six climbable levels, cave tunnels, 12 ramps and 8 vehicles. Cinder Reach and Harbor Zero add smelter and canal tunnels, raised decks and 10 vehicles each, including Goliath and Prowler spawns.
-- 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium and high quality tiers are available. High-quality ambient occlusion skips glow sprites and see-through effects, so LAW rockets and Skybike missiles show clean explosions.
+- 3D graphics with Three.js: PBR textures, bloom, shadows, ambient occlusion, reflections and a sky shader for each theme. Low, medium, high and ultra (GPU Showcase) quality tiers are available. Ultra runs device-native 1.0x-1.5x resolution (default 1.0x, which follows the screen pixel density, including Retina displays), 4096px shadows every frame, full-resolution GTAO and HDR bloom, high-res 1024-2048px PBR maps with half-res ambient occlusion maps (512px), volumetric ground fog and a filmic grade with lens flare. Ultra also adds three Settings toggles: Resolution Scale (1.0x device native default, 1.25x or 1.5x supersampled), Shadow Resolution (2048 or 4096) and Volumetric Effects. High and ultra ambient occlusion skip glow sprites and see-through effects, so LAW rockets and Skybike missiles show clean explosions. Combat detail includes spatial brass shell bounce sounds with floor sparks, per-vehicle hull scorch below 50% HP, and crown-style water splashes on wet Harbor Zero dock surfaces.
 - Procedural background battle music during matches: a 124 BPM D minor groove with synthesized drums, bass and lead layers over the ambient pad. The mix grows louder and adds the lead layer in the final 30 seconds. No audio files are loaded, and the Music Volume slider in Settings controls it.
 - Theater mode that saves your matches and plays them back.
 - Server-verified Developer Mode for testing, locked by a private server key.
@@ -193,7 +193,7 @@ The game has been optimized for both GPU and CPU. The largest gains come from:
 
 - **World rendering:** static and animated world meshes are merged or instanced by material and shadow setting; additive glows and contact shadows are batched; repeated static props use instancing.
 - **Lights and shadows:** fewer always-on point lights, no separate muzzle point light, fewer small shadow casters, smaller shadow maps and throttled shadow-map refreshes (every second frame normally, every fourth frame under heavy load).
-- **Post-processing and resolution:** high-DPI render caps, adaptive internal resolution that steps down to 0.65 when frames are slow and backs off if lowering resolution does not help, half-resolution bloom, lower-resolution ambient occlusion, upper-frame reflection skipping, and the sky drawn after opaque geometry so covered pixels are rejected.
+- **Post-processing and resolution:** high-DPI render caps, adaptive internal resolution that steps down to 0.65 when frames are slow and backs off if lowering resolution does not help (ultra pins resolution at a native 1.0x floor and up to 1.5x), half-resolution bloom on medium/high with full-resolution bloom on ultra, lower-resolution ambient occlusion on high and full-resolution GTAO on ultra, upper-frame reflection skipping, and the sky drawn after opaque geometry so covered pixels are rejected.
 - **HUD and UI:** roster rows, weapon slots and vitals reuse existing DOM nodes; unchanged values skip DOM writes; compass/crosshair/radar updates are cached; nameplate styles only update when values change; the compact voice panel no longer blurs the WebGL canvas.
 - **CPU and audio:** fewer per-frame engine allocations, cached render sets and scratch objects, per-voice audio timers replaced by a preallocated expiry queue, lighter remote gunfire voices, throttled vehicle audio updates, and a single vehicle-audio stop on exit.
 - **Server:** bots share one cached navigation graph per map, pathfinding skips redundant visibility checks, bot tick context and pickup data are built once per tick, and each room builds one snapshot per tick for all human players instead of rebuilding it per player.
@@ -210,7 +210,7 @@ Options:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PERF_QUALITY` | `low` | `low`, `medium` or `high` quality tier |
+| `PERF_QUALITY` | `low` | `low`, `medium`, `high` or `ultra` quality tier |
 | `PERF_VIEWPORT` | `1280x720` | Browser viewport in `WIDTHxHEIGHT` format |
 | `PERF_BOTS` | `0` | Keep this many lobby bots after removing extra bots (it cannot add bots above the lobby default) |
 | `PERF_IDLE_MS` | `6000` | Idle measurement window in milliseconds |
@@ -223,6 +223,7 @@ Examples:
 
 ```bash
 PERF_QUALITY=high node scripts/browser-perf.mjs
+PERF_QUALITY=ultra PERF_VIEWPORT=1920x1080 node scripts/browser-perf.mjs
 PERF_QUALITY=medium PERF_VIEWPORT=1920x1080 PERF_BOTS=6 PERF_PORT=3016 node scripts/browser-perf.mjs
 ```
 

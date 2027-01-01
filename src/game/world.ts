@@ -5,7 +5,7 @@ import { TextureKit } from './textures';
 import type { SurfaceKind } from './textures';
 import { TUNING_CONFIG, onTuningChange } from '../../shared/tuning';
 import { Volumetrics } from './pbr/volumetrics';
-import { ambientParticleBudget, resolveRenderProfile } from './pbr/renderQuality';
+import { ambientParticleBudget, resolveRenderProfile, type RenderOverrides } from './pbr/renderQuality';
 import {
   buildRampWedge,
   rampPlacement,
@@ -29,10 +29,19 @@ import {
   strSeed,
 } from './worldKit';
 
-export function qualityShadowSize(q: Quality): number {
+export function qualityShadowSize(q: Quality, overrides?: RenderOverrides): number {
   const pbr = TUNING_CONFIG.pbr;
-  const size = q === 'high' ? pbr.shadowMapSizeHigh : q === 'medium' ? pbr.shadowMapSizeMedium : pbr.shadowMapSizeLow;
-  return Math.max(256, Math.round(size));
+  const override = q === 'ultra' ? overrides?.shadowMapSize : undefined;
+  const size = override !== undefined
+    ? override
+    : q === 'ultra'
+      ? pbr.shadowMapSizeUltra
+      : q === 'high'
+        ? pbr.shadowMapSizeHigh
+        : q === 'medium'
+          ? pbr.shadowMapSizeMedium
+          : pbr.shadowMapSizeLow;
+  return Math.max(256, Math.min(8192, Math.round(size)));
 }
 
 // ---------------------------------------------------------------------------
@@ -201,6 +210,7 @@ export class World {
   private kit: TextureKit;
   private rng: () => number;
   private quality: Quality;
+  private renderOverrides: RenderOverrides | undefined;
   private theme: MapTheme;
   private palette: MapDef['palette'];
   private isLow: boolean;
@@ -263,16 +273,17 @@ export class World {
   private podInstanceBatches: { mesh: THREE.InstancedMesh; pivots: THREE.Object3D[]; bases: THREE.Matrix4[] }[] = [];
   private shipInstanceBatches: { mesh: THREE.InstancedMesh; ships: THREE.Object3D[] }[] = [];
 
-  constructor(scene: THREE.Scene, map: MapDef, quality: Quality) {
+  constructor(scene: THREE.Scene, map: MapDef, quality: Quality, overrides?: RenderOverrides) {
     this.scene = scene;
     this.map = map;
     this.quality = quality;
+    this.renderOverrides = overrides;
     this.theme = map.theme;
     this.palette = map.palette;
     this.cfg = THEME_CONFIG[map.theme];
     this.isLow = quality === 'low';
     this.rng = mulberry(strSeed(map.id + ':' + map.name));
-    this.kit = new TextureKit(`world:${map.id}`);
+    this.kit = new TextureKit(`world:${map.id}`, quality);
 
     this.root.name = `world-${map.id}`;
     scene.add(this.root);
@@ -326,7 +337,7 @@ export class World {
     this.buildAtmosphere();
     if (this.theme === 'citadel') this.buildDropships();
     this.batchStaticBoxes();
-    this.volumetrics = new Volumetrics(this.root, this.theme, quality, this.map.halfSize);
+    this.volumetrics = new Volumetrics(this.root, this.theme, quality, this.map.halfSize, overrides);
     this.applyPbrTuning();
     this.unsubscribeTuning = onTuningChange((path) => {
       if (path.startsWith('pbr.') || path.startsWith('postfx.volumetricFog') || path.startsWith('postfx.volumetricFog.')) {
@@ -364,10 +375,11 @@ export class World {
         vertexColors: o.vertexColors ?? false,
         envMapIntensity: envScale * (metalness >= 0.4 ? pbr.metalEnvIntensity : pbr.envIntensity),
       });
-      // Full PBR signal set: normal + roughness + metalness (when authored) + AO approximation.
+      // Full PBR signal set: normal + roughness + metalness (when authored) + AO.
+      const ultra = String(this.quality) === 'ultra';
       if (set.normalMap) {
         m.normalMap = set.normalMap;
-        const ns = Math.max(0.25, Math.min(1.8, (o.bumpScale ?? 0.8) * 0.62));
+        const ns = Math.max(0.25, Math.min(2.2, (o.bumpScale ?? 0.8) * (ultra ? 0.82 : 0.62)));
         m.normalScale.set(ns, ns);
       } else {
         m.bumpMap = set.bumpMap;
@@ -375,14 +387,19 @@ export class World {
       }
       if (set.roughnessMap) {
         m.roughnessMap = set.roughnessMap;
-        m.roughness = Math.min(1, roughness * 1.12);
+        // Wet dockyard surfaces (Harbor Zero / citadel, forge) read glossier on ultra.
+        const wet = ultra && (this.theme === 'citadel' || this.theme === 'forge') && kind === 'ground';
+        m.roughness = Math.min(1, roughness * 1.12 * (wet ? 0.72 : 1));
       }
       if (set.metalnessMap && metalness >= 0.4) {
         m.metalnessMap = set.metalnessMap;
       }
-      // Reuse the roughness map as an AO-style micro-occlusion map on rough dielectrics.
-      if (concrete && set.roughnessMap) m.aoMap = set.roughnessMap;
-      m.aoMapIntensity = 0.45;
+      // Authored cavity AO is ultra-only; lower tiers keep their original material shader cost.
+      if (ultra) {
+        if (set.aoMap) m.aoMap = set.aoMap;
+        else if (concrete && set.roughnessMap) m.aoMap = set.roughnessMap;
+        m.aoMapIntensity = 0.8;
+      }
       m.userData.pbrBaseEnv = envScale;
       m.userData.pbrMetal = metalness >= 0.4;
       return m;
@@ -393,7 +410,7 @@ export class World {
   private applyPbrTuning(): void {
     const pbr = TUNING_CONFIG.pbr;
     const fogCfg = TUNING_CONFIG.postfx.volumetricFog;
-    const profile = resolveRenderProfile(this.quality);
+    const profile = resolveRenderProfile(this.quality, undefined, undefined, this.renderOverrides);
     for (const mat of this.matCache.values()) {
       const m = mat as THREE.MeshStandardMaterial;
       if (m.isMeshStandardMaterial) {
@@ -1480,7 +1497,7 @@ export class World {
   private buildLights(): void {
     const c = this.cfg;
     const pbr = TUNING_CONFIG.pbr;
-    const profile = resolveRenderProfile(this.quality);
+    const profile = resolveRenderProfile(this.quality, undefined, undefined, this.renderOverrides);
     this.hemi = new THREE.HemisphereLight(new THREE.Color(c.hemi.sky), new THREE.Color(c.hemi.ground), c.hemi.intensity);
     this.root.add(this.hemi);
 
@@ -1495,7 +1512,7 @@ export class World {
     this.sun.target.position.set(0, 0, 0);
     if (!this.isLow) {
       this.sun.castShadow = true;
-      const size = qualityShadowSize(this.quality);
+      const size = qualityShadowSize(this.quality, this.renderOverrides);
       this.sun.shadow.mapSize.set(size, size);
       const cam = this.sun.shadow.camera;
       const ext = this.map.halfSize + 16;
@@ -1516,7 +1533,8 @@ export class World {
       near.position.set(c.sunLight.pos[0] * 0.8, c.sunLight.pos[1] * 0.9, c.sunLight.pos[2] * 0.8);
       near.target.position.set(0, 0, 0);
       near.castShadow = true;
-      const nearSize = Math.max(512, Math.round(qualityShadowSize('high') * 0.5));
+      const cascadeBase = this.quality === 'ultra' ? qualityShadowSize('ultra', this.renderOverrides) : qualityShadowSize('high');
+      const nearSize = Math.max(512, Math.min(2048, Math.round(cascadeBase * 0.5)));
       near.shadow.mapSize.set(nearSize, nearSize);
       const ncam = near.shadow.camera;
       const nExt = Math.min(34, this.map.halfSize * 0.72);
@@ -3374,7 +3392,9 @@ export class World {
 
     // Ambient particles.
     const kind: 'embers' | 'snow' | 'dust' = theme === 'canyon' ? 'embers' : theme === 'frost' ? 'snow' : 'dust';
-    const profile = resolveRenderProfile(this.quality);
+    const profile = resolveRenderProfile(this.quality, undefined, undefined, this.renderOverrides);
+    // Ultra's Volumetric Effects toggle also hides ambient motes/snow/embers.
+    if (this.quality === 'ultra' && this.renderOverrides?.volumetric === false) return;
     const density = Math.min(1.6, Math.max(1, mapHs / 44));
     const count = Math.round(ambientParticleBudget(this.quality, profile.dustMotes) * density);
     const hs = this.map.halfSize + 4;

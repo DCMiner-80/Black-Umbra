@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { GameSnapshot, ProjectileSnapshot, Team } from '../../shared/types';
+import type { GameSnapshot, ProjectileSnapshot, Quality, Team } from '../../shared/types';
 import { TEAM_COLORS, WEAPONS } from '../../shared/weapons';
 import type { ModelFactory } from './models';
 import { TUNING_CONFIG } from '../../shared/tuning';
@@ -551,11 +551,21 @@ class LightPool {
   private readonly slots: LightSlot[] = [];
   private cursor = 0;
 
-  constructor(parent: THREE.Object3D, count = 2) {
+  constructor(private readonly parent: THREE.Object3D, count = 2) {
     for (let i = 0; i < count; i++) {
       const light = new THREE.PointLight('#ffffff', 0, 9, 2);
       light.position.set(0, -50, 0);
       parent.add(light);
+      this.slots.push({ light, base: 0, until: 0, dur: 0.1 });
+    }
+  }
+
+  addSlots(count: number): void {
+    const extra = Math.max(0, Math.min(4, Math.round(count)));
+    for (let i = 0; i < extra; i++) {
+      const light = new THREE.PointLight('#ffffff', 0, 9, 2);
+      light.position.set(0, -50, 0);
+      this.parent.add(light);
       this.slots.push({ light, base: 0, until: 0, dur: 0.1 });
     }
   }
@@ -705,7 +715,7 @@ const BUBBLE_FRAG = /* glsl */ `
   varying vec3 vLocal;
   void main() {
     vec3 n = normalize(vNormalW);
-    float fres = pow(1.0 - abs(dot(n, normalize(vViewDir))), 2.4);
+    float fres = pow(clamp(1.0 - abs(dot(n, normalize(vViewDir))), 0.0, 1.0), 2.4);
     float lat = abs(sin(vLocal.y * 19.0 + uTime * 0.4));
     float lon = abs(sin(atan(vLocal.z, vLocal.x) * 14.0 - uTime * 0.25));
     float grid = smoothstep(0.93, 1.0, lat) + smoothstep(0.92, 1.0, lon) * (1.0 - abs(vLocal.y));
@@ -722,8 +732,70 @@ const BUBBLE_FRAG = /* glsl */ `
 
 const LINK_BEAM = 2.38; // plane scale per unit of visible ring radius (ring texture peaks at 0.42 width)
 
+export type ImpactMaterial = 'metal' | 'concrete' | 'snow' | 'water';
+
+interface BoostCone {
+  vehicleId: string;
+  mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+  baseW: number;
+  baseL: number;
+  target: number;
+  level: number;
+  phase: number;
+}
+
+const BOOST_HEAT_VERT = /* glsl */ `
+  uniform float uTime;
+  varying vec3 vLocal;
+  varying vec3 vN;
+  varying vec3 vV;
+  void main() {
+    vec3 p = position;
+    float t = clamp(p.z, 0.0, 1.0);
+    // Wobble the exhaust silhouette as hot air pulses out of the nozzle.
+    float wob = sin(p.z * 11.0 - uTime * 16.0) * 0.06 * smoothstep(0.04, 0.9, t);
+    p.xy *= 1.0 + wob;
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    vLocal = position;
+    vN = normalize(normalMatrix * normal);
+    vV = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const BOOST_HEAT_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uIntensity;
+  uniform vec3 uCore;
+  uniform vec3 uEdge;
+  varying vec3 vLocal;
+  varying vec3 vN;
+  varying vec3 vV;
+  void main() {
+    float t = clamp(vLocal.z, 0.0, 1.0);
+    float ang = atan(vLocal.y, vLocal.x);
+    // Scrolling refractive-looking bands with a twisting wave.
+    float ripple = sin(t * 24.0 - uTime * 22.0 + sin(ang * 3.0 + uTime * 9.0) * 1.8);
+    float shimmer = 0.5 + 0.5 * ripple;
+    float bands = smoothstep(0.15, 0.9, shimmer);
+    float rim = pow(clamp(1.0 - abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0), 1.6);
+    float fade = smoothstep(0.0, 0.07, t) * pow(1.0 - t, 1.45);
+    float a = fade * (0.22 + bands * 0.4 + rim * 0.28) * uIntensity;
+    vec3 col = mix(uCore, uEdge, smoothstep(0.08, 0.78, t));
+    col += vec3(0.28, 0.18, 0.08) * bands * fade;
+    gl_FragColor = vec4(col * (0.72 + bands * 0.55 + rim * 0.35) * a * 1.25, a * 0.55);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
 export class FxSystem {
   root = new THREE.Group();
+  /** Optional engine hook: fires when an explosion should pulse camera post-processing. */
+  onBlast: ((strength: number, x: number, y: number, z: number) => void) | null = null;
+  private readonly ultra: boolean;
+  private readonly high: boolean;
   private tex: FxTextures;
   private sparkPool: SpritePool;
   private firePool: SpritePool;
@@ -743,10 +815,14 @@ export class FxSystem {
   private time = 0;
   private serverOffset = 0;
   private cam: THREE.Camera | null = null;
+  private boostCones = new Map<string, BoostCone>();
+  private boostConeGeo: THREE.ConeGeometry | null = null;
 
-  constructor(parent: THREE.Object3D, private f: ModelFactory) {
+  constructor(parent: THREE.Object3D, private f: ModelFactory, quality: Quality = 'medium') {
     this.root.name = 'fx';
     parent.add(this.root);
+    this.ultra = String(quality) === 'ultra';
+    this.high = quality === 'high' || this.ultra;
     this.tex = createFxTextures();
     this.smokePool = new SpritePool(this.root, this.tex.smoke, 220, THREE.NormalBlending, 7, 'fx-smoke');
     this.firePool = new SpritePool(this.root, this.tex.glow, 240, THREE.AdditiveBlending, 8, 'fx-fire');
@@ -754,12 +830,90 @@ export class FxSystem {
     // Two always-on point lights cover nearby muzzle/explosion flashes while keeping
     // the per-fragment light loop smaller on every PBR material.
     this.lightPool = new LightPool(this.root, 2);
+    // High adds one extra light slot; ultra adds two (4 total, bounded).
+    if (this.high) this.lightPool.addSlots(this.ultra ? 2 : 1);
     this.tracerGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 8, 1, true);
     this.ringGeo = new THREE.PlaneGeometry(1, 1);
   }
 
   setServerOffset(offset: number): void {
     this.serverOffset = offset;
+  }
+
+  /**
+   * Adds an animated afterburner heat-shimmer cone to a vehicle exhaust.
+   * Multiple exhausts of one vehicle share the same vehicleId.
+   */
+  attachBoostCone(
+    key: string,
+    vehicleId: string,
+    parent: THREE.Object3D,
+    x: number, y: number, z: number,
+    width: number,
+    length: number,
+  ): void {
+    if (this.boostCones.has(key)) return;
+    try {
+      if (!this.boostConeGeo) {
+        // Unit cone: apex at z=0 (nozzle), base at z=1 (wide end behind the vehicle).
+        const geo = new THREE.ConeGeometry(0.5, 1, 24, 6, true);
+        geo.rotateX(-Math.PI / 2);
+        geo.translate(0, 0, 0.5);
+        this.boostConeGeo = geo;
+      }
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uIntensity: { value: 0 },
+          uCore: { value: new THREE.Color('#ffd08a') },
+          uEdge: { value: new THREE.Color('#8fd6ff') },
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        // FrontSide: half the fill cost, and culling hides the cone from inside (chase camera).
+        side: THREE.FrontSide,
+        fog: false,
+        vertexShader: BOOST_HEAT_VERT,
+        fragmentShader: BOOST_HEAT_FRAG,
+      });
+      const mesh = new THREE.Mesh(this.boostConeGeo, mat);
+      mesh.position.set(x, y, z);
+      mesh.scale.set(width, width, length);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 6;
+      mesh.name = `boost-heat-${key}`;
+      parent.add(mesh);
+      this.boostCones.set(key, {
+        vehicleId,
+        mesh,
+        mat,
+        baseW: width,
+        baseL: length,
+        target: 0,
+        level: 0,
+        phase: Math.random() * Math.PI * 2,
+      });
+    } catch {
+      // The cone is optional visual polish; boost still works without it.
+    }
+  }
+
+  setBoostCone(vehicleId: string, active: boolean, intensity = 1): void {
+    const target = active ? Math.max(0.1, Math.min(1, intensity)) : 0;
+    for (const c of this.boostCones.values()) {
+      if (c.vehicleId === vehicleId) c.target = target;
+    }
+  }
+
+  detachBoostCones(vehicleId: string): void {
+    for (const [key, c] of this.boostCones) {
+      if (c.vehicleId !== vehicleId) continue;
+      c.mesh.removeFromParent();
+      c.mat.dispose();
+      this.boostCones.delete(key);
+    }
   }
 
   private serverNow(): number {
@@ -893,8 +1047,70 @@ export class FxSystem {
     }
   }
 
-  impact(pos: { x: number; y: number; z: number }, color = '#ffd9a0', count = 7): void {
+  impact(pos: { x: number; y: number; z: number }, color = '#ffd9a0', count = 7, material?: ImpactMaterial): void {
     const n = Math.max(1, Math.min(40, Math.round(count)));
+    if (material === 'snow') {
+      // Soft powder burst: bright blue-white plume and slow drift, no metal sparks.
+      for (let i = 0; i < 5; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 0.7 + Math.random() * 1.1;
+        this.smokePool.spawn({
+          x: pos.x, y: pos.y, z: pos.z,
+          vx: Math.cos(a) * sp, vy: 0.8 + Math.random() * 1.0, vz: Math.sin(a) * sp,
+          life: 0.55 + Math.random() * 0.35, size: 0.16, sizeEnd: 0.72,
+          color: Math.random() > 0.4 ? '#eef7ff' : '#cfe2f0', brightness: 1.15, alpha: 0.5,
+          gravity: 2.2, drag: 2.8, rotVel: (Math.random() - 0.5) * 1.2, fadeIn: 0.08, fadePow: 1.7,
+        });
+      }
+      for (let i = 0; i < Math.min(6, n); i++) {
+        const a = Math.random() * Math.PI * 2;
+        this.sparkPool.spawn({
+          x: pos.x, y: pos.y, z: pos.z,
+          vx: Math.cos(a) * (1.2 + Math.random()), vy: 1.0 + Math.random() * 1.4, vz: Math.sin(a) * (1.2 + Math.random()),
+          life: 0.24 + Math.random() * 0.14, size: 0.045, sizeEnd: 0.01, color: '#e6f5ff', brightness: 1.6,
+          gravity: 8, drag: 1.8, fadePow: 1.4, bounce: true,
+        });
+      }
+      return;
+    }
+    if (material === 'water') {
+      // Wet-deck splash: a splash crown, bright droplets, expanding ripple ring and low mist.
+      const heavy = this.ultra ? 14 : this.high ? 11 : 7;
+      for (let i = 0; i < heavy; i++) {
+        const a = (i / heavy) * Math.PI * 2 + Math.random() * 0.5;
+        const sp = 1.3 + Math.random() * 2.1;
+        this.sparkPool.spawn({
+          x: pos.x + Math.cos(a) * 0.04, y: pos.y + 0.02, z: pos.z + Math.sin(a) * 0.04,
+          vx: Math.cos(a) * sp, vy: 1.7 + Math.random() * 2.2, vz: Math.sin(a) * sp,
+          life: 0.28 + Math.random() * 0.24, size: 0.045 + Math.random() * 0.02, sizeEnd: 0.012,
+          color: Math.random() > 0.4 ? '#bfe9ff' : '#eefaff', brightness: 2.0, gravity: 13, drag: 0.85, fadePow: 1.3, bounce: true,
+        });
+      }
+      // Secondary fine spray rising from the crown.
+      const spray = this.ultra ? 6 : this.high ? 4 : 2;
+      for (let i = 0; i < spray; i++) {
+        const a = Math.random() * Math.PI * 2;
+        this.firePool.spawn({
+          x: pos.x, y: pos.y + 0.05, z: pos.z,
+          vx: Math.cos(a) * (0.35 + Math.random() * 0.5), vy: 0.9 + Math.random() * 0.7, vz: Math.sin(a) * (0.35 + Math.random() * 0.5),
+          life: 0.2 + Math.random() * 0.12, size: 0.06, sizeEnd: 0.015,
+          color: '#d4f1ff', brightness: 1.7, alpha: 0.55, gravity: 7.5, drag: 1.8, fadePow: 1.4,
+        });
+      }
+      this.smokePool.spawn({
+        x: pos.x, y: pos.y + 0.05, z: pos.z, life: 0.45, size: 0.2, sizeEnd: 0.85,
+        color: '#b9d6e6', brightness: 0.95, alpha: 0.36, gravity: 1.2, drag: 2.4, fadeIn: 0.06, fadePow: 1.8,
+      });
+      if (this.high) {
+        this.smokePool.spawn({
+          x: pos.x, y: pos.y + 0.03, z: pos.z, life: 0.62, size: 0.14, sizeEnd: 0.72,
+          color: '#8fb6c9', brightness: 0.85, alpha: 0.24, gravity: 0.6, drag: 2.1, rotVel: (Math.random() - 0.5) * 0.7, fadeIn: 0.08, fadePow: 1.9,
+        });
+      }
+      // Thin ripple ring on the wet deck (small so it reads as a splash, not an explosion).
+      this.shockwave({ x: pos.x, y: pos.y + 0.08, z: pos.z }, '#bfeaff', this.ultra ? 0.85 : 0.65, 0.42);
+      return;
+    }
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const b = Math.random() * Math.PI * 0.5;
@@ -917,6 +1133,37 @@ export class FxSystem {
         fadePow: 1.3,
         bounce: true,
       });
+    }
+    if (material === 'concrete') {
+      // Chipped concrete: dark angular chips plus a pale dust plume.
+      for (let i = 0; i < 4; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1.5 + Math.random() * 2.2;
+        this.smokePool.spawn({
+          x: pos.x, y: pos.y, z: pos.z,
+          vx: Math.cos(a) * sp, vy: 1.4 + Math.random() * 1.8, vz: Math.sin(a) * sp,
+          life: 0.34 + Math.random() * 0.18, size: 0.07, sizeEnd: 0.11,
+          color: '#8b847a', brightness: 0.7, alpha: 0.75, gravity: 16, drag: 0.7, fadePow: 1.2,
+        });
+      }
+      this.smokePool.spawn({
+        x: pos.x, y: pos.y + 0.04, z: pos.z, vx: (Math.random() - 0.5) * 0.5, vy: 0.5, vz: (Math.random() - 0.5) * 0.5,
+        life: 0.8, size: 0.28, sizeEnd: 1.05, color: '#c9bfae', brightness: 0.85, alpha: 0.34,
+        gravity: -0.2, drag: 2.2, rotVel: (Math.random() - 0.5) * 0.8, fadeIn: 0.1, fadePow: 1.7,
+      });
+    } else if (material === 'metal') {
+      // Extra hot metallic sparks that ricochet off steel.
+      for (let i = 0; i < 4; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 3.2 + Math.random() * 2.8;
+        this.sparkPool.spawn({
+          x: pos.x, y: pos.y, z: pos.z,
+          vx: Math.cos(a) * sp, vy: 0.7 + Math.random() * 2.0, vz: Math.sin(a) * sp,
+          life: 0.34 + Math.random() * 0.2, size: 0.06, sizeEnd: 0.012,
+          color: Math.random() > 0.4 ? '#fff0c0' : '#ffb154', brightness: 3.1, gravity: 12, drag: 1.0, fadePow: 1.2, bounce: true,
+        });
+      }
+      this.lightPool.flash(pos.x, pos.y, pos.z, '#ffcf8a', 2.4, 4, 0.06);
     }
     this.firePool.spawn({ x: pos.x, y: pos.y, z: pos.z, life: 0.07, size: 0.38, sizeEnd: 0.16, color: '#fff0cc', brightness: 2.4, alpha: 0.8, fadePow: 1.5 });
     this.smokePool.spawn({
@@ -1119,7 +1366,37 @@ export class FxSystem {
         fadePow: 1.6,
       });
     }
-    this.lightPool.flash(fx, fy, fz, color, 9 * p, 8, 0.08);
+    if (this.high) {
+      // Multi-card volumetric muzzle flash: sideways petals break up the flat sprite.
+      const sideX = -_md.z;
+      const sideZ = _md.x;
+      const cards = this.ultra ? 3 : 2;
+      for (let i = 0; i < cards; i++) {
+        const a = (i / cards) * Math.PI * 2 + Math.random() * 0.5;
+        const ox = Math.cos(a) * sideX * 0.085 * p;
+        const oz = Math.cos(a) * sideZ * 0.085 * p;
+        this.firePool.spawn({
+          x: fx + ox,
+          y: fy + Math.sin(a) * 0.055 * p,
+          z: fz + oz,
+          vx: _md.x * 2.6 + ox * 6,
+          vy: _md.y * 2.6 + Math.sin(a) * 0.5,
+          vz: _md.z * 2.6 + oz * 6,
+          life: 0.07 + Math.random() * 0.025,
+          size: 0.32 * p,
+          sizeEnd: 0.62 * p,
+          color,
+          brightness: 2.1,
+          alpha: 0.5,
+          gravity: 2.2,
+          drag: 2.6,
+          fadePow: 1.5,
+          rot: a,
+        });
+      }
+    }
+    const lightPower = (this.ultra ? 13 : this.high ? 11 : 9) * p;
+    this.lightPool.flash(fx, fy, fz, color, lightPower, this.ultra ? 10 : 8, 0.09);
   }
 
   /** Spawns a weapon tracer volley (the MK-4 carbine shows three staggered beams). */
@@ -1264,6 +1541,33 @@ export class FxSystem {
     }
   }
 
+  /** Thruster ground dust kickup for boosting ground vehicles. (dx, dz) points backward. */
+  groundDust(x: number, y: number, z: number, dx: number, dz: number): void {
+    const jitter = (Math.random() - 0.5) * 0.5;
+    const count = this.ultra ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      this.smokePool.spawn({
+        x: x + jitter + (Math.random() - 0.5) * 0.4,
+        y: Math.max(0.08, y),
+        z: z + jitter + (Math.random() - 0.5) * 0.4,
+        vx: dx * (1.6 + Math.random() * 1.4) + (Math.random() - 0.5) * 1.4,
+        vy: 0.3 + Math.random() * 0.5,
+        vz: dz * (1.6 + Math.random() * 1.4) + (Math.random() - 0.5) * 1.4,
+        life: 0.55 + Math.random() * 0.4,
+        size: 0.26,
+        sizeEnd: 1.0 + Math.random() * 0.3,
+        color: Math.random() > 0.5 ? '#9b8b78' : '#b3a28c',
+        brightness: 0.8,
+        alpha: 0.22,
+        gravity: -0.25,
+        drag: 2.2,
+        rotVel: (Math.random() - 0.5) * 1.0,
+        fadeIn: 0.12,
+        fadePow: 1.6,
+      });
+    }
+  }
+
   /** Short turbo exhaust jet for one Skybike nozzle. (dx, dz) points behind the bike. */
   boostJet(x: number, y: number, z: number, dx: number, dz: number): void {
     const jitter = (): number => (Math.random() - 0.5) * 0.07;
@@ -1309,6 +1613,9 @@ export class FxSystem {
   }
 
   explosion(x: number, y: number, z: number, radius: number, color = '#ffb45e'): void {
+    // Large blasts (Skybike M.O.A.B. scale) add staged shockwaves, thermal flash and a mushroom cloud.
+    const moab = radius >= 6;
+    this.onBlast?.(Math.min(1, 0.28 + radius / 7), x, y, z);
     while (this.explosions.length >= 5) {
       const old = this.explosions.shift()!;
       this.disposeExplosion(old);
@@ -1473,6 +1780,72 @@ export class FxSystem {
     }
     const lightNear = camDist < radius * 3 ? Math.max(0.25, camDist / (radius * 3)) : 1;
     this.lightPool.flash(x, y + 0.4, z, color, Math.min(38, 26 + radius * 5) * lightNear, radius * 5.5, 0.36);
+
+    if (moab) {
+      // Stage 1: white-hot thermal flash right at the centre.
+      this.firePool.spawn({
+        x, y: y + 0.3, z, life: 0.22, size: radius * 1.3, sizeEnd: radius * 3.4,
+        color: '#fff6dd', brightness: 3.8, alpha: 0.95, fadePow: 1.8,
+      });
+      // Stage 2: multi-ring ground shockwaves with staggered radii and lifetimes.
+      const gy = { x, y: Math.max(y, 0.9), z };
+      this.shockwave(gy, color, radius * 1.35, 0.55);
+      this.shockwave(gy, '#ffe1b0', radius * 1.95, 0.85);
+      this.shockwave(gy, color, radius * 2.55, 1.2);
+      // Stage 3: rising mushroom stem.
+      for (let i = 0; i < 12; i++) {
+        const t = i / 12;
+        this.smokePool.spawn({
+          x: x + (Math.random() - 0.5) * radius * 0.3,
+          y: y + 0.2 + t * radius * 2.2,
+          z: z + (Math.random() - 0.5) * radius * 0.3,
+          vx: (Math.random() - 0.5) * 0.7,
+          vy: radius * (0.35 + Math.random() * 0.25),
+          vz: (Math.random() - 0.5) * 0.7,
+          life: 2.2 + Math.random() * 1.4,
+          size: radius * (0.28 + t * 0.16),
+          sizeEnd: radius * (0.7 + t * 0.35),
+          color: Math.random() > 0.4 ? '#3b342d' : '#57493c',
+          brightness: 0.95, alpha: 0.6, gravity: -0.35, drag: 1.15,
+          rotVel: (Math.random() - 0.5) * 0.5, fadeIn: 0.1, fadePow: 1.6,
+        });
+      }
+      // Stage 4: rolling cap spreading outward above the stem.
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + Math.random() * 0.3;
+        const rr = radius * (0.7 + Math.random() * 1.3);
+        this.smokePool.spawn({
+          x: x + Math.cos(a) * radius * 0.35,
+          y: y + radius * (1.5 + Math.random() * 0.45),
+          z: z + Math.sin(a) * radius * 0.35,
+          vx: Math.cos(a) * rr * 0.55,
+          vy: 0.5 + Math.random() * 0.5,
+          vz: Math.sin(a) * rr * 0.55,
+          life: 2.4 + Math.random() * 1.5,
+          size: radius * (0.38 + Math.random() * 0.18),
+          sizeEnd: radius * (0.95 + Math.random() * 0.5),
+          color: Math.random() > 0.5 ? '#2e2924' : '#463d34',
+          brightness: 1.0, alpha: 0.56, gravity: -0.18, drag: 1.7,
+          rotVel: (Math.random() - 0.5) * 0.6, fadeIn: 0.12, fadePow: 1.7,
+        });
+      }
+      // Glowing embers riding the top of the cloud.
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const rr = radius * (0.4 + Math.random() * 0.9);
+        this.firePool.spawn({
+          x: x + Math.cos(a) * radius * 0.3,
+          y: y + radius * (1.3 + Math.random() * 0.5),
+          z: z + Math.sin(a) * radius * 0.3,
+          vx: Math.cos(a) * rr * 0.35, vy: 0.8 + Math.random() * 0.8, vz: Math.sin(a) * rr * 0.35,
+          life: 0.65 + Math.random() * 0.5,
+          size: radius * 0.24, sizeEnd: radius * 0.06,
+          color: i % 2 === 0 ? '#ffbe6a' : '#ff7a2e', brightness: 2.4, alpha: 0.8,
+          gravity: -0.5, drag: 1.8, fadePow: 1.5,
+        });
+      }
+      this.lightPool.flash(x, y + 0.8, z, '#ffd9a0', Math.min(48, 34 + radius * 5) * lightNear, radius * 7, 0.7);
+    }
   }
 
   private disposeExplosion(e: Explosion): void {
@@ -1692,6 +2065,21 @@ export class FxSystem {
     this.firePool.update(step);
     this.sparkPool.update(step);
     this.lightPool.update();
+    // Animated afterburner heat-shimmer cones fade in while boosting and out after.
+    for (const c of this.boostCones.values()) {
+      const k = 1 - Math.exp(-(c.target > c.level ? 16 : 9) * step);
+      c.level += (c.target - c.level) * k;
+      const on = c.level > 0.01;
+      c.mesh.visible = on;
+      if (!on) continue;
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 28 + c.phase);
+      const u = c.mat.uniforms as Record<string, THREE.IUniform>;
+      if (u.uTime) u.uTime.value = this.time + c.phase;
+      if (u.uIntensity) u.uIntensity.value = c.level;
+      const w = c.baseW * (0.9 + 0.1 * pulse + 0.08 * c.level);
+      c.mesh.scale.set(w, w, c.baseL * (0.78 + 0.28 * c.level + 0.06 * pulse));
+      c.mesh.rotation.z = Math.sin(this.time * 21 + c.phase) * 0.045;
+    }
     const nowPerf = performance.now();
     const nowMs = this.serverNow();
 
@@ -1943,6 +2331,33 @@ export class FxSystem {
           const pulse = 1 + 0.16 * Math.sin(this.time * 22 + v.spin);
           v.sprite.scale.setScalar(0.95 * pulse);
         }
+        // Crackling electrical arcs orbit the plasma grenade.
+        v.smokeTimer -= step;
+        if (v.smokeTimer <= 0) {
+          v.smokeTimer = 0.065;
+          const arcs = this.ultra ? 3 : 2;
+          for (let k = 0; k < arcs; k++) {
+            const a = Math.random() * Math.PI * 2;
+            const b = Math.random() * Math.PI - Math.PI * 0.5;
+            const rad = 0.06 + Math.random() * 0.09;
+            this.sparkPool.spawn({
+              x: v.smooth.x + Math.cos(a) * rad,
+              y: v.smooth.y + Math.sin(b) * rad,
+              z: v.smooth.z + Math.sin(a) * rad,
+              vx: Math.cos(a + 1.3) * 2.4,
+              vy: Math.sin(b + 0.8) * 1.9,
+              vz: Math.sin(a + 1.3) * 2.4,
+              life: 0.09 + Math.random() * 0.08,
+              size: 0.05 + Math.random() * 0.03,
+              sizeEnd: 0.012,
+              color: Math.random() > 0.45 ? '#7ff0ff' : '#dcfbff',
+              brightness: 3.3,
+              gravity: 2.0,
+              drag: 2.9,
+              fadePow: 1.15,
+            });
+          }
+        }
         v.fireTimer -= step;
         if (v.fireTimer <= 0) {
           v.fireTimer = 0.04;
@@ -2008,6 +2423,11 @@ export class FxSystem {
     this.firePool.clear();
     this.sparkPool.clear();
     this.lightPool.reset();
+    for (const c of this.boostCones.values()) {
+      c.target = 0;
+      c.level = 0;
+      c.mesh.visible = false;
+    }
   }
 
   dispose(): void {
@@ -2030,6 +2450,13 @@ export class FxSystem {
     this.firePool.dispose();
     this.sparkPool.dispose();
     this.lightPool.dispose();
+    for (const c of this.boostCones.values()) {
+      c.mesh.removeFromParent();
+      c.mat.dispose();
+    }
+    this.boostCones.clear();
+    this.boostConeGeo?.dispose();
+    this.boostConeGeo = null;
     this.tex.dispose();
     this.root.removeFromParent();
     this.root.clear();

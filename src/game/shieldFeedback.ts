@@ -13,6 +13,8 @@ export class ShieldFeedback {
   private readonly rim: HTMLDivElement;
   private readonly breakRim: HTMLDivElement;
   private readonly recharge: HTMLDivElement;
+  private readonly visor: HTMLDivElement;
+  private readonly dir: HTMLDivElement;
   private readonly shards: HTMLDivElement[] = [];
   private readonly shardFrames: Keyframe[][] = [];
   private readonly rimFrames: Keyframe[];
@@ -32,6 +34,9 @@ export class ShieldFeedback {
   private prevShield = -1;
   private wasAlive = true;
   private lastRechargeOpacity = -1;
+  private lastVisorOpacity = -1;
+  private lastDirOpacity = -1;
+  private dirDuration = 0.55;
   private disposed = false;
   private fallbackDecay = 0;
   private animations: Animation[] = [];
@@ -51,6 +56,9 @@ export class ShieldFeedback {
 .bu-sfx-break::after { content:''; position:absolute; inset:5%; border:2px solid rgba(220,250,255,.8); border-radius:50%; box-shadow:0 0 34px 8px rgba(120,235,255,.55), inset 0 0 26px 4px rgba(150,240,255,.45); }
 .bu-sfx-recharge { position:absolute; inset:0; opacity:0; box-shadow:inset 0 0 60px 10px rgba(110,230,255,.36); mix-blend-mode:screen; will-change:opacity; }
 .bu-sfx-shard { position:absolute; left:50%; top:50%; width:18px; height:26px; margin:0; opacity:0; color:#c9f8ff; background:linear-gradient(160deg, #ffffff 0%, #8deeff 42%, rgba(80,210,255,.25) 100%); clip-path:polygon(50% 0, 100% 24%, 84% 88%, 50% 100%, 12% 82%, 0 22%); box-shadow:0 0 14px rgba(130,240,255,.85); will-change:transform, opacity; mix-blend-mode:screen; }
+.bu-sfx-visor { position:absolute; inset:0; opacity:0; pointer-events:none; mix-blend-mode:screen; background:linear-gradient(180deg, rgba(120,235,255,.20) 0%, transparent 15%, transparent 85%, rgba(120,235,255,.18) 100%), repeating-linear-gradient(115deg, rgba(180,245,255,0) 0px, rgba(180,245,255,0) 38px, rgba(170,242,255,.12) 40px, rgba(180,245,255,0) 44px); background-size:100% 100%, 320% 100%; animation:bu-visor-sweep 3.4s linear infinite; will-change:opacity; }
+@keyframes bu-visor-sweep { 0% { background-position:0 0, 0% 0; } 50% { background-position:0 0, 60% 0; } 100% { background-position:0 0, 120% 0; } }
+.bu-sfx-dir { position:absolute; inset:0; opacity:0; pointer-events:none; mix-blend-mode:screen; background:conic-gradient(from -28deg at 50% 50%, transparent 0deg, rgba(140,240,255,.58) 28deg, transparent 56deg); -webkit-mask-image:radial-gradient(ellipse at center, transparent 56%, #000 84%); mask-image:radial-gradient(ellipse at center, transparent 56%, #000 84%); will-change:opacity, transform; }
 `;
 
     this.root = document.createElement('div');
@@ -66,7 +74,11 @@ export class ShieldFeedback {
     this.recharge.className = 'bu-sfx-recharge';
     this.breakRim = document.createElement('div');
     this.breakRim.className = 'bu-sfx-break';
-    this.root.append(this.hex, this.rim, this.recharge, this.breakRim);
+    this.visor = document.createElement('div');
+    this.visor.className = 'bu-sfx-visor';
+    this.dir = document.createElement('div');
+    this.dir.className = 'bu-sfx-dir';
+    this.root.append(this.visor, this.hex, this.rim, this.recharge, this.breakRim, this.dir);
 
     for (let i = 0; i < this.shardCount; i++) {
       const s = document.createElement('div');
@@ -118,11 +130,15 @@ export class ShieldFeedback {
    * Trigger shield-hit feedback. Safe to call at any time, including before the
    * first update tick. `shieldRatio` is 0..1 after this hit.
    */
-  onHit(amount: number, shieldBroken: boolean, shieldRatio: number): void {
+  onHit(amount: number, shieldBroken: boolean, shieldRatio: number, hitAngle = 0): void {
     if (this.disposed) return;
     const fb = TUNING_CONFIG.shieldFeedback;
     this.hitDuration = Math.max(0.05, fb.hitFlareDuration);
     this.breakDuration = Math.max(0.05, fb.breakPopDuration);
+    this.dirDuration = Math.max(0.2, fb.hitFlareDuration * 1.2);
+    if (Number.isFinite(hitAngle)) {
+      this.dir.style.transform = `rotate(${(hitAngle * 180 / Math.PI).toFixed(1)}deg)`;
+    }
     const dmg = Number.isFinite(amount) && amount > 0 ? amount : 10;
     this.hitAge = 0;
     this.hitStrength = Math.max(0.35, Math.min(1.25, 0.4 + dmg / 38));
@@ -184,6 +200,7 @@ export class ShieldFeedback {
       this.prevShield = -1;
       this.wasAlive = false;
       this.writeRechargeOpacity(0);
+      this.writeVisorOpacity(0, 0);
       if (this.fallbackDecay > 0) {
         this.fallbackDecay = Math.max(0, this.fallbackDecay - step * 3.2);
         this.rim.style.opacity = '0';
@@ -231,7 +248,25 @@ export class ShieldFeedback {
       ? Math.min(0.9, fb.rechargeGlow * 1.9 + ratio * 0.38) * this.rechargeGlow * pulse * this.rechargeFade
       : Math.min(0.55, fb.rechargeGlow * 1.3) * this.rechargeGlow * pulse * this.rechargeFade;
     this.writeRechargeOpacity(Math.max(0, target));
+
+    // Peripheral visor shimmer: recharge sweep, directional hit arc, break pulse.
+    const breakGlow = this.breakAge < this.breakDuration ? 1 - this.breakAge / this.breakDuration : 0;
+    const dirGlow = this.hitAge < this.dirDuration ? 1 - this.hitAge / this.dirDuration : 0;
+    const visorTarget = Math.min(0.88, this.rechargeGlow * 0.58 + breakGlow * 0.72 + dirGlow * dirGlow * 0.32);
+    const dirTarget = dirGlow > 0 ? Math.min(0.95, dirGlow * dirGlow * 0.92 * this.hitStrength) : 0;
+    this.writeVisorOpacity(visorTarget, dirTarget);
     this.prevShield = sh;
+  }
+
+  private writeVisorOpacity(visor: number, dir: number): void {
+    if (Math.abs(visor - this.lastVisorOpacity) > 0.008) {
+      this.lastVisorOpacity = visor;
+      this.visor.style.opacity = visor <= 0 ? '0' : visor.toFixed(3);
+    }
+    if (Math.abs(dir - this.lastDirOpacity) > 0.008) {
+      this.lastDirOpacity = dir;
+      this.dir.style.opacity = dir <= 0 ? '0' : dir.toFixed(3);
+    }
   }
 
   dispose(): void {

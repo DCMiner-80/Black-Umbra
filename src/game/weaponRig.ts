@@ -112,6 +112,7 @@ export class WeaponRig {
   private bloom = 0;
   private shotParity = 1;
   private kickAge = 0;
+  private breathPhase = 0;
   private weapon: WeaponId = 'pulse';
   private disposed = false;
 
@@ -303,6 +304,14 @@ export class WeaponRig {
     this.ads.update(step);
     const ads = clampNum(this.ads.value, 0, 1);
 
+    // Subtle breathing: slow figure-eight drift, mostly damped while aiming.
+    if (input.alive && !input.inVehicle && !input.ended) {
+      this.breathPhase = (this.breathPhase + step * (input.sprinting ? 2.4 : 1.3)) % (Math.PI * 200);
+    }
+    const breathDamp = input.alive && !input.inVehicle ? (1 - ads * 0.74) : 0;
+    const breathX = Math.sin(this.breathPhase) * 0.0016 * breathDamp;
+    const breathY = Math.sin(this.breathPhase * 0.5 + 0.7) * 0.0014 * breathDamp;
+
     // Sprint carry pose: spring in while tactical sprint is active, snap out
     // smoothly when firing/aiming stops it. No allocations in this hot path.
     const sprintTarget = input.sprinting && input.alive && !input.inVehicle && !input.zoomed ? 1 : 0;
@@ -364,14 +373,16 @@ export class WeaponRig {
     out.x = r.baseX + (adsX - r.baseX) * ads
       + swayXv * swayScale
       + this.bobX.value * bobScale
-      + sprint * 0.028;
+      + sprint * 0.028
+      + breathX;
     out.y = r.baseY + (adsY - r.baseY) * ads
       - reload * 0.2
       - Math.abs(swayYv) * swayScale
       + this.bobY.value * bobScale
       + landDip * 0.6
       + this.jumpTilt.value * 0.8
-      - sprint * 0.09;
+      - sprint * 0.09
+      + breathY;
     out.z = r.baseZ + (adsZ - r.baseZ) * ads
       + Math.max(0, zKick)
       + landDip * 0.2

@@ -240,6 +240,10 @@ export class BallisticSystem {
   readonly maxShells: number;
   readonly maxDecals: number;
   readonly maxSparks = MAX_SPARKS;
+  /** Optional engine hook for material-aware world impact VFX. */
+  onImpact: ((x: number, y: number, z: number, hitPlayer: boolean, weapon: string) => void) | null = null;
+  /** Optional engine hook for brass casing floor bounce sounds. */
+  onShellBounce: ((x: number, y: number, z: number) => void) | null = null;
 
   private readonly tracers: TracerSlot[] = [];
   private readonly shells: ShellSlot[] = [];
@@ -609,6 +613,34 @@ export class BallisticSystem {
     slot.mesh.visible = true;
   }
 
+  /** Tiny brass-on-floor sparks when a casing hits the deck. */
+  private spawnShellBounceSparks(x: number, y: number, z: number, vx: number, vz: number): void {
+    for (let i = 0; i < 2; i++) {
+      const sp = this.acquireSpark();
+      if (!sp) return;
+      const a = Math.random() * Math.PI * 2;
+      const spd = 0.75 + Math.random() * 0.7;
+      sp.active = true;
+      sp.age = 0;
+      sp.life = 0.14 + Math.random() * 0.12;
+      sp.x = x;
+      sp.y = y + 0.01;
+      sp.z = z;
+      sp.vx = Math.cos(a) * spd + vx * 0.25;
+      sp.vy = 0.7 + Math.random() * 0.6;
+      sp.vz = Math.sin(a) * spd + vz * 0.25;
+      sp.gravity = 6.5;
+      sp.size = 0.009 + Math.random() * 0.006;
+      sp.drag = 2.4;
+      sp.mat.color.set(i === 0 ? '#ffe2a3' : '#ffbd62');
+      sp.mat.opacity = 1;
+      sp.mesh.scale.set(sp.size, sp.size, sp.size * 2.6);
+      sp.mesh.position.set(sp.x, sp.y, sp.z);
+      sp.mesh.rotation.set(a, 0.4, a * 0.5);
+      sp.mesh.visible = true;
+    }
+  }
+
   private spawnImpact(slot: TracerSlot): void {
     const profile = getImpactProfile(slot.impactWeapon, slot.impactTargetPlayer);
     _tmp.set(slot.impactX - slot.dirX * 0.025, slot.impactY - slot.dirY * 0.025, slot.impactZ - slot.dirZ * 0.025);
@@ -641,6 +673,7 @@ export class BallisticSystem {
       s.mesh.visible = true;
     }
 
+    this.onImpact?.(_tmp.x, _tmp.y, _tmp.z, slot.impactTargetPlayer, slot.impactWeapon);
     if (!profile.decal) return;
     const d = this.acquireDecal();
     const rig = TUNING_CONFIG.weaponRig;
@@ -736,6 +769,10 @@ export class BallisticSystem {
       if (s.y < 0.025) {
         s.y = 0.025;
         if (s.vy < -0.4 && s.bounces < 2) {
+          if (s.bounces === 0) {
+            this.spawnShellBounceSparks(s.x, s.y, s.z, s.vx, s.vz);
+            this.onShellBounce?.(s.x, s.y, s.z);
+          }
           s.vy = -s.vy * 0.32;
           s.vx *= 0.62;
           s.vz *= 0.62;

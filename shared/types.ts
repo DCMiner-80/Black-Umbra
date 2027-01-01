@@ -12,7 +12,7 @@ export type GrenadeId = 'frag' | 'plasma';
 export type BotDifficulty = 'recruit' | 'normal' | 'heroic' | 'legendary';
 export type MapTheme = 'canyon' | 'citadel' | 'frost' | 'forge';
 export type VehicleKind = 'raider' | 'skybike' | 'goliath' | 'prowler';
-export type Quality = 'low' | 'medium' | 'high';
+export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 
 export interface PlayerProfile {
   name: string;
@@ -29,6 +29,12 @@ export interface GameSettings {
   voiceVolume: number;
   invertY: boolean;
   quality: Quality;
+  /** Ultra only: internal pixel ratio scale (1.0 device native, 1.25 or 1.5 supersampled). */
+  ultraResolutionScale: number;
+  /** Ultra only: directional shadow map size in pixels (2048 or 4096). */
+  ultraShadowResolution: number;
+  /** Ultra only: volumetric light shafts, dust motes and ground fog layers. */
+  ultraVolumetrics: boolean;
   showFps: boolean;
   crosshairColor: string;
   subtitles: boolean;
@@ -50,6 +56,9 @@ export const DEFAULT_SETTINGS: GameSettings = {
   voiceVolume: 1,
   invertY: false,
   quality: 'high',
+  ultraResolutionScale: 1,
+  ultraShadowResolution: 4096,
+  ultraVolumetrics: true,
   showFps: true,
   crosshairColor: '#7df9ff',
   subtitles: true,
