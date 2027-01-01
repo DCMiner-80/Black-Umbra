@@ -1,6 +1,6 @@
 # Publishes the latest built game and server files from this project into the
 # stable public folder, restarts the stable tunnel stack, and checks that the
-# public link serves the new game file with the new maps.
+# public link serves the new game file with all 8 arenas and required vehicles.
 # Usage: npm run tunnel:publish
 param(
   [string]$Target = (Join-Path $env:USERPROFILE 'Black-Umbra-Public')
@@ -8,6 +8,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $url = 'https://black-umbra.dcminer80.dpdns.org'
+$requiredArenas = @(
+  @{ Id = 'umbra_basin'; Name = 'Umbra Basin' },
+  @{ Id = 'citadel_nine'; Name = 'Citadel Nine' },
+  @{ Id = 'frostline'; Name = 'Frostline' },
+  @{ Id = 'umbra_depths'; Name = 'Umbra Depths' },
+  @{ Id = 'kestrel_airfield'; Name = 'Kestrel Airbase' },
+  @{ Id = 'iron_harbor'; Name = 'Ironclad Dockyard' },
+  @{ Id = 'cinder_reach'; Name = 'Cinder Reach' },
+  @{ Id = 'harbor_zero'; Name = 'Harbor Zero' }
+)
+$requiredVehicleKinds = @('goliath', 'prowler', 'tank', 'gunship')
 
 function Fail {
   param([string]$Message)
@@ -45,9 +56,10 @@ foreach ($name in @('dist', 'server', 'shared')) {
   if (-not (Test-Path (Join-Path $rootFull $name))) { Fail "Missing project folder: $name" }
 }
 
-# Preflight: refuse to publish from an old checkout that lacks the new maps
-# and vehicles. This runs BEFORE the build and BEFORE the stable server is
-# stopped, so an old folder cannot replace a newer build.
+# Preflight: refuse to publish from an old checkout that lacks any of the 8
+# arenas or the tank and gunship vehicle kinds (plus Goliath and Prowler).
+# This runs BEFORE the build and BEFORE the stable server is stopped, so an
+# old folder cannot replace a newer build.
 $mapsSourcePath = Join-Path $rootFull 'shared\builtinMaps.ts'
 $typesSourcePath = Join-Path $rootFull 'shared\types.ts'
 $weaponsSourcePath = Join-Path $rootFull 'shared\weapons.ts'
@@ -56,15 +68,29 @@ foreach ($probe in @($mapsSourcePath, $typesSourcePath, $weaponsSourcePath)) {
     Fail ("Missing project source file: " + $probe + ". Run npm run tunnel:publish from the full game project folder. The stable server was not changed.")
   }
 }
-$mapsSource = Get-Content $mapsSourcePath -Raw
-$typesSource = Get-Content $typesSourcePath -Raw
-$weaponsSource = Get-Content $weaponsSourcePath -Raw
-$hasNewMaps = ($mapsSource -match 'cinder_reach') -and ($mapsSource -match 'harbor_zero')
-$hasNewVehicles = ($typesSource -match 'goliath') -and ($typesSource -match 'prowler') -and ($weaponsSource -match 'goliath') -and ($weaponsSource -match 'prowler')
-if (-not $hasNewMaps -or -not $hasNewVehicles) {
-  Fail 'This project folder is an OLD build: shared\builtinMaps.ts has no Cinder Reach or Harbor Zero and shared\types.ts / shared\weapons.ts have no Goliath or Prowler vehicles. Update to the latest main build first. In the project folder run: git fetch origin; git switch main; git pull; then run npm run tunnel:publish again. The stable server was not changed.'
+[string]$mapsSource = Get-Content $mapsSourcePath -Raw
+[string]$typesSource = Get-Content $typesSourcePath -Raw
+[string]$weaponsSource = Get-Content $weaponsSourcePath -Raw
+$missingArenas = @()
+foreach ($arena in $requiredArenas) {
+  if (-not $mapsSource.Contains("id: '" + $arena.Id + "'")) {
+    $missingArenas += ($arena.Name + ' (' + $arena.Id + ')')
+  }
 }
-Write-Host 'Project source check passed: new maps and vehicles are present.'
+$missingVehicles = @()
+foreach ($kind in $requiredVehicleKinds) {
+  if (-not ($typesSource.Contains("'" + $kind + "'") -and $weaponsSource.Contains("kind: '" + $kind + "'"))) {
+    $missingVehicles += $kind
+  }
+}
+if ($missingArenas.Count -gt 0 -or $missingVehicles.Count -gt 0) {
+  $missingParts = @()
+  if ($missingArenas.Count -gt 0) { $missingParts += ('arenas: ' + ($missingArenas -join ', ')) }
+  if ($missingVehicles.Count -gt 0) { $missingParts += ('vehicles: ' + ($missingVehicles -join ', ')) }
+  $arenaList = ($requiredArenas | ForEach-Object { $_.Name + ' (' + $_.Id + ')' }) -join ', '
+  Fail ('This project folder is an OLD build. Missing ' + ($missingParts -join '; ') + '. Required arenas in shared\builtinMaps.ts: ' + $arenaList + '. Required vehicle kinds in shared\types.ts and shared\weapons.ts: ' + ($requiredVehicleKinds -join ', ') + '. Update to the latest main build first. In the project folder run: git fetch origin; git switch main; git pull; then run npm run tunnel:publish again. The stable server was not changed.')
+}
+Write-Host 'Project source check passed: all 8 arenas (including Kestrel Airbase and Ironclad Dockyard) and the tank and gunship vehicles are present.'
 
 Write-Host 'Checking the game build...'
 & node (Join-Path $PSScriptRoot 'ensure-build.mjs')
@@ -142,14 +168,16 @@ if ($LASTEXITCODE -ne 0) {
 
 # Check the public link. Retry briefly while Cloudflare routes the new tunnel
 # connection. The public page must point at the NEW asset hash, and that file
-# must contain the new map ids.
+# must contain all 8 arena ids and the tank and gunship vehicle ids.
 $healthOk = $false
 $homeOk = $false
 $homeAsset = ''
 $homeAssetOk = $false
 $assetOk = $false
-$mapsInAssetOk = $false
-for ($i = 0; $i -lt 25; $i++) {
+$assetContentOk = $false
+$missingAssetContent = @()
+$allOk = $false
+for ($i = 0; $i -lt 25 -and -not $allOk; $i++) {
   $stamp = (Get-Date).Ticks.ToString()
   if (-not $healthOk) {
     try {
@@ -168,24 +196,37 @@ for ($i = 0; $i -lt 25; $i++) {
       $homeAssetOk = $false
     }
   }
-  if (-not $assetOk -or -not $mapsInAssetOk) {
+  if (-not $assetOk -or -not $assetContentOk) {
     try {
       $r = Invoke-WebRequest -UseBasicParsing -Uri ($url + $newAssetPath + '?t=' + $stamp) -TimeoutSec 15 -ErrorAction Stop
       $assetOk = ($r.StatusCode -eq 200 -and (Get-BodyLength $r) -gt 1000)
-      $mapsInAssetOk = ($r.Content -match 'cinder_reach') -and ($r.Content -match 'harbor_zero')
+      $missingAssetContent = @()
+      foreach ($arena in $requiredArenas) {
+        if ($r.Content.IndexOf($arena.Id, [System.StringComparison]::Ordinal) -lt 0) {
+          $missingAssetContent += ($arena.Name + ' (' + $arena.Id + ')')
+        }
+      }
+      foreach ($kind in $requiredVehicleKinds) {
+        $kindPattern = 'kind\s*:\s*["'']' + $kind + '["'']'
+        if ($r.Content -notmatch $kindPattern) {
+          $missingAssetContent += $kind
+        }
+      }
+      $assetContentOk = ($r.StatusCode -eq 200 -and $missingAssetContent.Count -eq 0)
     } catch {
       $assetOk = $false
-      $mapsInAssetOk = $false
+      $assetContentOk = $false
+      $missingAssetContent = @('game file download failed')
     }
   }
-  if ($healthOk -and $homeOk -and $homeAssetOk -and $assetOk -and $mapsInAssetOk) { break }
-  Start-Sleep -Seconds 1
+  $allOk = ($healthOk -and $homeOk -and $homeAssetOk -and $assetOk -and $assetContentOk)
+  if (-not $allOk) { Start-Sleep -Seconds 1 }
 }
 
-if ($healthOk -and $homeOk -and $homeAssetOk -and $assetOk -and $mapsInAssetOk) {
+if ($allOk) {
   Write-Host ("Published the latest game and server files to " + $Target)
   Write-Host ("Game file change: " + $oldAssetPath + " -> " + $newAssetPath)
-  Write-Host ("Public link is ready: " + $url + "/ (serves " + $newAssetPath + " with cinder_reach and harbor_zero)")
+  Write-Host ("Public link is ready: " + $url + "/ (serves " + $newAssetPath + " with all 8 arenas, including Kestrel Airbase and Ironclad Dockyard, plus the tank and gunship vehicles)")
   exit 0
 }
 
@@ -198,5 +239,5 @@ if ($homeOk -and -not $homeAssetOk) {
   $missing += ("public home page still serves " + $servedLabel + " instead of " + $newAssetPath)
 }
 if (-not $assetOk) { $missing += ("built game file " + $newAssetPath) }
-if ($assetOk -and -not $mapsInAssetOk) { $missing += ("new map ids cinder_reach and harbor_zero inside " + $newAssetPath) }
+if ($assetOk -and -not $assetContentOk) { $missing += ("required arena or vehicle ids missing inside " + $newAssetPath + ": " + ($missingAssetContent -join ', ')) }
 Fail ("Files were copied and the stack started, but the public link check failed for: " + ($missing -join ', ') + ". Old file: " + $oldAssetPath + ". New file: " + $newAssetPath + ". Reload the public link with Ctrl+F5, or wait a minute for Cloudflare. See logs in " + $Target + "\.tools (watch.log and tunnel.log).")

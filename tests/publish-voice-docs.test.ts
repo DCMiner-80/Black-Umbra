@@ -4,21 +4,42 @@ import { describe, expect, it } from 'vitest';
 
 const root = process.cwd();
 const publishScript = readFileSync(`${root}/scripts/tunnel-publish.ps1`, 'utf8');
+const builtinMaps = readFileSync(`${root}/shared/builtinMaps.ts`, 'utf8');
 const readme = readFileSync(`${root}/README.md`, 'utf8');
 const modals = readFileSync(`${root}/src/app/Modals.tsx`, 'utf8');
 
+const allArenas = [
+  ['umbra_basin', 'Umbra Basin'],
+  ['citadel_nine', 'Citadel Nine'],
+  ['frostline', 'Frostline'],
+  ['umbra_depths', 'Umbra Depths'],
+  ['kestrel_airfield', 'Kestrel Airbase'],
+  ['iron_harbor', 'Ironclad Dockyard'],
+  ['cinder_reach', 'Cinder Reach'],
+  ['harbor_zero', 'Harbor Zero'],
+] as const;
+
 describe('tunnel-publish.ps1 preflight', () => {
-  it('checks for the new maps and vehicles before building or stopping the stable server', () => {
+  it('checks for all 8 arenas and the tank and gunship vehicles before building or stopping the stable server', () => {
     expect(publishScript).toContain("shared\\builtinMaps.ts");
     expect(publishScript).toContain("shared\\types.ts");
     expect(publishScript).toContain("shared\\weapons.ts");
-    expect(publishScript).toContain("$mapsSource -match 'cinder_reach'");
-    expect(publishScript).toContain("$mapsSource -match 'harbor_zero'");
-    expect(publishScript).toContain("$typesSource -match 'goliath'");
-    expect(publishScript).toContain("$typesSource -match 'prowler'");
-    expect(publishScript).toContain("$weaponsSource -match 'goliath'");
-    expect(publishScript).toContain("$weaponsSource -match 'prowler'");
+    expect(publishScript).toContain('$requiredArenas = @(');
+    for (const [id, name] of allArenas) {
+      expect(publishScript).toContain(`@{ Id = '${id}'; Name = '${name}' }`);
+    }
+    const builtinIds = [...builtinMaps.matchAll(/^  id: '([^']+)'/gm)].map((m) => m[1]);
+    expect(builtinIds).toHaveLength(8);
+    expect(new Set(builtinIds)).toEqual(new Set(allArenas.map(([id]) => id)));
+    expect(publishScript).toContain("$requiredVehicleKinds = @('goliath', 'prowler', 'tank', 'gunship')");
+    expect(publishScript).toContain('[string]$mapsSource = Get-Content $mapsSourcePath -Raw');
+    expect(publishScript).toContain(`if (-not $mapsSource.Contains("id: '" + $arena.Id + "'")) {`);
+    expect(publishScript).toContain(`if (-not ($typesSource.Contains("'" + $kind + "'") -and $weaponsSource.Contains("kind: '" + $kind + "'"))) {`);
+    expect(publishScript).toContain('$arenaList = ($requiredArenas | ForEach-Object');
     expect(publishScript).toContain('OLD build');
+    expect(publishScript).toContain('Kestrel Airbase');
+    expect(publishScript).toContain('Ironclad Dockyard');
+    expect(publishScript).toContain('tank and gunship');
     expect(publishScript).toContain('git switch main');
     expect(publishScript).not.toContain('freebuff/halo-3-hybrid-shooter-orchestration-plan');
     expect(publishScript).toContain('The stable server was not changed.');
@@ -32,7 +53,7 @@ describe('tunnel-publish.ps1 preflight', () => {
 
     // Preflight failure must exit through Fail (non-zero) before the stop script runs.
     const preflightBlock = publishScript.slice(0, buildAt);
-    expect(preflightBlock).toMatch(/if \(-not \$hasNewMaps -or -not \$hasNewVehicles\) \{\s*Fail /);
+    expect(preflightBlock).toMatch(/if \(\$missingArenas\.Count -gt 0 -or \$missingVehicles\.Count -gt 0\) \{\s*\$missingParts = @\(\)/);
     expect(preflightBlock).not.toContain('& powershell.exe');
   });
 
@@ -49,12 +70,19 @@ describe('tunnel-publish.ps1 preflight', () => {
     );
   });
 
-  it('verifies the public home page points at the new asset and the asset has both new map ids', () => {
+  it('verifies the public home page points at the new asset and the asset has all 8 arenas and the tank and gunship vehicles', () => {
     expect(publishScript).toContain('$homeAsset = Get-AssetPathFromHtml $r.Content');
     expect(publishScript).toContain('$homeAssetOk = ($homeAsset -eq $newAssetPath)');
-    expect(publishScript).toContain("$mapsInAssetOk = ($r.Content -match 'cinder_reach') -and ($r.Content -match 'harbor_zero')");
+    expect(publishScript).toContain('foreach ($arena in $requiredArenas) {');
+    expect(publishScript).toContain('foreach ($kind in $requiredVehicleKinds) {');
+    expect(publishScript).toContain('$r.Content.IndexOf($arena.Id, [System.StringComparison]::Ordinal) -lt 0');
+    expect(publishScript).toContain("$kindPattern = 'kind");
+    expect(publishScript).toContain('$r.Content -notmatch $kindPattern');
+    expect(publishScript).toContain('$assetContentOk = ($r.StatusCode -eq 200 -and $missingAssetContent.Count -eq 0)');
+    expect(publishScript).toContain('$allOk = ($healthOk -and $homeOk -and $homeAssetOk -and $assetOk -and $assetContentOk)');
     expect(publishScript).toContain("public home page still serves ");
-    expect(publishScript).toContain('new map ids cinder_reach and harbor_zero inside');
+    expect(publishScript).toContain('required arena or vehicle ids missing inside');
+    expect(publishScript).toContain('all 8 arenas, including Kestrel Airbase and Ironclad Dockyard, plus the tank and gunship vehicles');
     expect(publishScript).toContain('watch.log and tunnel.log');
     expect(publishScript).toContain("Get-AssetPathFromHtml $newHtml");
   });
@@ -76,12 +104,16 @@ describe('README publish and voice docs', () => {
     expect(publishSection).toContain('npm run tunnel:publish');
     expect(publishSection).toContain('Do not publish from an old branch or old checkout');
     expect(publishSection).toContain('Publish from `main`, the merged current build');
+    expect(publishSection).not.toContain('The publish script also refuses old folders');
     expect(publishSection).not.toContain('git switch freebuff/halo-3-hybrid-shooter-orchestration-plan');
     expect(publishSection).toContain('Before it stops anything');
     expect(publishSection).toContain('After the restart');
-    expect(publishSection).toContain('cinder_reach');
-    expect(publishSection).toContain('harbor_zero');
-    expect(publishSection).toContain('Goliath and Prowler');
+    for (const [id, name] of allArenas) {
+      expect(publishSection).toContain(id);
+      expect(publishSection).toContain(name);
+    }
+    expect(publishSection).toContain('Goliath, Prowler, tank and gunship');
+    expect(publishSection).toContain('all 8 arena ids');
     expect(publishSection).toContain('assets/index-<hash>.js');
     expect(publishSection).toContain('.tools\\watch.log');
     expect(publishSection).toContain('.tools\\tunnel.log');
