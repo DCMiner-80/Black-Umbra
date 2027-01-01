@@ -373,7 +373,9 @@ describe('Skybike altitude hold and missile presentation wiring', () => {
 
     hold(match, t, a, 1900, { crouch: true, yaw: v.yaw });
     expect(v.y, 'crouch must descend the Skybike').toBeLessThan(heldY - 2.5);
-    expect(v.y, 'Skybike must stay above hover height').toBeGreaterThan(0.5);
+    expect(v.y, 'holding crouch must bring the Skybike down to the ground').toBeGreaterThanOrEqual(-0.01);
+    expect(v.y, 'Skybike must land on the ground instead of stopping at hover height').toBeLessThanOrEqual(0.05);
+    expect(Math.abs(v.vy), 'landed Skybike vertical speed must be zero').toBeLessThan(0.2);
     expect(Number.isFinite(v.x) && Number.isFinite(v.z) && Number.isFinite(v.y)).toBe(true);
   });
 

@@ -1,0 +1,339 @@
+/* New operator briefing: a one-time 3-step guide over the Play tab. */
+
+.onboarding-guide {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: calc(var(--topbar-h, 72px) + 14px) 24px 64px;
+  /* The screen behind stays clickable. Only the card takes pointer events. */
+  pointer-events: none;
+  animation: onboarding-fade-in 0.22s ease both;
+}
+
+.onboarding-card {
+  pointer-events: auto;
+  width: min(420px, 100%);
+  max-height: calc(100vh - var(--topbar-h, 72px) - 92px);
+  overflow-y: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background:
+    radial-gradient(120% 80% at 0% 0%, rgba(var(--accent-rgb), 0.12), transparent 50%),
+    linear-gradient(170deg, rgba(16, 21, 24, 0.97) 0%, rgba(8, 12, 14, 0.98) 100%);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  outline: none;
+  animation: onboarding-card-in 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.onboarding-card > div {
+  position: relative;
+  padding: 18px 20px 18px;
+}
+
+.onboarding-card > div::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 20px;
+  right: 20px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(var(--accent-rgb), 0.8), transparent);
+}
+
+.onboarding-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboarding-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.onboarding-eyebrow {
+  color: var(--accent);
+  font-family: 'Orbitron', sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+}
+
+.onboarding-step-count {
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.onboarding-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.onboarding-close:hover,
+.onboarding-close:focus-visible {
+  color: var(--text);
+  border-color: rgba(var(--accent-rgb), 0.6);
+  background: rgba(var(--accent-rgb), 0.1);
+}
+
+.onboarding-dots {
+  display: flex;
+  gap: 6px;
+  margin: 12px 0 14px;
+}
+
+.onboarding-dot {
+  width: 22px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  transition: background 0.2s ease, width 0.2s ease;
+}
+
+.onboarding-dot.is-done {
+  background: rgba(var(--accent-rgb), 0.5);
+}
+
+.onboarding-dot.is-active {
+  width: 34px;
+  background: var(--amber, var(--accent));
+  box-shadow: 0 0 10px rgba(var(--amber-rgb, var(--accent-rgb)), 0.55);
+}
+
+.onboarding-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onboarding-step-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  background: rgba(var(--accent-rgb), 0.1);
+  color: var(--accent);
+}
+
+.onboarding-title {
+  margin: 2px 0 0;
+  color: var(--text, #f2ede2);
+  font-family: 'Orbitron', sans-serif;
+  font-size: 1.28rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+}
+
+.onboarding-tagline {
+  margin: 0 0 4px;
+  color: var(--text-soft);
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.onboarding-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.onboarding-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(214, 196, 164, 0.14);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.onboarding-keys {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 3px 7px;
+  border: 1px solid rgba(var(--accent-rgb), 0.4);
+  border-radius: 3px;
+  background: rgba(var(--accent-rgb), 0.09);
+  color: var(--accent);
+  font-family: 'Rajdhani', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.onboarding-label {
+  color: var(--text-soft, #c9c2b4);
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.onboarding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(214, 196, 164, 0.14);
+}
+
+.onboarding-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.onboarding-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.onboarding-skip {
+  color: var(--text-soft) !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  padding-left: 4px !important;
+  padding-right: 4px !important;
+}
+
+.onboarding-skip:hover,
+.onboarding-skip:focus-visible {
+  color: var(--text) !important;
+}
+
+@keyframes onboarding-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes onboarding-card-in {
+  from { opacity: 0; transform: translateY(-10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (max-width: 720px) {
+  .onboarding-guide {
+    justify-content: center;
+    padding: calc(var(--topbar-h, 64px) + 8px) 10px 76px;
+  }
+
+  .onboarding-card {
+    width: 100%;
+    max-height: calc(100vh - var(--topbar-h, 64px) - 84px);
+  }
+
+  .onboarding-card > div {
+    padding: 14px 14px 0;
+  }
+
+  .onboarding-dots {
+    margin: 8px 0 10px;
+  }
+
+  .onboarding-step-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .onboarding-row {
+    grid-template-columns: 78px minmax(0, 1fr);
+    gap: 8px;
+    padding: 6px 8px;
+  }
+
+  .onboarding-title {
+    font-size: 1.05rem;
+  }
+
+  .onboarding-tagline {
+    font-size: 0.82rem;
+  }
+
+  .onboarding-rows {
+    gap: 6px;
+  }
+
+  .onboarding-label {
+    font-size: 0.78rem;
+    line-height: 1.32;
+  }
+
+  /* Keep the guide actions visible at the bottom of a small scrolling card. */
+  .onboarding-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    align-items: stretch;
+    margin: 10px -14px 0;
+    padding: 10px 14px 12px;
+    background: linear-gradient(180deg, rgba(8, 12, 14, 0.9), rgba(8, 12, 14, 0.99));
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+
+  .onboarding-nav {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 420px) {
+  .onboarding-row {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+
+  .onboarding-keys {
+    justify-content: flex-start;
+    min-height: 0;
+    padding: 2px 7px;
+  }
+
+  .onboarding-keys {
+    justify-self: start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-guide,
+  .onboarding-card {
+    animation: none;
+  }
+
+  .onboarding-dot {
+    transition: none;
+  }
+}

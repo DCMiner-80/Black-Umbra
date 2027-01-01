@@ -31,6 +31,8 @@ describe('new map definitions', () => {
       'citadel_nine',
       'frostline',
       'umbra_depths',
+      'kestrel_airfield',
+      'iron_harbor',
       'cinder_reach',
       'harbor_zero',
     ]);

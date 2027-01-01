@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Crown,
+  Flag,
   Loader2,
   MessageSquare,
   Mic,
@@ -13,7 +14,10 @@ import {
   Shield,
   UserMinus,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { DEFAULT_SETTINGS } from '../../shared/types';
 import type {
   BotDifficulty,
   ChatMessage,
@@ -25,6 +29,7 @@ import type {
   Team,
 } from '../../shared/types';
 import { normalizeCode } from './joinCode';
+import { useTacticalMusic } from './tacticalMusic';
 import {
   BOT_DIFFICULTY,
   MODES,
@@ -53,6 +58,11 @@ interface LobbyProps {
   onLeave: () => void;
   voiceSlot?: ReactNode;
   serverOutdated?: boolean;
+  mutedIds?: string[];
+  onToggleMute?: (playerId: string) => void;
+  onReportPlayer?: (playerId: string) => void;
+  musicVolume?: number;
+  masterVolume?: number;
 }
 
 const MODE_ORDER: GameMode[] = ['slayer', 'ctf', 'koth', 'oddball', 'infection'];
@@ -119,7 +129,21 @@ function chatTime(ts: number): string {
   }
 }
 
-export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot, serverOutdated = false }: LobbyProps) {
+export function Lobby({
+  room,
+  selfId,
+  connected,
+  onSend,
+  onLeave,
+  voiceSlot,
+  serverOutdated = false,
+  mutedIds = [],
+  onToggleMute,
+  onReportPlayer,
+  musicVolume = DEFAULT_SETTINGS.musicVolume,
+  masterVolume = DEFAULT_SETTINGS.masterVolume,
+}: LobbyProps) {
+  const lobbyMusicOn = useTacticalMusic(true, musicVolume, masterVolume);
   const mode = room.settings.mode;
   const modeDef = MODES[mode];
   const infection = mode === 'infection';
@@ -245,6 +269,29 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot, ser
               <UserMinus size={14} />
             </button>
           ) : null}
+          {!you && !m.isBot && onToggleMute ? (
+            <button
+              type="button"
+              className={`member-remove${mutedIds.includes(m.id) ? ' is-muted' : ''}`}
+              title={mutedIds.includes(m.id) ? 'Unmute player' : 'Mute player'}
+              aria-label={`${mutedIds.includes(m.id) ? 'Unmute' : 'Mute'} ${m.name}`}
+              aria-pressed={mutedIds.includes(m.id)}
+              onClick={() => onToggleMute(m.id)}
+            >
+              {mutedIds.includes(m.id) ? <Volume2 size={14} /> : <VolumeX size={14} />}
+            </button>
+          ) : null}
+          {!you && !m.isBot && onReportPlayer ? (
+            <button
+              type="button"
+              className="member-remove member-report"
+              title="Report player"
+              aria-label={`Report ${m.name}`}
+              onClick={() => onReportPlayer(m.id)}
+            >
+              <Flag size={14} />
+            </button>
+          ) : null}
           {showHostControls && !you && !m.isBot ? (
             <button
               type="button"
@@ -272,7 +319,7 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot, ser
   const canEdit = isHost && room.status === 'lobby' && !room.isMatchmaking;
 
   return (
-    <div className="lobby-shell">
+    <div className="lobby-shell" data-lobby-music={lobbyMusicOn ? 'on' : 'off'}>
       <div className="lobby-bg" />
       <div className="lobby-grid-overlay" />
 
@@ -409,6 +456,17 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot, ser
               >
                 SWITCH TEAM
               </button>
+              {showHostControls && room.status === 'lobby' ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary squad-queue-btn"
+                  onClick={() => onSend({ type: 'roomQueue', playlist: 'quick' })}
+                  disabled={!connected}
+                  title="Queue everyone in this lobby together with skill-aware matchmaking"
+                >
+                  <Users size={16} /> QUEUE SQUAD
+                </button>
+              ) : null}
             </div>
           </section>
 
@@ -660,7 +718,7 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot, ser
             <div className="lobby-info-keys">
               <span><kbd>WASD</kbd> Move</span>
               <span><kbd>LMB</kbd> Fire</span>
-              <span><kbd>RMB</kbd> Frag</span>
+              <span><kbd>RMB</kbd> Frag / M.O.A.B.</span>
               <span><kbd>Shift</kbd> Zoom</span>
               <span><kbd>G</kbd> Plasma</span>
               <span><kbd>F</kbd> Melee</span>
@@ -689,18 +747,21 @@ export function Lobby({ room, selfId, connected, onSend, onLeave, voiceSlot, ser
                   <span>No messages yet. Say hello to your squad.</span>
                 </div>
               ) : (
-                room.chat.map((msg: ChatMessage) => (
-                  <div key={msg.id} className={`chat-msg chat-msg--${msg.channel}`}>
-                    <div className="chat-msg-head">
-                      <b style={{ color: msg.team ? teamColor(msg.team, mode) : '#8fb3c2' }}>
-                        {msg.channel === 'system' ? 'SYSTEM' : msg.name}
-                      </b>
-                      {msg.channel !== 'lobby' && msg.channel !== 'system' ? <em>{msg.channel.toUpperCase()}</em> : null}
-                      <time>{chatTime(msg.ts)}</time>
+                room.chat.map((msg: ChatMessage) => {
+                  const hidden = msg.channel !== 'system' && msg.from !== selfId && mutedIds.includes(msg.from);
+                  return (
+                    <div key={msg.id} className={`chat-msg chat-msg--${msg.channel}${hidden ? ' is-muted' : ''}`}>
+                      <div className="chat-msg-head">
+                        <b style={{ color: msg.team ? teamColor(msg.team, mode) : '#8fb3c2' }}>
+                          {msg.channel === 'system' ? 'SYSTEM' : msg.name}
+                        </b>
+                        {msg.channel !== 'lobby' && msg.channel !== 'system' ? <em>{msg.channel.toUpperCase()}</em> : null}
+                        <time>{chatTime(msg.ts)}</time>
+                      </div>
+                      <p>{hidden ? 'Message hidden — you muted this player.' : msg.text}</p>
                     </div>
-                    <p>{msg.text}</p>
-                  </div>
-                ))
+                  );
+                })
               )}
               <div ref={chatEndRef} />
             </div>

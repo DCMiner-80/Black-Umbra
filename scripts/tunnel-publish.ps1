@@ -45,9 +45,9 @@ foreach ($name in @('dist', 'server', 'shared')) {
   if (-not (Test-Path (Join-Path $rootFull $name))) { Fail "Missing project folder: $name" }
 }
 
-# Preflight: refuse to publish from an old checkout (for example main) that
-# lacks the new maps and vehicles. This runs BEFORE the build and BEFORE the
-# stable server is stopped, so an old folder cannot replace a newer build.
+# Preflight: refuse to publish from an old checkout that lacks the new maps
+# and vehicles. This runs BEFORE the build and BEFORE the stable server is
+# stopped, so an old folder cannot replace a newer build.
 $mapsSourcePath = Join-Path $rootFull 'shared\builtinMaps.ts'
 $typesSourcePath = Join-Path $rootFull 'shared\types.ts'
 $weaponsSourcePath = Join-Path $rootFull 'shared\weapons.ts'
@@ -62,7 +62,7 @@ $weaponsSource = Get-Content $weaponsSourcePath -Raw
 $hasNewMaps = ($mapsSource -match 'cinder_reach') -and ($mapsSource -match 'harbor_zero')
 $hasNewVehicles = ($typesSource -match 'goliath') -and ($typesSource -match 'prowler') -and ($weaponsSource -match 'goliath') -and ($weaponsSource -match 'prowler')
 if (-not $hasNewMaps -or -not $hasNewVehicles) {
-  Fail 'This project folder is an OLD build: shared\builtinMaps.ts has no Cinder Reach or Harbor Zero and shared\types.ts / shared\weapons.ts have no Goliath or Prowler vehicles. Do not publish from main or an old checkout. In the project folder run: git fetch origin; git switch freebuff/halo-3-hybrid-shooter-orchestration-plan; git pull; then run npm run tunnel:publish again. The stable server was not changed.'
+  Fail 'This project folder is an OLD build: shared\builtinMaps.ts has no Cinder Reach or Harbor Zero and shared\types.ts / shared\weapons.ts have no Goliath or Prowler vehicles. Update to the latest main build first. In the project folder run: git fetch origin; git switch main; git pull; then run npm run tunnel:publish again. The stable server was not changed.'
 }
 Write-Host 'Project source check passed: new maps and vehicles are present.'
 

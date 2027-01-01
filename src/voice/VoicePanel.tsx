@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AlertTriangle,
+  ExternalLink,
   Headphones,
   Loader2,
   Mic,
@@ -10,8 +11,14 @@ import {
   Volume2,
   WifiOff,
 } from 'lucide-react';
-import type { GameSettings, Team, VoicePresence } from '../../shared/types';
-import { VoiceClient, type PeerStatus, type VoiceState } from './VoiceClient';
+import { DEFAULT_KEYBINDS, type GameSettings, type Team, type VoicePresence } from '../../shared/types';
+import {
+  VoiceClient,
+  isEmbeddedFrame,
+  microphoneBlockedByPolicy,
+  type PeerStatus,
+  type VoiceState,
+} from './VoiceClient';
 import type { VoiceSignalBus } from './signalBus';
 import '../styles/voice.css';
 
@@ -28,10 +35,14 @@ export interface VoicePanelProps {
   selfId: string;
   members: VoicePanelMember[];
   settings: GameSettings;
+  /** Player ids muted locally by this user. Their remote audio gain is set to zero. */
+  mutedIds?: string[];
   remotePresence: Record<string, VoicePresence>;
   sendSignal: (to: string, data: unknown) => void;
   sendPresence: (muted: boolean, speaking: boolean) => void;
   signalBus: VoiceSignalBus;
+  /** TURN relay servers from the game server. VoiceClient adds the STUN defaults. */
+  iceServers?: RTCIceServer[];
   compact?: boolean;
   className?: string;
   /** Start voice automatically when the user already enabled it for this session. */
@@ -52,14 +63,8 @@ interface MemberStatus {
 }
 
 const FALLBACK_COLOR = '#62e8ff';
-
-function isEmbeddedFrame(): boolean {
-  try {
-    return typeof window !== 'undefined' && window.self !== window.top;
-  } catch {
-    return true;
-  }
-}
+const EMPTY_MUTED_IDS: string[] = [];
+const EMPTY_ICE_SERVERS: RTCIceServer[] = [];
 
 function openInOwnTab(): void {
   try {
@@ -73,6 +78,17 @@ function initialOf(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return '?';
   return trimmed.charAt(0).toUpperCase();
+}
+
+function pttKeyLabel(code: string): string {
+  if (code.startsWith('Key')) return code.slice(3).toUpperCase();
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'SHIFT';
+  if (code === 'Space') return 'SPACE';
+  if (code === 'Tab') return 'TAB';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'CTRL';
+  if (code === 'AltLeft' || code === 'AltRight') return 'ALT';
+  return code.replace(/(Left|Right)$/, '').toUpperCase();
 }
 
 function peerKeyOf(members: VoicePanelMember[], selfId: string): string {
@@ -89,10 +105,12 @@ export function VoicePanel({
   selfId,
   members,
   settings,
+  mutedIds = EMPTY_MUTED_IDS,
   remotePresence,
   sendSignal,
   sendPresence,
   signalBus,
+  iceServers = EMPTY_ICE_SERVERS,
   compact = false,
   className,
   autoEnable = false,
@@ -115,10 +133,14 @@ export function VoicePanel({
   const sendPresenceRef = useRef(sendPresence);
   const settingsRef = useRef(settings);
   const membersRef = useRef(members);
+  const mutedIdsRef = useRef(mutedIds);
+  const iceServersRef = useRef(iceServers);
   sendSignalRef.current = sendSignal;
   sendPresenceRef.current = sendPresence;
   settingsRef.current = settings;
   membersRef.current = members;
+  mutedIdsRef.current = mutedIds;
+  iceServersRef.current = iceServers;
 
   // Build the authoritative client for this connection id / signal bus.
   useEffect(() => {
@@ -136,12 +158,15 @@ export function VoicePanel({
       },
       onSpeaking: (nextSpeaking) => setSpeaking(nextSpeaking),
       onPeers: (nextPeers) => setPeerStates(nextPeers),
+      iceServers: iceServersRef.current,
     });
 
     clientRef.current = client;
     autoTriedRef.current = false;
     client.setSettingEnabled(settingsRef.current.voiceEnabled);
     client.setPushToTalk(settingsRef.current.pushToTalk);
+    client.setPushToTalkKey(settingsRef.current.keybinds?.voice ?? DEFAULT_KEYBINDS.voice);
+    client.setMutedPeers(mutedIdsRef.current);
     client.setGain(settingsRef.current.micGain);
     client.setOutputVolume(settingsRef.current.voiceVolume);
 
@@ -167,6 +192,11 @@ export function VoicePanel({
     };
   }, [selfId, signalBus]);
 
+  // Apply TURN relay settings when they arrive or change.
+  useEffect(() => {
+    clientRef.current?.setIceServers(iceServers);
+  }, [iceServers]);
+
   // Reconcile peer connections when the human squad roster changes.
   const peerKey = useMemo(() => peerKeyOf(members, selfId), [members, selfId]);
 
@@ -176,18 +206,25 @@ export function VoicePanel({
   }, [peerKey]);
 
   // Live audio settings and voice enable/disable switch.
+  const pttKey = settings.keybinds?.voice ?? DEFAULT_KEYBINDS.voice;
   useEffect(() => {
     const client = clientRef.current;
     if (!client) return;
     client.setSettingEnabled(settings.voiceEnabled);
     client.setPushToTalk(settings.pushToTalk);
+    client.setPushToTalkKey(pttKey);
     client.setGain(settings.micGain);
     client.setOutputVolume(settings.voiceVolume);
     if (!settings.voiceEnabled) {
       setMuted(false);
       setSpeaking(false);
     }
-  }, [settings.voiceEnabled, settings.pushToTalk, settings.micGain, settings.voiceVolume]);
+  }, [settings.voiceEnabled, settings.pushToTalk, settings.micGain, settings.voiceVolume, pttKey]);
+
+  // Apply local per-player mute changes to remote audio gains live.
+  useEffect(() => {
+    clientRef.current?.setMutedPeers(mutedIds);
+  }, [mutedIds]);
 
   // Keep voice on when the panel remounts (lobby to match, match to lobby).
   useEffect(() => {
@@ -216,6 +253,19 @@ export function VoicePanel({
 
   const voiceOff = !settings.voiceEnabled || state === 'disabled';
   const voiceLive = state === 'active' && settings.voiceEnabled;
+  const pttLabel = pttKeyLabel(pttKey);
+  // Embedded pages (such as the Freebuff community page) and documents whose
+  // permissions policy blocks the microphone need an early, visible way out.
+  const embeddedFrame = isEmbeddedFrame();
+  const micPolicyBlocked = microphoneBlockedByPolicy();
+  const frameLimitsVoice = embeddedFrame || micPolicyBlocked;
+  const frameBlockedHint = embeddedFrame
+    ? 'This embedded window may block the microphone. Open the game in its own browser tab for voice.'
+    : 'This page policy blocks the microphone. Open the game in its own browser tab for voice.';
+  // Only permission, security and policy failures should push the new-tab action first.
+  // Missing or busy microphones keep the error text and retry as the main action.
+  const openTabFirstOnError =
+    frameLimitsVoice && Boolean(error) && /permission|blocked|denied|embedded|policy|not allowed|security|own browser tab/i.test(error ?? '');
 
   const statusFor = (member: VoicePanelMember): MemberStatus => {
     const isSelf = member.id === selfId;
@@ -239,7 +289,7 @@ export function VoicePanel({
         return { label: 'Muted', kind: 'muted', speaking: false, muted: true, offline: false, error: false };
       }
       return {
-        label: settings.pushToTalk ? 'Hold V to talk' : 'Listening',
+        label: settings.pushToTalk ? `Hold ${pttLabel} to talk` : 'Listening',
         kind: 'listening',
         speaking: false,
         muted: false,
@@ -250,6 +300,9 @@ export function VoicePanel({
 
     if (member.connected === false) {
       return { label: 'Offline', kind: 'offline', speaking: false, muted: false, offline: true, error: false };
+    }
+    if (mutedIds.includes(member.id)) {
+      return { label: 'Muted by you', kind: 'muted', speaking: false, muted: true, offline: false, error: false };
     }
 
     const presence = remotePresence[member.id];
@@ -367,14 +420,16 @@ export function VoicePanel({
           : 'Mute microphone'
         : state === 'requesting'
           ? 'Requesting microphone…'
-          : state === 'error'
-            ? (error ?? 'Microphone error. Click to retry.')
-            : voiceOff
-              ? 'Voice chat is disabled in Settings'
+                  : state === 'error'
+          ? (error ?? 'Microphone error. Click to retry.')
+          : voiceOff
+            ? 'Voice chat is disabled in Settings'
+            : frameLimitsVoice
+              ? `Enable voice chat (${frameBlockedHint})`
               : 'Enable voice chat';
 
     return (
-      <div className={rootClass} data-voice-state={state}>
+      <div className={rootClass} data-voice-state={state} data-embedded={embeddedFrame ? 'true' : 'false'}>
         <button
           type="button"
           className={`voice-mic-btn voice-mic-btn--${micTone}`}
@@ -444,23 +499,68 @@ export function VoicePanel({
           ) : voiceOff ? (
             <span className="voice-pill-text voice-pill-text--off">VOICE OFF</span>
           ) : state === 'error' ? (
-            <button
-              type="button"
-              className="voice-chip-btn voice-chip-btn--error"
-              onClick={handleEnable}
-              title={error ?? 'Microphone error. Click to retry.'}
-            >
-              <AlertTriangle size={12} aria-hidden="true" /> MIC ERROR · RETRY
-            </button>
+            <>
+              {error ? (
+                <span className="voice-pill-error" role="alert" title={error}>
+                  {error}
+                </span>
+              ) : null}
+              {openTabFirstOnError ? (
+                <button
+                  type="button"
+                  className="voice-chip-btn voice-chip-btn--frame"
+                  onClick={openInOwnTab}
+                  title={error ?? frameBlockedHint}
+                  aria-label={`Open the game in its own tab for voice. ${error ?? frameBlockedHint}`}
+                >
+                  <ExternalLink size={12} aria-hidden="true" /> MIC BLOCKED · OPEN TAB
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="voice-chip-btn voice-chip-btn--error"
+                    onClick={handleEnable}
+                    title={error ?? 'Microphone error. Click to retry.'}
+                    aria-label={`${error ?? 'Microphone error.'} Click to retry.`}
+                  >
+                    <AlertTriangle size={12} aria-hidden="true" /> MIC ERROR · RETRY
+                  </button>
+                  {frameLimitsVoice ? (
+                    <button
+                      type="button"
+                      className="voice-chip-btn voice-chip-btn--frame"
+                      onClick={openInOwnTab}
+                      title={frameBlockedHint}
+                      aria-label={`Open in a new tab for voice. ${frameBlockedHint}`}
+                    >
+                      <ExternalLink size={12} aria-hidden="true" /> OPEN TAB
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </>
           ) : (
             <button type="button" className="voice-chip-btn voice-chip-btn--enable" onClick={handleEnable}>
               <Mic size={12} aria-hidden="true" /> ENABLE VOICE
             </button>
           )}
 
+          {frameLimitsVoice && state !== 'active' && state !== 'requesting' && state !== 'error' ? (
+            <button
+              type="button"
+              className="voice-chip-btn voice-chip-btn--frame voice-pill-tab"
+              onClick={openInOwnTab}
+              aria-label={`Open in a new tab for voice. ${frameBlockedHint}`}
+              title={frameBlockedHint}
+            >
+              <ExternalLink size={12} aria-hidden="true" /> VOICE IN NEW TAB
+            </button>
+          ) : null}
+
           {voiceLive && settings.pushToTalk ? (
             <span className={`voice-ptt-mini${speaking && !muted ? ' is-on' : ''}`}>
-              <kbd>V</kbd>
+              <kbd>{pttLabel}</kbd>
               {speaking && !muted ? 'TALKING' : 'TALK'}
             </span>
           ) : null}
@@ -482,7 +582,7 @@ export function VoicePanel({
   }
 
   return (
-    <section className={rootClass} aria-label="Voice chat" data-voice-state={state}>
+    <section className={rootClass} aria-label="Voice chat" data-voice-state={state} data-embedded={embeddedFrame ? 'true' : 'false'}>
       <header className="voice-head">
         <div className="voice-head-title">
           <span className="voice-head-icon" aria-hidden="true">
@@ -503,11 +603,24 @@ export function VoicePanel({
         <div className="voice-error" role="alert">
           <AlertTriangle size={15} aria-hidden="true" />
           <span>{error}</span>
-          {isEmbeddedFrame() ? (
+          {frameLimitsVoice ? (
             <button type="button" className="voice-error-tab" onClick={openInOwnTab}>
               OPEN IN NEW TAB
             </button>
           ) : null}
+        </div>
+      ) : null}
+
+      {frameLimitsVoice && state !== 'active' && state !== 'error' ? (
+        <div className="voice-frame-note" role="status">
+          <AlertTriangle size={15} aria-hidden="true" />
+          <span>
+            {embeddedFrame ? 'Embedded window: voice may be blocked here.' : 'This page blocks the microphone.'} Open the
+            game in its own tab for full squad comms.
+          </span>
+          <button type="button" className="voice-error-tab" onClick={openInOwnTab}>
+            OPEN IN NEW TAB
+          </button>
         </div>
       ) : null}
 
@@ -629,7 +742,7 @@ export function VoicePanel({
         <div className="voice-foot">
           {settings.pushToTalk ? (
             <span className={`voice-ptt${speaking && !muted ? ' is-on' : ''}`}>
-              <kbd>V</kbd>
+              <kbd>{pttLabel}</kbd>
               <span>{speaking && !muted ? 'ON AIR' : 'HOLD TO TALK'}</span>
             </span>
           ) : (

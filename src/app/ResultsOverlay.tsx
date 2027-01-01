@@ -97,7 +97,7 @@ function PlayerRow({
       </td>
       <td className="results-col-player">
         <div className="results-player-cell">
-          <EmblemBadge emblem={player.team === 'alpha' ? '▲' : '◆'} color={color} size={30} />
+          <EmblemBadge emblem={player.emblem || (player.team === 'alpha' ? '▲' : '◆')} color={color} size={30} />
           <span className="results-player-name">
             {player.name}
             {player.isBot ? (
@@ -258,7 +258,7 @@ export function ResultsOverlay({
             <div className="results-personal-card" style={{ '--player-color': myColor } as CSSProperties}>
               <div className="results-personal-head">
                 <div className="eyebrow">YOUR REPORT</div>
-                <EmblemBadge emblem={myTeam === 'alpha' ? '▲' : myTeam === 'bravo' ? '◆' : '✦'} color={myColor} size={42} />
+                <EmblemBadge emblem={myResult?.emblem || (myTeam === 'alpha' ? '▲' : myTeam === 'bravo' ? '◆' : '✦')} color={myColor} size={42} />
               </div>
               <div className="results-personal-name">{myResult?.name ?? 'OPERATOR'}</div>
               <div className="results-personal-rank">

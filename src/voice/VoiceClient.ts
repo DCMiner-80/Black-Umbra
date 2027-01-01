@@ -8,11 +8,15 @@
  * / mute all work without feeding audio back into the user's speakers.
  */
 
+import { sanitizeIceServers } from '../../shared/iceServers';
+
 export type VoiceState = 'idle' | 'requesting' | 'active' | 'error' | 'disabled';
 export type PeerStatus = 'connecting' | 'connected' | 'failed';
 
 export interface VoiceClientOptions {
   selfId: string;
+  /** TURN relay servers from the game server. The STUN defaults are always added. */
+  iceServers?: RTCIceServer[];
   sendSignal: (to: string, data: unknown) => void;
   sendPresence: (muted: boolean, speaking: boolean) => void;
   onState?: (state: VoiceState, error: string | null) => void;
@@ -74,6 +78,11 @@ const DEFAULT_ICE: RTCIceServer[] = [
     ],
   },
 ];
+
+/** STUN defaults plus relay entries from the game server. */
+export function buildIceServers(extra?: RTCIceServer[] | null): RTCIceServer[] {
+  return [...DEFAULT_ICE, ...sanitizeIceServers(extra ?? [], { allowStun: true })];
+}
 
 function clamp(value: number, lo: number, hi: number): number {
   if (!Number.isFinite(value)) return lo;
@@ -196,7 +205,7 @@ interface PolicyDocument extends Document {
   permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
 }
 
-function isEmbeddedFrame(): boolean {
+export function isEmbeddedFrame(): boolean {
   try {
     return typeof window !== 'undefined' && window.self !== window.top;
   } catch {
@@ -205,7 +214,7 @@ function isEmbeddedFrame(): boolean {
   }
 }
 
-function microphoneBlockedByPolicy(): boolean {
+export function microphoneBlockedByPolicy(): boolean {
   try {
     if (typeof document === 'undefined') return false;
     const doc = document as PolicyDocument;
@@ -234,6 +243,7 @@ function nudgeResume(ctx: AudioContext): void {
 export class VoiceClient {
   private readonly selfId: string;
   private options: VoiceClientOptions;
+  private iceServers: RTCIceServer[] = [];
 
   private desiredPeers = new Set<string>();
   private peers = new Map<string, PeerRecord>();
@@ -246,6 +256,8 @@ export class VoiceClient {
   private speaking = false;
   private pttEnabled = false;
   private pttHeld = false;
+  private pttKey = 'KeyV';
+  private mutedPeers = new Set<string>();
   private micGain = 1;
   private outputVolume = 1;
 
@@ -273,6 +285,7 @@ export class VoiceClient {
   constructor(options: VoiceClientOptions) {
     this.options = options;
     this.selfId = options.selfId;
+    this.iceServers = sanitizeIceServers(options.iceServers ?? [], { allowStun: true });
   }
 
   // ---------- Public state ----------
@@ -304,6 +317,21 @@ export class VoiceClient {
   }
 
   // ---------- Public controls ----------
+
+  /** Use new TURN relay servers for later peers and existing peer connections. */
+  setIceServers(servers?: RTCIceServer[] | null): void {
+    if (this.destroyed) return;
+    this.iceServers = sanitizeIceServers(servers ?? [], { allowStun: true });
+    const configuration = { iceServers: buildIceServers(this.iceServers) };
+    for (const rec of this.peers.values()) {
+      if (rec.closed) continue;
+      try {
+        rec.pc.setConfiguration?.(configuration);
+      } catch {
+        // Older engines keep their first ICE configuration; new peers use the relay.
+      }
+    }
+  }
 
   setPeers(ids: string[]): void {
     if (this.destroyed) return;
@@ -352,6 +380,35 @@ export class VoiceClient {
     }
   }
 
+  /** Change the push-to-talk key without rebuilding peer connections. */
+  setPushToTalkKey(code: string): void {
+    if (this.destroyed) return;
+    const clean = typeof code === 'string' ? code.trim().slice(0, 32) : '';
+    if (clean) this.pttKey = clean;
+  }
+
+  /** Mute or unmute specific remote peers (local privacy control). */
+  setMutedPeers(ids: string[]): void {
+    if (this.destroyed) return;
+    this.mutedPeers = new Set(
+      (Array.isArray(ids) ? ids : [])
+        .filter((id): id is string => typeof id === 'string' && id.length > 0 && id !== this.selfId),
+    );
+    for (const rec of this.peers.values()) this.applyPeerVolume(rec);
+  }
+
+  private outputGainFor(peerId: string): number {
+    return this.mutedPeers.has(peerId) ? 0 : this.outputVolume;
+  }
+
+  private applyPeerVolume(rec: PeerRecord): void {
+    if (rec.remoteGain) rec.remoteGain.gain.value = this.outputGainFor(rec.id);
+  }
+
+  private matchesPttKey(event: KeyboardEvent): boolean {
+    return event.code === this.pttKey || (this.pttKey === 'KeyV' && event.key.toLowerCase() === 'v');
+  }
+
   setGain(gain: number): void {
     this.micGain = clamp(gain, 0, 2);
     if (this.localGain && this.audioCtx) {
@@ -366,9 +423,7 @@ export class VoiceClient {
 
   setOutputVolume(volume: number): void {
     this.outputVolume = clamp(volume, 0, 1);
-    for (const rec of this.peers.values()) {
-      if (rec.remoteGain) rec.remoteGain.gain.value = this.outputVolume;
-    }
+    for (const rec of this.peers.values()) this.applyPeerVolume(rec);
   }
 
   setMuted(muted: boolean): void {
@@ -741,7 +796,7 @@ export class VoiceClient {
 
     let pc: RTCPeerConnection;
     try {
-      pc = new PeerCtor({ iceServers: DEFAULT_ICE });
+      pc = new PeerCtor({ iceServers: buildIceServers(this.iceServers) });
     } catch (error) {
       console.warn('[voice] could not create peer connection', error);
       return null;
@@ -868,7 +923,7 @@ export class VoiceClient {
     try {
       const source = ctx.createMediaStreamSource(rec.remoteStream);
       const gain = ctx.createGain();
-      gain.gain.value = this.outputVolume;
+      gain.gain.value = this.outputGainFor(rec.id);
       source.connect(gain);
       gain.connect(ctx.destination);
       rec.remoteSource = source;
@@ -1226,7 +1281,7 @@ export class VoiceClient {
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (!this.pttEnabled || this.state !== 'active') return;
-    if (event.code !== 'KeyV' && event.key.toLowerCase() !== 'v') return;
+    if (!this.matchesPttKey(event)) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (isTypingTarget(event.target)) return;
     if (event.repeat) {
@@ -1242,7 +1297,7 @@ export class VoiceClient {
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
     if (!this.pttEnabled) return;
-    if (event.code !== 'KeyV' && event.key.toLowerCase() !== 'v') return;
+    if (!this.matchesPttKey(event)) return;
     if (!this.pttHeld) return;
     this.pttHeld = false;
     if (this.state === 'active') {

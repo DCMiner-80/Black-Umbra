@@ -1,0 +1,46 @@
+BLACK UMBRA — Freebuff community listing paste values
+Paste each field in the Freebuff Desktop Publish panel. The repo tools cannot edit the live post text.
+
+TITLE
+BLACK UMBRA — Tactical Arena Shooter (8 Arenas, 6 Vehicles, M.O.A.B.)
+
+SHORT BLURB
+Free browser arena FPS: 8 arenas, 6 drivable vehicles, M.O.A.B. blasts, 5 modes, voice chat, Forge maps, Theater replays and daily challenges. Bots fill empty slots.
+
+FULL DESCRIPTION
+BLACK UMBRA is an original, fast modern tactical arena shooter that runs in your browser with no download. Play solo with bots or with friends from 2 to 12 operators.
+
+What is inside
+- 8 arenas: Umbra Basin, Citadel Nine, Frostline, Umbra Depths, Kestrel Airbase, Ironclad Dockyard, Cinder Reach and Harbor Zero, with tunnels, decks, ramps and multi-level routes.
+- 6 vehicles: Raider ground vehicle, Skybike (seeking missiles and the M.O.A.B. secondary), Goliath siege tank, Prowler fast buggy, Vanguard main battle tank and Kestrel gunship. Flying vehicles can land with C and stay landed; press Space to lift off. Destroyed vehicles rebuild at their spawn pad after 15 seconds.
+- 5 modes: Slayer, Oddball, Capture the Flag, King of the Hill and Infection.
+- Daily challenges: three server-tracked daily orders for signed-in operators; finished matches add progress, each completed order pays bonus XP once, and orders reset at 00:00 UTC. See them on the Play tab after sign-in and in Operator Account.
+- Cloud accounts and global top-50 leaderboard: create an optional callsign and passphrase from RANKINGS, link a cloud save, and climb the global XP rankings. Change your passphrase while signed in, or enter your current passphrase to generate 8 one-time recovery codes (shown once; each code works once). If you forget your passphrase, use RECOVER ACCOUNT with a saved code to set a new one. Passphrase change and recovery sign out other sessions. No email is needed. Local play works without an account.
+- Native squad voice over WebRTC, with push-to-talk, mute, report and host kick. An optional TURN relay helps voice behind strict NAT, VPN or office networks.
+- Practice Range: a private Training Range lobby with recruit bots and vehicles.
+- Forge: build and share custom maps with BU-FORGE-1: codes.
+- Theater: watch saved matches, scrub replays and export film files.
+- Trailer and menu music: a 40-second gameplay trailer with live M.O.A.B. detonation, captions and a text version, plus a non-looping procedural FPS arena battle score on the main menu (138 BPM, a 96-bar composed form of about 2:47, then endless generated blocks that keep changing and never wrap back to the start) over a small silent 7.2-second visual loop. The older 92 BPM tactical background score plays in Settings, the Lobby and the pause menu.
+- Smarter bots, squads and reconnect: bots drive all six vehicles, fight enemy vehicles and flee an incoming M.O.A.B. Queue your whole squad together with skill-aware matchmaking. If your connection drops, a bot covers you and you can resume the same match.
+- Controls: keyboard and mouse with key rebinding, gamepad, and touch controls on phones and tablets. Quality settings are in Settings.
+
+Play now
+- Main link: https://black-umbra.dcminer80.dpdns.org/
+- Freebuff hosted copy: https://black-umbra-orions-descent-my57cf.freebuff.site/
+- No download. Desktop and mobile browsers. Voice needs HTTPS and microphone permission.
+
+Controls quick list
+- W A S D move, mouse aim, left click fire, right click grenade / Skybike M.O.A.B.
+- E enter or exit a vehicle, Space jump / rise / lift off, C crouch / descend and land.
+- Shift zoom or Skybike boost, R reload, X bubble shield, Q/G grenades.
+- V push-to-talk (when enabled), M game audio mute, Tab scoreboard, Esc pause.
+
+TAGS
+arena shooter, fps, browser game, multiplayer, free, 3d, vehicles, voice chat, threejs, no download, forgefps, daily challenges, leaderboard
+
+PLAY LINKS
+https://black-umbra.dcminer80.dpdns.org/
+https://black-umbra-orions-descent-my57cf.freebuff.site/
+
+SUGGESTED CARD IMAGE
+screenshots/community-listing/gameplay.png (1280x720 PNG; run node scripts/capture-listing-shot.mjs after a build)

@@ -19,6 +19,8 @@ const THEME_META: Record<MapTheme, { accent: string; sublabel: string }> = {
   citadel: { accent: '#8b7dff', sublabel: 'Urban grid' },
   frost: { accent: '#62d9ff', sublabel: 'Arctic outpost' },
   forge: { accent: '#ffc857', sublabel: 'Community Forge' },
+  desert: { accent: '#d6b174', sublabel: 'Desert airbase' },
+  harbor: { accent: '#7fa3b8', sublabel: 'Coastal dockyard' },
 };
 
 export function buildMapOptions(entries: SavedForgeEntry[], currentCustomMap?: ForgeDesign | null): MapOption[] {

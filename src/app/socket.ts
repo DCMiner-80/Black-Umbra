@@ -15,8 +15,26 @@ function isLoopbackHost(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
 }
 
+function configuredUrl(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!/^wss?:\/\/[^\s]+$/i.test(trimmed)) return '';
+  return trimmed;
+}
+
+/** Extra WebSocket servers to try when the primary URL fails before opening. */
+function configuredFallbackUrls(): string[] {
+  const raw = (import.meta.env.VITE_WS_FALLBACK_URLS as string | undefined) ?? '';
+  const out: string[] = [];
+  for (const part of raw.split(',')) {
+    const url = configuredUrl(part);
+    if (url && !out.includes(url)) out.push(url);
+  }
+  return out;
+}
+
 function resolveSocketUrl(): string {
-  const configured = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
+  const configured = configuredUrl(import.meta.env.VITE_WS_URL);
   if (configured) return configured;
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/ws`;
@@ -24,11 +42,26 @@ function resolveSocketUrl(): string {
 
 function canUsePublicFallback(primaryUrl: string): boolean {
   if (primaryUrl === PUBLIC_SOCKET_URL) return false;
-  const configured = (import.meta.env.VITE_WS_URL as string | undefined)?.trim();
-  if (configured) return false;
   if (typeof window === 'undefined') return false;
   if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return false;
   return !isLoopbackHost(window.location.hostname);
+}
+
+/**
+ * Ordered list of WebSocket URLs to try: the primary server, then any
+ * VITE_WS_FALLBACK_URLS, then the public game server as the last resort.
+ * On localhost the public fallback is skipped so local testing stays local.
+ */
+export function resolveSocketUrls(): string[] {
+  const primaryUrl = resolveSocketUrl();
+  const urls = [primaryUrl];
+  for (const url of configuredFallbackUrls()) {
+    if (!urls.includes(url)) urls.push(url);
+  }
+  if (canUsePublicFallback(primaryUrl) && !urls.includes(PUBLIC_SOCKET_URL)) {
+    urls.push(PUBLIC_SOCKET_URL);
+  }
+  return urls;
 }
 
 const BACKOFF_MS = [1000, 1500, 2500, 4000];
@@ -44,7 +77,7 @@ export class GameSocket {
   private attempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private everOpened = false;
-  private useFallback = false;
+  private candidateIndex = 0;
   private currentStatus: SocketStatus = 'offline';
 
   constructor(handlers: GameSocketHandlers) {
@@ -56,8 +89,9 @@ export class GameSocket {
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
     const nextStatus: SocketStatus = this.attempt === 0 && !this.everOpened ? 'connecting' : 'reconnecting';
     this.setStatus(nextStatus);
-    const primaryUrl = resolveSocketUrl();
-    const url = this.useFallback ? PUBLIC_SOCKET_URL : primaryUrl;
+    const urls = resolveSocketUrls();
+    if (this.candidateIndex >= urls.length) this.candidateIndex = urls.length - 1;
+    const url = urls[this.candidateIndex];
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);
@@ -103,17 +137,23 @@ export class GameSocket {
     ws.onclose = () => {
       if (this.ws === ws) this.ws = null;
       if (this.closed) return;
-      // A static host cannot open /ws. Try the public game server once when
-      // the first same-origin connection fails before it opens.
-      if (!opened && !this.useFallback && canUsePublicFallback(primaryUrl)) {
-        this.useFallback = true;
-        if (!this.reconnectTimer) {
-          this.reconnectTimer = setTimeout(() => {
-            this.reconnectTimer = null;
-            this.connect();
-          }, 0);
+      // Try the next fallback URL when a connection fails before it opens.
+      // For example, a static site host has no /ws endpoint, so it moves on
+      // to the configured cloud server or the public game server.
+      if (!opened) {
+        if (this.candidateIndex + 1 < urls.length) {
+          this.candidateIndex += 1;
+          if (!this.reconnectTimer) {
+            this.reconnectTimer = setTimeout(() => {
+              this.reconnectTimer = null;
+              this.connect();
+            }, 0);
+          }
+          return;
         }
-        return;
+        // A full pass failed. Start again from the primary server on the next
+        // reconnect so a recovered cloud server is tried before the fallbacks.
+        if (this.candidateIndex !== 0) this.candidateIndex = 0;
       }
       this.scheduleReconnect();
     };

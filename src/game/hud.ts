@@ -8,24 +8,90 @@ import type {
   Team,
   VehicleKind,
 } from '../../shared/types';
-import { MODES, WEAPONS, HILL_RADIUS, VEHICLE_SPECS, normalizeVehicleKind } from '../../shared/weapons';
+import { MODES, WEAPONS, HILL_RADIUS, VEHICLE_SPECS, VEHICLE_RESPAWN_MS, normalizeVehicleKind } from '../../shared/weapons';
+import { emblemSvg } from '../app/emblemArt';
 
 // Tactical HUD palette: muted steel for Alpha, muted copper for Bravo.
 // These are display colours only; gameplay team identity stays unchanged.
 const HUD_TEAM_COLORS: Record<Team, string> = { alpha: '#8db4c4', bravo: '#d9915c' };
 const HUD_INFECTION_COLORS: Record<Team, string> = { alpha: '#c9b486', bravo: '#b47b93' };
 const HUD_WEAPON_ACCENT = '#d6b37a';
-const RAIDER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> CANNON <kbd>E</kbd> EXIT';
-const SKYBIKE_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STILL</kbd>+<kbd>MOUSE</kbd> AIM MISSILES <kbd>SPACE</kbd> ASCEND <kbd>C</kbd> DESCEND <kbd>SHIFT</kbd> BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>E</kbd> EXIT';
-const GOLIATH_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> HEAVY CANNON <kbd>E</kbd> EXIT';
-const PROWLER_HINT_HTML = '<kbd>W</kbd><kbd>S</kbd> THROTTLE <kbd>A</kbd><kbd>D</kbd> / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>SPACE</kbd> BOOST <kbd>LMB</kbd> PULSE REPEATERS <kbd>E</kbd> EXIT';
+export interface HudKeyLabels {
+  forward: string;
+  backward: string;
+  left: string;
+  right: string;
+  jump: string;
+  crouch: string;
+  sprint: string;
+  reload: string;
+  melee: string;
+  interact: string;
+  shield: string;
+  drop: string;
+  frag: string;
+  plasma: string;
+  scoreboard: string;
+}
 
-/** Per-vehicle control hint shown in the vehicle panel. */
-function vehicleHintHtml(kind: VehicleKind): string {
-  if (kind === 'skybike') return SKYBIKE_HINT_HTML;
-  if (kind === 'goliath') return GOLIATH_HINT_HTML;
-  if (kind === 'prowler') return PROWLER_HINT_HTML;
-  return RAIDER_HINT_HTML;
+const DEFAULT_KEY_LABELS: HudKeyLabels = {
+  forward: 'W',
+  backward: 'S',
+  left: 'A',
+  right: 'D',
+  jump: 'SPACE',
+  crouch: 'C',
+  sprint: 'SHIFT',
+  reload: 'R',
+  melee: 'F',
+  interact: 'E',
+  shield: 'X',
+  drop: 'Z',
+  frag: 'Q',
+  plasma: 'G',
+  scoreboard: 'TAB',
+};
+
+const KEY_HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+function escKey(value: string): string {
+  return String(value).replace(/[&<>"']/g, (c) => KEY_HTML_ESCAPES[c] ?? c);
+}
+
+function keyKbd(value: string): string {
+  return `<kbd>${escKey(value)}</kbd>`;
+}
+
+/** Per-vehicle control hint shown in the vehicle panel, built from current keybinds. */
+function vehicleHintHtml(kind: VehicleKind, labels: HudKeyLabels = DEFAULT_KEY_LABELS): string {
+  const ws = `${keyKbd(labels.forward)}${keyKbd(labels.backward)}`;
+  const ad = `${keyKbd(labels.left)}${keyKbd(labels.right)}`;
+  const exit = `${keyKbd(labels.interact)} EXIT`;
+  switch (kind) {
+    case 'skybike':
+      return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STILL</kbd>+<kbd>MOUSE</kbd> AIM MISSILES ${keyKbd(labels.jump)} ASCEND / LIFT OFF ${keyKbd(labels.crouch)} DESCEND / LAND ${keyKbd(labels.sprint)} BOOST <kbd>LMB</kbd> SEEKER MISSILES ∞ <kbd>RMB</kbd> M.O.A.B. ∞ ${exit}`;
+    case 'tank':
+      return `${ws} DRIVE ${ad} TURN HULL <kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> 120MM CANNON ${keyKbd(labels.jump)} OVERDRIVE ${exit}`;
+    case 'gunship':
+      return `${ws} THRUST ${ad} / <kbd>MOUSE</kbd> YAW ${keyKbd(labels.jump)} ASCEND / LIFT OFF ${keyKbd(labels.crouch)} DESCEND / LAND ${keyKbd(labels.sprint)} BOOST <kbd>LMB</kbd> 30MM + ROCKETS ${exit}`;
+    case 'goliath':
+      return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET ${keyKbd(labels.jump)} BOOST <kbd>LMB</kbd> HEAVY CANNON ${exit}`;
+    case 'prowler':
+      return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET ${keyKbd(labels.jump)} BOOST <kbd>LMB</kbd> PULSE REPEATERS ${exit}`;
+    case 'raider':
+    default:
+      return `${ws} THROTTLE ${ad} / <kbd>MOUSE</kbd> STEER <kbd>STOP</kbd>+<kbd>MOUSE</kbd> AIM TURRET <kbd>LMB</kbd> CANNON ${exit}`;
+  }
+}
+
+function pauseControlsHtml(labels: HudKeyLabels): string {
+  const move = `${escKey(labels.forward)}${escKey(labels.left)}${escKey(labels.backward)}${escKey(labels.right)}`;
+  return `<span><kbd>${move}</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG / SKYBIKE M.O.A.B.</span><span><kbd>${escKey(labels.sprint)}</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>${escKey(labels.reload)}</kbd> RELOAD</span>\n      <span><kbd>${escKey(labels.frag)}</kbd> FRAG</span><span><kbd>${escKey(labels.plasma)}</kbd> PLASMA</span><span><kbd>${escKey(labels.melee)}</kbd> MELEE</span><span><kbd>${escKey(labels.interact)}</kbd> VEHICLE</span>\n      <span><kbd>${escKey(labels.shield)}</kbd> BUBBLE</span><span><kbd>1</kbd>/<kbd>2</kbd> SWAP</span><span><kbd>${escKey(labels.drop)}</kbd> DROP</span><span><kbd>M</kbd> MUTE</span>`;
+}
+
+function controlsHintHtml(labels: HudKeyLabels): string {
+  const move = `${escKey(labels.forward)}${escKey(labels.left)}${escKey(labels.backward)}${escKey(labels.right)}`;
+  return `<span><kbd>${move}</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG / SKYBIKE M.O.A.B.</span><span><kbd>${escKey(labels.sprint)}</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>${escKey(labels.reload)}</kbd> RELOAD</span><span><kbd>${escKey(labels.plasma)}</kbd> PLASMA</span><span><kbd>${escKey(labels.melee)}</kbd> MELEE</span><span><kbd>${escKey(labels.interact)}</kbd> VEHICLE</span><span><kbd>${escKey(labels.shield)}</kbd> BUBBLE</span><span><kbd>${escKey(labels.scoreboard)}</kbd> SCORES</span>`;
 }
 
 /** Precomputed enter prompts so the live HUD path allocates no strings. */
@@ -34,7 +100,19 @@ const ENTER_PROMPT: Record<VehicleKind, string> = {
   skybike: 'ENTER SKYBIKE',
   goliath: 'ENTER GOLIATH',
   prowler: 'ENTER PROWLER',
+  tank: 'ENTER TANK',
+  gunship: 'ENTER GUNSHIP',
 };
+
+/** Whole seconds until a destroyed vehicle rebuilds at its pad, never below zero. */
+export function vehicleRespawnSeconds(destroyedAt: number, serverNow: number): number {
+  return Math.max(0, Math.ceil((destroyedAt + VEHICLE_RESPAWN_MS - serverNow) / 1000));
+}
+
+/** Compact countdown label for the wreck tracker. */
+export function vehicleRespawnLabel(seconds: number): string {
+  return seconds > 0 ? `${seconds}s` : 'READY';
+}
 const COMPASS_CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 const COMPASS_PX_PER_DEG = 4;
 const COMPASS_CENTER_PX = 190;
@@ -71,10 +149,29 @@ interface TimedItem {
   faded?: boolean;
 }
 
+export interface HudSafetyMember {
+  id: string;
+  name: string;
+  team: 'alpha' | 'bravo';
+  color: string;
+  emblem: string;
+  isBot: boolean;
+}
+
+export interface HudSafetyState {
+  selfId?: string;
+  hostId?: string;
+  members: HudSafetyMember[];
+  mutedIds: string[];
+}
+
 export interface HudCallbacks {
   onEnterBattle: () => void;
   onResume: () => void;
   onLeave: () => void;
+  onToggleMute?: (id: string) => void;
+  onReportPlayer?: (id: string) => void;
+  onKickPlayer?: (id: string) => void;
 }
 
 export interface HudLiveInfo {
@@ -95,6 +192,8 @@ export interface HudLiveInfo {
   vehicleAltitude: number;
   /** Vehicle vertical speed in m/s; positive is rising. */
   vehicleVerticalSpeed: number;
+  /** True when a flying vehicle rests on the ground, deck or ramp. */
+  vehicleLanded?: boolean;
   vehicleBoost: number;
   vehicleHealth: number;
   vehicleMaxHealth: number;
@@ -158,6 +257,7 @@ const HUD_HTML = /* html */ `
 
   <div class="bu-medals" data-ref="medals"></div>
   <div class="bu-popups" data-ref="popups"></div>
+  <div class="bu-vehicle-respawn" data-ref="vehicleRespawn" aria-label="Vehicle respawn timers" hidden></div>
   <div class="bu-dev-badge" data-ref="devBadge" title="Developer-only invulnerability is active">
     <b>DEVELOPER MODE</b><span>ACTIVE // INVULNERABLE</span>
   </div>
@@ -179,7 +279,8 @@ const HUD_HTML = /* html */ `
       <div class="bu-bar-row"><span class="bu-bar-label">SHIELD</span><div class="bu-bar shield"><i data-ref="shieldFill"></i></div><span class="bu-bar-num" data-ref="shieldNum">70</span></div>
       <div class="bu-bar-row"><span class="bu-bar-label">HEALTH</span><div class="bu-bar health"><i data-ref="healthFill"></i></div><span class="bu-bar-num" data-ref="healthNum">70</span></div>
       <div class="bu-gear-row">
-        <span class="bu-gear-item"><kbd>RMB</kbd> FRAG <b data-ref="fragCount">5</b></span>
+        <span class="bu-gear-item bu-gear-frag"><kbd>RMB</kbd> FRAG <b data-ref="fragCount">5</b></span>
+        <span class="bu-gear-item bu-gear-moab"><kbd>RMB</kbd> M.O.A.B. <b>∞</b></span>
         <span class="bu-gear-item"><kbd>G</kbd> PLASMA <b data-ref="plasmaCount">1</b></span>
         <span class="bu-gear-item"><kbd>X</kbd> BUBBLE <b data-ref="bubbleCount">1</b></span>
       </div>
@@ -232,7 +333,7 @@ const HUD_HTML = /* html */ `
 
   <div class="bu-scoreboard" data-ref="scoreboard"></div>
   <div class="bu-controls-hint" data-ref="controlsHint">
-    <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG</span><span><kbd>SHIFT</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span><span><kbd>G</kbd> PLASMA</span><span><kbd>F</kbd> MELEE</span><span><kbd>E</kbd> VEHICLE</span><span><kbd>X</kbd> BUBBLE</span><span><kbd>TAB</kbd> SCORES</span>
+    <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG / SKYBIKE M.O.A.B.</span><span><kbd>SHIFT</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span><span><kbd>G</kbd> PLASMA</span><span><kbd>F</kbd> MELEE</span><span><kbd>E</kbd> VEHICLE</span><span><kbd>X</kbd> BUBBLE</span><span><kbd>TAB</kbd> SCORES</span>
   </div>
   <div class="bu-fps" data-ref="fps"></div>
   <div class="bu-muted-tag" data-ref="mutedTag">AUDIO MUTED · [M]</div>
@@ -268,10 +369,10 @@ const HUD_HTML = /* html */ `
         <div class="bu-ctl"><kbd>W A S D</kbd><span>Move · hold forward to tactical sprint</span></div>
         <div class="bu-ctl"><kbd>MOUSE</kbd><span>Aim · steer vehicle while driving · aim turret when stopped</span></div>
         <div class="bu-ctl"><kbd>LMB</kbd><span>Fire weapon · vehicle weapons</span></div>
-        <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade</span></div>
+        <div class="bu-ctl"><kbd>RMB</kbd><span>Throw frag grenade · Skybike launches M.O.A.B.</span></div>
         <div class="bu-ctl"><kbd>SHIFT / MMB</kbd><span>Zoom / aim · Shift boosts Skybike only</span></div>
-        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike (hold altitude) / boost Raider, Goliath or Prowler</span></div>
-        <div class="bu-ctl"><kbd>C</kbd><span>Crouch / slide · descend Skybike</span></div>
+        <div class="bu-ctl"><kbd>SPACE</kbd><span>Jump / ascend Skybike or Gunship or lift off after landing / boost Raider, Goliath or Prowler</span></div>
+        <div class="bu-ctl"><kbd>C</kbd><span>Crouch / slide · descend and land Skybike or Gunship</span></div>
         <div class="bu-ctl"><kbd>R</kbd><span>Reload</span></div>
         <div class="bu-ctl"><kbd>G / Q</kbd><span>Plasma / frag grenade</span></div>
         <div class="bu-ctl"><kbd>F</kbd><span>Melee strike</span></div>
@@ -297,14 +398,35 @@ const HUD_HTML = /* html */ `
     <div class="bu-pause-title">PAUSED</div>
     <div class="bu-pause-sub">Your controls are released. The battle continues without your input.</div>
     <div class="bu-pause-controls">
-      <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG</span><span><kbd>SHIFT</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span>
+      <span><kbd>WASD</kbd> MOVE</span><span><kbd>LMB</kbd> FIRE</span><span><kbd>RMB</kbd> FRAG / SKYBIKE M.O.A.B.</span><span><kbd>SHIFT</kbd>/<kbd>MMB</kbd> ZOOM</span><span><kbd>R</kbd> RELOAD</span>
       <span><kbd>Q</kbd> FRAG</span><span><kbd>G</kbd> PLASMA</span><span><kbd>F</kbd> MELEE</span><span><kbd>E</kbd> VEHICLE</span>
       <span><kbd>X</kbd> BUBBLE</span><span><kbd>1</kbd>/<kbd>2</kbd> SWAP</span><span><kbd>Z</kbd> DROP</span><span><kbd>M</kbd> MUTE</span>
     </div>
+    <div class="bu-pause-roster" data-ref="pauseRoster"></div>
     <div class="bu-pause-actions">
       <button class="bu-btn primary" data-action="resume">RESUME BATTLE <span>▸</span></button>
       <button class="bu-btn danger" data-action="leave">LEAVE MATCH</button>
     </div>
+  </div>
+</div>
+
+<div class="bu-touch" data-ref="touch" role="group" aria-label="Touch controls">
+  <div class="bu-touch-look" data-touch-look></div>
+  <div class="bu-touch-stick" data-touch-stick><span class="bu-touch-knob"></span></div>
+  <div class="bu-touch-buttons">
+    <button type="button" data-touch="pause" class="bu-touch-pause">PAUSE</button>
+    <button type="button" data-touch="swap">SWAP</button>
+    <button type="button" data-touch="drop">DROP</button>
+    <button type="button" data-touch="melee">MELEE</button>
+    <button type="button" data-touch="zoom">AIM</button>
+    <button type="button" data-touch="fire">FIRE</button>
+    <button type="button" data-touch="jump">JUMP</button>
+    <button type="button" data-touch="crouch">CROUCH</button>
+    <button type="button" data-touch="reload">RELOAD</button>
+    <button type="button" data-touch="interact">USE</button>
+    <button type="button" data-touch="shield">SHIELD</button>
+    <button type="button" data-touch="frag">FRAG</button>
+    <button type="button" data-touch="moab">M.O.A.B.</button>
   </div>
 </div>
 `;
@@ -325,6 +447,9 @@ function weaponKillLabel(weapon: string): string {
     case 'infection': return 'INFECTION';
     case 'vehicle': return 'VEHICLE';
     case 'missile': return 'SKYBIKE MISSILE';
+    case 'moab': return 'M.O.A.B.';
+    case 'shell': return '120MM CANNON';
+    case 'grenade40': return '40MM GRENADE';
     case 'bubble': return 'BUBBLE';
     default: return weapon.toUpperCase();
   }
@@ -468,6 +593,8 @@ export class Hud {
 
   // Live timers / queues.
   private killfeedItems: TimedItem[] = [];
+  private wreckRows: { el: HTMLDivElement; name: HTMLElement; timer: HTMLElement; id: string; kind: VehicleKind | ''; secs: number }[] = [];
+  private wreckShown = false;
   private announceQueue: { text: string; subtitle?: string; tone: string; dur: number }[] = [];
   private announceBusyUntil = 0;
   private medalItems: TimedItem[] = [];
@@ -492,6 +619,8 @@ export class Hud {
   private scoreboardVisible = false;
   private resultsActive = false;
   private reducedMotion = false;
+  private safetyState: HudSafetyState = { members: [], mutedIds: [] };
+  private keyLabels: HudKeyLabels = { ...DEFAULT_KEY_LABELS };
 
   constructor(private container: HTMLElement, callbacks: HudCallbacks) {
     this.callbacks = callbacks;
@@ -503,7 +632,7 @@ export class Hud {
     const names = [
       'scoreAlpha', 'scoreBravo', 'modeLine', 'timer', 'barAlpha', 'barBravo', 'rosterAlpha', 'rosterBravo',
       'objArrow', 'objDist', 'objText', 'objExtra', 'killfeed', 'announce', 'announceMain', 'announceSub',
-      'medals', 'popups', 'crosshair', 'damageLayer', 'lockMsg', 'emblem', 'playerName', 'ping',
+      'medals', 'popups', 'vehicleRespawn', 'crosshair', 'damageLayer', 'lockMsg', 'emblem', 'playerName', 'ping',
       'shieldFill', 'shieldNum', 'healthFill', 'healthNum', 'fragCount', 'plasmaCount', 'bubbleCount',
       'radar', 'lockedNote', 'weaponRole', 'weaponName', 'ammoCur', 'ammoMax', 'reloadFill', 'reloadLabel',
       'slotPrimary', 'slotSecondary', 'vehSpeed', 'vehAlt', 'vehFlight', 'vehLock', 'vehHullFill', 'vehHullNum', 'vehBoostFill', 'countdown',
@@ -511,6 +640,7 @@ export class Hud {
       'fatalMsg', 'briefCode', 'briefMode', 'briefTitle', 'briefDesc', 'briefObjective', 'briefRoster',
       'compassTrack', 'compassBearing', 'devBadge', 'vehiclePrompt',
       'enterVehicleText', 'vehName', 'vehClass', 'vehHintText', 'vehBoostKey',
+      'pauseRoster', 'touch',
     ];
     for (const n of names) this.refs[n] = this.q(n);
     this.teamLabelAlpha = this.root.querySelector('.bu-score.alpha .bu-team-label') as HTMLElement;
@@ -612,6 +742,85 @@ export class Hud {
 
   setPaused(visible: boolean): void {
     this.root.classList.toggle('paused', visible);
+    if (visible) this.renderPauseRoster();
+  }
+
+  /** Updates HUD control text and gear labels when saved keybinds are active. */
+  setKeybinds(labels: Partial<HudKeyLabels>): void {
+    this.keyLabels = { ...DEFAULT_KEY_LABELS, ...labels };
+    const pause = this.root.querySelector('.bu-pause-controls');
+    if (pause) pause.innerHTML = pauseControlsHtml(this.keyLabels);
+    if (this.refs.controlsHint) this.refs.controlsHint.innerHTML = controlsHintHtml(this.keyLabels);
+    const setGearKey = (countEl: HTMLElement | undefined, key: keyof HudKeyLabels): void => {
+      const kbd = countEl?.parentElement?.querySelector('kbd');
+      if (kbd) kbd.textContent = this.keyLabels[key];
+    };
+    setGearKey(this.refs.plasmaCount, 'plasma');
+    setGearKey(this.refs.bubbleCount, 'shield');
+    const vKind = this.topCache.vehicleKind;
+    if (vKind) this.refs.vehHintText.innerHTML = vehicleHintHtml(vKind, this.keyLabels);
+    this.topCache.vehBoostKeyText = '';
+  }
+
+  /** Visibility gate for the touch control layer (coarse pointer devices only). */
+  setTouchControls(visible: boolean): void {
+    this.root.classList.toggle('touch-on', visible);
+  }
+
+  getTouchRoot(): HTMLElement | null {
+    return this.refs.touch ?? null;
+  }
+
+  /** Stores the human roster shown in the pause menu for mute, report and host kick. */
+  setSafetyState(state: HudSafetyState): void {
+    this.safetyState = {
+      selfId: state.selfId,
+      hostId: state.hostId,
+      members: state.members ?? [],
+      mutedIds: state.mutedIds ?? [],
+    };
+    // The roster is only visible while paused. Avoid rebuilding hidden DOM on
+    // every room or mute update; setPaused(true) renders the latest state.
+    if (this.root.classList.contains('paused')) this.renderPauseRoster();
+  }
+
+  private renderPauseRoster(): void {
+    const host = this.refs.pauseRoster;
+    if (!host) return;
+    host.replaceChildren();
+    const selfId = this.safetyState.selfId;
+    const isHost = Boolean(selfId && this.safetyState.hostId && selfId === this.safetyState.hostId);
+    const others = this.safetyState.members.filter((m) => !m.isBot && m.id !== selfId);
+    if (others.length === 0) return;
+    const title = document.createElement('div');
+    title.className = 'bu-pause-roster-title';
+    title.textContent = 'SQUAD CONTROLS';
+    host.appendChild(title);
+    for (const member of others) {
+      const row = document.createElement('div');
+      row.className = 'bu-pause-member';
+      const name = document.createElement('span');
+      name.className = 'bu-pause-member-name';
+      name.textContent = member.name;
+      row.appendChild(name);
+      const addButton = (label: string, cls: string, action: () => void): void => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `bu-pause-member-btn ${cls}`.trim();
+        btn.textContent = label;
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          action();
+        });
+        row.appendChild(btn);
+      };
+      const muted = this.safetyState.mutedIds.includes(member.id);
+      addButton(muted ? 'UNMUTE' : 'MUTE', muted ? 'is-on' : '', () => this.callbacks.onToggleMute?.(member.id));
+      addButton('REPORT', '', () => this.callbacks.onReportPlayer?.(member.id));
+      if (isHost) addButton('KICK', 'danger', () => this.callbacks.onKickPlayer?.(member.id));
+      host.appendChild(row);
+    }
   }
 
   setLocked(locked: boolean): void {
@@ -800,10 +1009,10 @@ export class Hud {
         rows.set(p.id, row);
       }
       row.epoch = epoch;
-      const emblemText = p.emblem || '▲';
-      if (row.emblemText !== emblemText) {
-        row.emblemText = emblemText;
-        row.emblem.textContent = emblemText;
+      const emblemMarkup = emblemSvg(p.emblem || '▲', 'bu-emblem-svg');
+      if (row.emblemText !== emblemMarkup) {
+        row.emblemText = emblemMarkup;
+        row.emblem.innerHTML = emblemMarkup;
       }
       if (row.emblemColor !== p.color) {
         row.emblemColor = p.color;
@@ -977,10 +1186,10 @@ export class Hud {
     }
     this.refs.devBadge.classList.toggle('show', Boolean(local.developerMode));
     const c = this.vitalsCache;
-    const emblemText = local.emblem || '▲';
-    if (c.emblem !== emblemText) {
-      c.emblem = emblemText;
-      this.refs.emblem.textContent = emblemText;
+    const emblemMarkup = emblemSvg(local.emblem || '▲', 'bu-emblem-svg');
+    if (c.emblem !== emblemMarkup) {
+      c.emblem = emblemMarkup;
+      this.refs.emblem.innerHTML = emblemMarkup;
     }
     if (c.emblemColor !== local.color) {
       c.emblemColor = local.color;
@@ -1289,6 +1498,35 @@ export class Hud {
     this.announceQueue.push({ text, subtitle, tone, dur });
   }
 
+  /** Feed line for a destroyed or rebuilt vehicle, shared by every vehicle kind. */
+  addVehicleFeed(kind: VehicleKind, action: 'destroyed' | 'respawned'): void {
+    const kf = this.refs.killfeed;
+    const norm = normalizeVehicleKind(kind);
+    const row = document.createElement('div');
+    row.className = `bu-kf-row bu-kf-vehicle is-${action}`;
+    row.dataset.vehicleKind = norm;
+    row.dataset.vehicleAction = action;
+    const name = document.createElement('span');
+    name.className = 'bu-kf-vname';
+    name.textContent = VEHICLE_SPECS[norm].name.toUpperCase();
+    const tag = document.createElement('span');
+    tag.className = 'bu-kf-weapon';
+    tag.textContent = action === 'destroyed' ? 'DESTROYED' : 'RESPAWNED';
+    row.append(name, ' ', tag);
+    if (action === 'destroyed') {
+      const eta = document.createElement('span');
+      eta.className = 'bu-kf-veta';
+      eta.textContent = `RESPAWN IN ${Math.round(VEHICLE_RESPAWN_MS / 1000)}s`;
+      row.append(' ', eta);
+    }
+    kf.appendChild(row);
+    this.killfeedItems.push({ el: row, until: performance.now() + 5600 });
+    while (this.killfeedItems.length > 5) {
+      const old = this.killfeedItems.shift()!;
+      old.el.remove();
+    }
+  }
+
   medal(label: string, medalId?: string): void {
     const el = document.createElement('div');
     el.className = 'bu-medal';
@@ -1336,6 +1574,80 @@ export class Hud {
 
   flashShieldBreak(): void {
     this.shieldFlashUntil = performance.now() + 420;
+  }
+
+  /**
+   * Vehicle wreck respawn timers. Rows are pooled and only touched when a wreck
+   * appears, changes second or rebuilds, so the per-frame path allocates nothing
+   * once the small pool exists.
+   */
+  private updateVehicleRespawn(info: HudLiveInfo): void {
+    const container = this.refs.vehicleRespawn;
+    const snap = this.lastSnapshot;
+    const rows = this.wreckRows;
+    let count = 0;
+    if (snap && snap.phase !== 'ended' && !this.resultsActive) {
+      for (let i = 0; i < snap.vehicles.length; i++) {
+        const v = snap.vehicles[i];
+        if (v.destroyedAt === null) continue;
+        let row = rows[count];
+        if (!row) {
+          const el = document.createElement('div');
+          el.className = 'bu-wreck-row';
+          el.innerHTML = '<i class="bu-wreck-mark" aria-hidden="true"></i><span class="bu-wreck-name"></span> <span class="bu-wreck-label">RESPAWN</span> <b class="bu-wreck-timer"></b>';
+          row = {
+            el,
+            name: el.querySelector('.bu-wreck-name') as HTMLElement,
+            timer: el.querySelector('.bu-wreck-timer') as HTMLElement,
+            id: '',
+            kind: '',
+            secs: -1,
+          };
+          rows.push(row);
+          container.appendChild(el);
+        }
+        const kind = normalizeVehicleKind(v.kind);
+        if (row.id !== v.id) {
+          row.id = v.id;
+          row.el.dataset.vehicleId = v.id;
+        }
+        if (row.kind !== kind) {
+          row.kind = kind;
+          row.el.dataset.vehicleKind = kind;
+          row.name.textContent = VEHICLE_SPECS[kind].name.toUpperCase();
+        }
+        const secs = vehicleRespawnSeconds(v.destroyedAt, info.serverNow);
+        if (row.secs !== secs) {
+          row.secs = secs;
+          row.el.dataset.seconds = String(secs);
+          row.timer.textContent = vehicleRespawnLabel(secs);
+          row.el.classList.toggle('is-ready', secs <= 0);
+        }
+        if (row.el.hidden) row.el.hidden = false;
+        count++;
+      }
+    }
+    for (let i = count; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row.el.hidden) {
+        row.el.hidden = true;
+        row.id = '';
+        row.kind = '';
+        row.secs = -1;
+        delete row.el.dataset.vehicleId;
+        delete row.el.dataset.vehicleKind;
+        delete row.el.dataset.seconds;
+        row.el.classList.remove('is-ready');
+        row.name.textContent = '';
+        row.timer.textContent = '';
+      }
+    }
+    const any = count > 0;
+    if (any !== this.wreckShown) {
+      this.wreckShown = any;
+      container.hidden = !any;
+      container.classList.toggle('show', any);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1469,7 +1781,9 @@ export class Hud {
           c.vehAlt = alt;
           this.refs.vehAlt.textContent = alt.toFixed(1);
         }
-        const flight = info.vehicleVerticalSpeed > 0.6 ? 'CLIMB' : info.vehicleVerticalSpeed < -0.6 ? 'DESCEND' : 'HOVER';
+        const flight = info.vehicleLanded
+          ? 'LANDED'
+          : info.vehicleVerticalSpeed > 0.6 ? 'CLIMB' : info.vehicleVerticalSpeed < -0.6 ? 'DESCEND' : 'HOVER';
         if (flight !== c.vehFlight) {
           c.vehFlight = flight;
           this.refs.vehFlight.textContent = flight;
@@ -1505,20 +1819,20 @@ export class Hud {
         }
         const vKind: VehicleKind = normalizeVehicleKind(info.vehicleKind);
         const vSpec = VEHICLE_SPECS[vKind];
-        const isBike = vSpec.flying;
+        const isAir = vSpec.flying;
         if (vKind !== c.vehicleKind) {
           c.vehicleKind = vKind;
           this.refs.vehName.textContent = vSpec.name;
           this.refs.vehClass.textContent = vSpec.className;
-          this.refs.vehHintText.innerHTML = vehicleHintHtml(vKind);
-          root.classList.toggle('skybike', isBike);
+          this.refs.vehHintText.innerHTML = vehicleHintHtml(vKind, this.keyLabels);
+          root.classList.toggle('skybike', isAir);
         }
-        const turbo = isBike && info.vehicleBoost > 0.15;
+        const turbo = isAir && info.vehicleBoost > 0.15;
         if (turbo !== c.turbo) {
           c.turbo = turbo;
           root.classList.toggle('turbo', turbo);
         }
-        const boostKey = isBike ? (turbo ? 'TURBO' : 'SHIFT') : 'SPACE';
+        const boostKey = isAir ? (turbo ? 'TURBO' : this.keyLabels.sprint) : this.keyLabels.jump;
         if (boostKey !== c.vehBoostKeyText) {
           c.vehBoostKeyText = boostKey;
           this.refs.vehBoostKey.textContent = boostKey;
@@ -1680,6 +1994,9 @@ export class Hud {
         this.refs.announce.classList.remove('show');
       }
     }
+
+    // Vehicle wreck respawn timers.
+    this.updateVehicleRespawn(info);
 
     // Radar (throttled to ~15 fps).
     this.radarAccum += dt;
@@ -1910,6 +2227,8 @@ export class Hud {
   dispose(): void {
     this.root.remove();
     this.killfeedItems = [];
+    this.wreckRows = [];
+    this.wreckShown = false;
     this.announceQueue = [];
     this.medalItems = [];
     this.popupItems = [];

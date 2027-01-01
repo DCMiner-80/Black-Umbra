@@ -1,24 +1,78 @@
 // Shared contracts used by both the browser client and the game server.
 
+import type { DailyChallengeBoard } from './challenges';
+
 export type Vec3 = [number, number, number];
 export type Team = 'alpha' | 'bravo';
 export type GameMode = 'slayer' | 'oddball' | 'ctf' | 'koth' | 'infection';
 export type PlaylistId = 'quick' | 'slayer' | 'objective' | 'infection';
-export type WeaponId = 'pulse' | 'sidearm' | 'shotgun' | 'sniper' | 'rocket' | 'voidblade' | 'turret';
+export type WeaponId =
+  | 'pulse'
+  | 'sidearm'
+  | 'shotgun'
+  | 'sniper'
+  | 'rocket'
+  | 'voidblade'
+  | 'smg'
+  | 'dmr'
+  | 'lmg'
+  | 'gl'
+  | 'turret';
 export type PickupWeaponId = Exclude<WeaponId, 'turret'>;
 export type EquipmentId = 'bubble';
 export type PowerupId = 'overshield' | 'grenades';
 export type GrenadeId = 'frag' | 'plasma';
 export type BotDifficulty = 'recruit' | 'normal' | 'heroic' | 'legendary';
-export type MapTheme = 'canyon' | 'citadel' | 'frost' | 'forge';
-export type VehicleKind = 'raider' | 'skybike' | 'goliath' | 'prowler';
+export type MapTheme = 'canyon' | 'citadel' | 'frost' | 'forge' | 'desert' | 'harbor';
+export type VehicleKind = 'raider' | 'skybike' | 'goliath' | 'prowler' | 'tank' | 'gunship';
+export type OperatorClass = 'assault' | 'recon' | 'heavy' | 'breacher';
 export type Quality = 'low' | 'medium' | 'high' | 'ultra';
 
 export interface PlayerProfile {
   name: string;
   color: string;
   emblem: string;
+  operator?: OperatorClass;
+  primaryWeapon?: PickupWeaponId;
 }
+
+export interface KeybindMap {
+  forward: string;
+  backward: string;
+  left: string;
+  right: string;
+  jump: string;
+  crouch: string;
+  sprint: string;
+  reload: string;
+  melee: string;
+  interact: string;
+  shield: string;
+  drop: string;
+  frag: string;
+  plasma: string;
+  voice: string;
+  scoreboard: string;
+}
+
+export const DEFAULT_KEYBINDS: KeybindMap = {
+  forward: 'KeyW',
+  backward: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  jump: 'Space',
+  crouch: 'KeyC',
+  sprint: 'ShiftLeft',
+  reload: 'KeyR',
+  melee: 'KeyF',
+  interact: 'KeyE',
+  shield: 'KeyX',
+  drop: 'KeyZ',
+  frag: 'KeyQ',
+  plasma: 'KeyG',
+  voice: 'KeyV',
+  scoreboard: 'Tab',
+};
 
 export interface GameSettings {
   sensitivity: number;
@@ -45,6 +99,12 @@ export interface GameSettings {
   developerKey: string;
   /** Developer-only Developer Mode request. Effective only when developerKey verifies server-side. */
   developerMode: boolean;
+  /** Rebindable keyboard controls. Missing entries fall back to DEFAULT_KEYBINDS. */
+  keybinds?: KeybindMap;
+  /** Read a connected gamepad in addition to keyboard and mouse. */
+  gamepadEnabled?: boolean;
+  /** Show on-screen touch controls on phones and tablets. */
+  touchControls?: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -67,6 +127,9 @@ export const DEFAULT_SETTINGS: GameSettings = {
   micGain: 1,
   developerKey: '',
   developerMode: false,
+  keybinds: { ...DEFAULT_KEYBINDS },
+  gamepadEnabled: true,
+  touchControls: true,
 };
 
 // ---------- Maps ----------
@@ -189,6 +252,8 @@ export interface PlayerInput {
   interact: boolean;
   equipment: boolean;
   drop: boolean;
+  /** Right-click M.O.A.B. release edge while piloting the Skybike. */
+  moab?: boolean;
 }
 
 export const EMPTY_INPUT: PlayerInput = {
@@ -209,6 +274,7 @@ export const EMPTY_INPUT: PlayerInput = {
   interact: false,
   equipment: false,
   drop: false,
+  moab: false,
 };
 
 // ---------- Weapons ----------
@@ -255,6 +321,8 @@ export interface PlayerSnapshot {
   team: Team;
   color: string;
   emblem: string;
+  /** Visual tactical operator archetype (defaults to 'assault'). */
+  operator?: OperatorClass;
   isBot: boolean;
   botDifficulty?: BotDifficulty;
   x: number;
@@ -270,6 +338,7 @@ export interface PlayerSnapshot {
   sliding?: boolean;
   mantling?: boolean;
   sprinting?: boolean;
+  crouching?: boolean;
   /** True only while this player has server-verified Developer Mode. */
   developerMode?: boolean;
   alive: boolean;
@@ -339,9 +408,9 @@ export interface HillState {
 
 export interface ProjectileSnapshot {
   id: string;
-  /** 'bolt' is a high-velocity physical sniper round; 'missile' is a Skybike seeking missile. */
-  kind: 'rocket' | 'frag' | 'plasma' | 'bolt' | 'missile';
-  /** Weapon that fired a 'bolt' projectile. */
+  /** 'bolt' is a high-velocity sniper round; 'missile' is seeking; 'shell' is a 120mm tank shell; 'grenade40' is an arcing 40mm GL round; 'moab' is the Skybike's falling mega-bomb. */
+  kind: 'rocket' | 'frag' | 'plasma' | 'bolt' | 'missile' | 'shell' | 'grenade40' | 'moab';
+  /** Weapon that fired a 'bolt' or 'grenade40' projectile. */
   weapon?: WeaponId;
   /** Locked enemy player id for a seeking missile; null when flying straight. */
   targetId?: string | null;
@@ -392,9 +461,9 @@ export interface VehicleSnapshot {
   boost: number;
   wheelSpin: number;
   destroyedAt: number | null;
-  /** Enemy player id currently auto-locked by a Skybike's seeking missiles. */
+  /** Enemy player id currently auto-locked by a Skybike's or Gunship's seeking missiles. */
   lockTargetId?: string | null;
-  /** Parked aim yaw offset from hull forward in radians (optional; old servers omit it). */
+  /** Parked turret aim yaw offset from hull forward in radians (optional; old servers omit it). */
   turretYaw?: number;
   /** Barrel elevation in radians, positive up (optional; old servers omit it). */
   turretPitch?: number;
@@ -424,6 +493,7 @@ export interface ChatMessage {
 export type GameEvent =
   | { id: number; type: 'shot'; playerId: string; weapon: WeaponId; origin: Vec3; dir: Vec3; hit: boolean; targetId?: string }
   | { id: number; type: 'missile'; playerId: string; origin: Vec3; targetId: string | null }
+  | { id: number; type: 'moab'; playerId: string; origin: Vec3 }
   | { id: number; type: 'hit'; by: string; target: string; damage: number; shieldBroken: boolean; headshot: boolean; killed: boolean }
   | {
       id: number;
@@ -434,12 +504,12 @@ export type GameEvent =
       victimId: string;
       victimName: string;
       victimTeam: Team;
-      weapon: WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble' | 'missile';
+      weapon: WeaponId | 'grenade' | 'melee' | 'fall' | 'infection' | 'vehicle' | 'bubble' | 'missile' | 'shell' | 'grenade40' | 'moab';
       headshot: boolean;
       teamKill: boolean;
       infected: boolean;
     }
-  | { id: number; type: 'explosion'; kind: 'rocket' | 'frag' | 'plasma' | 'missile'; x: number; y: number; z: number; radius: number; ownerId: string; team: Team }
+  | { id: number; type: 'explosion'; kind: 'rocket' | 'frag' | 'plasma' | 'missile' | 'shell' | 'grenade40' | 'moab'; x: number; y: number; z: number; radius: number; ownerId: string; team: Team }
   | { id: number; type: 'pickup'; playerId: string; item: string; x: number; y: number; z: number }
   | { id: number; type: 'flag'; action: 'taken' | 'dropped' | 'returned' | 'captured'; team: Team; playerId?: string; playerName?: string; x?: number; z?: number }
   | { id: number; type: 'ball'; action: 'taken' | 'dropped' | 'returned' | 'scored'; playerId?: string; playerName?: string }
@@ -512,7 +582,7 @@ export interface ReplayFrame {
 
 export interface ReplayEvent {
   t: number;
-  type: 'kill' | 'flag' | 'ball' | 'medal' | 'announce';
+  type: 'kill' | 'flag' | 'ball' | 'medal' | 'announce' | 'moab' | 'explosion' | 'vehicle';
   text: string;
   team?: Team | null;
   x?: number;
@@ -552,6 +622,7 @@ export interface MatchPlayerResult {
   name: string;
   team: Team;
   color: string;
+  emblem: string;
   isBot: boolean;
   kills: number;
   deaths: number;
@@ -592,6 +663,7 @@ export interface LobbyMember {
   name: string;
   color: string;
   emblem: string;
+  operator?: OperatorClass;
   isBot: boolean;
   team: Team;
   ready: boolean;
@@ -638,6 +710,49 @@ export interface QueueUpdate {
   mode: GameMode | null;
   humans: number;
   etaSeconds: number | null;
+  /** Number of players in your squad queue group, when queued from a lobby. */
+  squad?: number;
+}
+
+// ---------- Cloud accounts and leaderboards ----------
+
+/** Career counters stored with an optional cloud account and shown on the leaderboard. */
+export interface AccountCareer {
+  matches: number;
+  wins: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  captures: number;
+  medals: number;
+  xp: number;
+  winStreak: number;
+}
+
+/** Public account view returned to the signed-in player. Never includes the passphrase hash. */
+export interface AccountView {
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  cloudCode?: string;
+  career: AccountCareer;
+  /** Unused one-time recovery codes left on the account. */
+  recoveryCodesRemaining?: number;
+  /** Today's server-tracked daily challenges with this account's progress. */
+  dailyChallenges?: DailyChallengeBoard;
+}
+
+/** One row of the public global leaderboard. */
+export interface LeaderboardEntry {
+  rank: number;
+  name: string;
+  level: number;
+  rankName: string;
+  xp: number;
+  wins: number;
+  kills: number;
+  matches: number;
+  updatedAt: number;
 }
 
 // ---------- Network messages ----------
@@ -646,13 +761,20 @@ export interface ClientHello {
   name: string;
   color: string;
   emblem: string;
+  operator?: OperatorClass;
+  primaryWeapon?: PickupWeaponId;
   settings?: Partial<GameSettings>;
+  /** Local career level, used for skill-aware matchmaking. */
+  level?: number;
+  /** Secret token that resumes an active match after a short disconnect. */
+  resumeToken?: string;
 }
 
 export type ClientMessage =
   | ({ type: 'hello' } & ClientHello)
   | { type: 'listRooms' }
   | { type: 'queue'; playlist: PlaylistId }
+  | { type: 'roomQueue'; playlist: PlaylistId }
   | { type: 'cancelQueue' }
   | { type: 'createRoom'; name: string; playlist?: PlaylistId; settings?: Partial<RoomSettings> }
   | { type: 'joinRoom'; roomId?: string; code?: string }
@@ -664,6 +786,45 @@ export type ClientMessage =
   | { type: 'roomAddBot' }
   | { type: 'roomRemoveBot'; playerId: string }
   | { type: 'roomKick'; playerId: string }
+  | { type: 'reportPlayer'; playerId: string; reason: string }
+  | { type: 'cloudSave'; requestId: string; code?: string; data: string }
+  | { type: 'cloudLoad'; requestId: string; code: string }
+  | {
+      type: 'accountRegister';
+      requestId: string;
+      name: string;
+      passphrase: string;
+      career: AccountCareer;
+      cloudCode?: string;
+      saveData?: string;
+    }
+  | { type: 'accountLogin'; requestId: string; name: string; passphrase: string }
+  | {
+      type: 'accountSync';
+      requestId: string;
+      token: string;
+      career: AccountCareer;
+      cloudCode?: string;
+      saveData?: string;
+    }
+  | { type: 'accountLogout'; requestId: string; token: string }
+  | { type: 'accountMe'; requestId: string; token: string }
+  | {
+      type: 'accountChangePassphrase';
+      requestId: string;
+      token: string;
+      currentPassphrase: string;
+      newPassphrase: string;
+    }
+  | { type: 'accountGenerateRecoveryCodes'; requestId: string; token: string; currentPassphrase: string }
+  | {
+      type: 'accountRecover';
+      requestId: string;
+      name: string;
+      recoveryCode: string;
+      newPassphrase: string;
+    }
+  | { type: 'leaderboardGet'; requestId: string }
   | { type: 'roomStart' }
   | { type: 'roomRematch' }
   | { type: 'roomReturn' }
@@ -680,8 +841,23 @@ export interface VoicePresence {
   speaking: boolean;
 }
 
+/** One ICE server entry for WebRTC speech (STUN discovery or TURN relay). */
+export interface IceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+/** Reply from GET /api/voice-config on the game server. */
+export interface VoiceConfigResponse {
+  ok: boolean;
+  /** True when at least one TURN relay entry is included. */
+  relay: boolean;
+  iceServers: IceServerConfig[];
+}
+
 export type ServerMessage =
-  | { type: 'welcome'; id: string; profile: PlayerProfile; serverTime: number }
+  | { type: 'welcome'; id: string; profile: PlayerProfile; serverTime: number; resumeToken?: string; resumed?: boolean }
   | { type: 'rooms'; rooms: RoomSummary[] }
   | { type: 'room'; room: RoomState | null }
   | { type: 'roomList'; rooms: RoomSummary[] }
@@ -692,10 +868,33 @@ export type ServerMessage =
   | { type: 'chat'; message: ChatMessage }
   | { type: 'voiceSignal'; from: string; data: unknown }
   | { type: 'voicePresence'; presence: VoicePresence; members: string[] }
-  | { type: 'error'; message: string; code?: string }
+  | { type: 'error'; message: string; code?: string; requestId?: string }
   | { type: 'devMode'; unlocked: boolean; enabled: boolean }
   | { type: 'pong'; t: number; serverTime: number }
-  | { type: 'kicked'; reason: string };
+  | { type: 'kicked'; reason: string }
+  | {
+      type: 'cloudResult';
+      requestId: string;
+      ok: boolean;
+      action: 'save' | 'load';
+      code?: string;
+      data?: string;
+      updatedAt?: number;
+      message?: string;
+    }
+  | {
+      type: 'accountState';
+      requestId: string;
+      ok: boolean;
+      action?: 'register' | 'login' | 'sync' | 'logout' | 'me' | 'changePassphrase' | 'recoveryCodes' | 'recover';
+      message?: string;
+      token?: string;
+      account?: AccountView;
+      leaderboard?: LeaderboardEntry[];
+      /** Plain one-time recovery codes, sent only once in the generate reply. */
+      recoveryCodes?: string[];
+    }
+  | { type: 'leaderboard'; requestId?: string; entries: LeaderboardEntry[]; updatedAt?: number };
 
 // ---------- Misc ----------
 

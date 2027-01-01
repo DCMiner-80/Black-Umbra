@@ -643,7 +643,7 @@ describe('Reviewer D — movement and traversal stress', () => {
     }
   });
 
-  it('seeded fuzz traversal across all three built-in arenas never embeds, escapes bounds or produces NaN', () => {
+  it('seeded fuzz traversal across all three built-in arenas never embeds, escapes bounds or produces NaN', { timeout: 20000 }, () => {
     let totalSlides = 0;
     let totalSteps = 0;
     for (let mapIndex = 0; mapIndex < BUILTIN_MAPS.length; mapIndex++) {

@@ -99,6 +99,8 @@ const THEME_SATURATION: Record<MapTheme, number> = {
   citadel: 0.8,
   frost: 0.84,
   forge: 0.84,
+  desert: 0.85,
+  harbor: 0.82,
 };
 
 const GRADE_SHADER = {
@@ -214,6 +216,17 @@ const GRADE_SHADER = {
       hdr.r = texture2D(tDiffuse, uv + ca).r;
       hdr.g = texture2D(tDiffuse, uv).g;
       hdr.b = texture2D(tDiffuse, uv - ca).b;
+
+      // Subtle contrast-adaptive micro-sharpening to crisp up concrete, fabric and weapon detail.
+      vec2 texel = 1.0 / max(resolution, vec2(320.0));
+      vec3 nAvg = (
+        texture2D(tDiffuse, uv + vec2(texel.x, 0.0)).rgb +
+        texture2D(tDiffuse, uv - vec2(texel.x, 0.0)).rgb +
+        texture2D(tDiffuse, uv + vec2(0.0, texel.y)).rgb +
+        texture2D(tDiffuse, uv - vec2(0.0, texel.y)).rgb
+      ) * 0.25;
+      vec3 sharpDelta = clamp(hdr - nAvg, vec3(-0.18), vec3(0.18));
+      hdr = max(vec3(0.0), hdr + sharpDelta * (0.18 * gradeAmount));
 
       // Blast pulse: radial blur with chromatic separation when a nearby explosion hits.
       if (blast > 0.001 && radialBlur > 0.0001) {
@@ -777,6 +790,30 @@ const ENV_THEMES: Record<MapTheme, EnvTheme> = {
     bars: ['#d39a5e', '#c7b18f', '#9d9b93'],
     cloud: '#44464a',
   },
+  desert: {
+    top: '#24476e',
+    upper: '#5f82a3',
+    horizon: '#d8be98',
+    horizonGlow: '#f0d8b2',
+    ground: '#705e48',
+    groundDeep: '#2b2219',
+    sun: '#fff4dc',
+    sunGlow: '#f0c784',
+    bars: ['#e3be84', '#d6c3a5', '#c4a97d'],
+    cloud: '#c9bba8',
+  },
+  harbor: {
+    top: '#1b2631',
+    upper: '#3f5060',
+    horizon: '#7a8a97',
+    horizonGlow: '#aebcc7',
+    ground: '#222a32',
+    groundDeep: '#0d1217',
+    sun: '#eef4f8',
+    sunGlow: '#b8cad6',
+    bars: ['#c9a06a', '#9bb0be', '#cfd9e0'],
+    cloud: '#566470',
+  },
 };
 
 function drawEnvironment(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, t: EnvTheme): void {
@@ -796,13 +833,13 @@ function drawEnvironment(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2
 
   // Soft cloud bands above the horizon.
   ctx.save();
-  ctx.globalAlpha = 0.35;
+  ctx.globalAlpha = 0.4;
   const cloudRng = mulberry(1337);
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < 34; i++) {
     const cx = cloudRng() * w;
-    const cy = h * (0.18 + cloudRng() * 0.24);
-    const rw = 50 + cloudRng() * 150;
-    const rh = 8 + cloudRng() * 22;
+    const cy = h * (0.14 + cloudRng() * 0.28);
+    const rw = 55 + cloudRng() * 170;
+    const rh = 10 + cloudRng() * 24;
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rw);
     g.addColorStop(0, t.cloud);
     g.addColorStop(1, 'rgba(0,0,0,0)');
@@ -817,6 +854,21 @@ function drawEnvironment(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2
   }
   ctx.restore();
 
+  // Distant mountain / industrial silhouette line right along the horizon so reflections have realistic break-up.
+  ctx.save();
+  ctx.fillStyle = hexA(t.ground, 0.72);
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.52);
+  for (let x = 0; x <= w; x += 16) {
+    const a = (x / w) * Math.PI * 2;
+    const ridge = Math.sin(a * 3) * 0.012 + Math.sin(a * 7 + 1.1) * 0.008 + Math.cos(a * 13 + 0.5) * 0.005;
+    ctx.lineTo(x, h * (0.495 - Math.abs(ridge)));
+  }
+  ctx.lineTo(w, h * 0.53);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
   // Horizon glow band.
   const band = ctx.createLinearGradient(0, h * 0.36, 0, h * 0.6);
   band.addColorStop(0, 'rgba(0,0,0,0)');
@@ -827,18 +879,18 @@ function drawEnvironment(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2
   ctx.fillStyle = band;
   ctx.fillRect(0, h * 0.36, w, h * 0.24);
 
-  // Low sun with a wide warm halo.
+  // Sun with a wide atmospheric halo and intense specular core for metallic IBL highlights.
   const sunX = w * 0.5;
-  const sunY = h * 0.445;
-  const halo = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, h * 0.34);
-  halo.addColorStop(0, hexA(t.sunGlow, 0.85));
-  halo.addColorStop(0.35, hexA(t.sunGlow, 0.4));
+  const sunY = h * 0.42;
+  const halo = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, h * 0.36);
+  halo.addColorStop(0, hexA(t.sunGlow, 0.92));
+  halo.addColorStop(0.32, hexA(t.sunGlow, 0.42));
   halo.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = halo;
   ctx.fillRect(0, 0, w, h);
-  const core = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, h * 0.055);
-  core.addColorStop(0, hexA(t.sun, 1));
-  core.addColorStop(0.5, hexA(t.sun, 0.8));
+  const core = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, h * 0.065);
+  core.addColorStop(0, '#ffffff');
+  core.addColorStop(0.35, hexA(t.sun, 0.95));
   core.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = core;
   ctx.fillRect(sunX - h * 0.2, sunY - h * 0.2, h * 0.4, h * 0.4);

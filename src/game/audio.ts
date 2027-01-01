@@ -1241,6 +1241,37 @@ export class SoundSystem {
         this.routeTone(dest, 'sine', 88, 44, 0.1, 0.18 * v);
         break;
       }
+      case 'smg': {
+        // MP-7V Viper: crisp suppressed PDW snap + tight subsonic bolt pop.
+        this.routeNoise(dest, 0.048, 0.28 * v, 'bandpass', 2400, 1150, 1.6);
+        this.routeTone(dest, 'triangle', 260, 115, 0.045, 0.14 * v);
+        if (!remote) this.routeTone(dest, 'square', 1600, 820, 0.018, 0.04 * v);
+        break;
+      }
+      case 'dmr': {
+        // M14-EBR Marksman: sharp 7.62mm supersonic crack + resonant punch.
+        this.routeNoise(dest, 0.16, 0.48 * v, 'highpass', 1100, 620, 0.9);
+        this.routeNoise(dest, 0.12, 0.36 * v, 'bandpass', 2400, 850, 1.1);
+        this.routeTone(dest, 'sawtooth', 390, 78, 0.11, 0.24 * v);
+        this.routeTone(dest, 'sine', 110, 44, 0.18, 0.32 * v);
+        break;
+      }
+      case 'lmg': {
+        // M249-S Sawtooth: heavy booming belt-fed thump + metallic action clack.
+        this.routeNoise(dest, 0.11, 0.44 * v, 'bandpass', 1400, 520, 0.95);
+        this.routeTone(dest, 'sawtooth', 180, 64, 0.095, 0.22 * v);
+        this.routeTone(dest, 'sine', 96, 42, 0.15, 0.28 * v);
+        if (!remote) this.routeNoise(dest, 0.032, 0.14 * v, 'highpass', 2600, 1900, 1.4, 0.012);
+        break;
+      }
+      case 'gl': {
+        // M32-X Thumper: unmistakable hollow pneumatic 40mm thoomp.
+        this.routeTone(dest, 'sine', 210, 62, 0.19, 0.42 * v);
+        this.routeTone(dest, 'triangle', 140, 48, 0.14, 0.24 * v);
+        this.routeNoise(dest, 0.13, 0.28 * v, 'bandpass', 580, 240, 2.2);
+        if (!remote) this.routeTone(dest, 'square', 340, 180, 0.035, 0.07 * v, 0.02);
+        break;
+      }
     }
   }
 
@@ -1328,6 +1359,73 @@ export class SoundSystem {
     this.routeTone(dest, 'sawtooth', 140, 42, 0.24, 0.18 * v);
   }
 
+  /** Skybike M.O.A.B. release: heavy latch clunk and a long falling bomb whoosh. */
+  moabLaunch(x: number, y: number, z: number, nowMs: number): void {
+    if (!this.ctx) return;
+    if (!this.worldReady || !this.listenerReady) {
+      if (!this.canPlay(true)) return;
+      this.synthMoabLaunch(0.85, null);
+      return;
+    }
+    if (!this.canPlay(true)) return;
+    const occ = this.occlude(x, y, z, nowMs);
+    const plan = planSpatialVoice(x, y, z, this.listenerX, this.listenerY, this.listenerZ, this.listenerYaw, occ, this.voicePlan);
+    if (!Number.isFinite(plan.gain)) return;
+    const chain = this.acquireSpatialChain(Math.max(2200, plan.cutoffHz), plan.pan, 0.02);
+    const v = clampNumber(plan.gain * 1.1, 0.28, 0.9, 0.5);
+    this.synthMoabLaunch(v, chain ? chain.input : null);
+  }
+
+  private synthMoabLaunch(v: number, dest: AudioNode | null): void {
+    this.routeNoise(dest, 0.09, 0.42 * v, 'bandpass', 900, 260, 1.8);
+    this.routeTone(dest, 'sine', 120, 38, 0.22, 0.55 * v);
+    this.routeNoise(dest, 1.35, 0.32 * v, 'bandpass', 1500, 180, 1.2, 0.05);
+    this.routeTone(dest, 'sine', 520, 110, 1.25, 0.16 * v, 0.06);
+    this.routeTone(dest, 'triangle', 260, 54, 1.45, 0.2 * v, 0.08);
+  }
+
+  /** M.O.A.B. nuclear detonation: the loudest and longest sound in the game. */
+  moabAt(x: number, y: number, z: number, nowMs: number): void {
+    if (!this.ctx) return;
+    if (!this.worldReady || !this.listenerReady) {
+      if (!this.canPlay(true)) return;
+      this.synthMoab(1, null);
+      return;
+    }
+    if (!this.canPlay(true)) return;
+    const occ = this.occlude(x, y, z, nowMs);
+    const plan = planSpatialVoice(x, y, z, this.listenerX, this.listenerY, this.listenerZ, this.listenerYaw, occ, this.voicePlan);
+    if (!Number.isFinite(plan.gain)) return;
+    // Blast bass carries through walls and terrain; keep the low-pass open so the boom stays huge at range.
+    const chain = this.acquireSpatialChain(Math.max(3200, plan.cutoffHz), plan.pan, 0.02);
+    const v = clampNumber(plan.gain * 1.6, 0.34, 1.2, 0.8);
+    this.synthMoab(v, chain ? chain.input : null);
+  }
+
+  private synthMoab(v: number, dest: AudioNode | null): void {
+    // Bright thermal flash crack, then a wall of low noise.
+    this.routeNoise(dest, 0.09, 0.85 * v, 'highpass', 3200, 1200, 0.7);
+    this.routeNoise(dest, 0.55, 1.0 * v, 'lowpass', 1800, 120, 0.6, 0.015);
+    // Sub-bass pressure wave: layered detuned boom.
+    this.routeTone(dest, 'sine', 64, 22, 1.9, 1.05 * v);
+    this.routeTone(dest, 'triangle', 42, 16, 2.6, 0.9 * v, 0.02);
+    this.routeTone(dest, 'sawtooth', 110, 28, 0.5, 0.32 * v, 0.01, 260);
+    // Crackling fireball and tearing pressure front.
+    this.routeNoise(dest, 0.42, 0.5 * v, 'bandpass', 2200, 800, 0.9, 0.08);
+    this.routeNoise(dest, 1.1, 0.38 * v, 'lowpass', 700, 90, 0.8, 0.18);
+    // Rolling rumble tail that carries across the whole map.
+    this.routeNoise(dest, 3.4, 0.55 * v, 'lowpass', 260, 42, 0.9, 0.32);
+    this.routeTone(dest, 'sine', 48, 18, 3.8, 0.62 * v, 0.28);
+    this.routeNoise(dest, 2.8, 0.4 * v, 'lowpass', 190, 32, 0.7, 1.15);
+    this.routeTone(dest, 'triangle', 34, 15, 3.2, 0.45 * v, 1.2);
+    // Late mushroom-cloud rumble, drifting low drone and debris crackle.
+    this.routeNoise(dest, 2.4, 0.3 * v, 'lowpass', 130, 30, 0.8, 2.4);
+    this.routeTone(dest, 'sine', 30, 20, 4.5, 0.32 * v, 2.2);
+    this.routeNoise(dest, 0.8, 0.16 * v, 'bandpass', 900, 240, 1.4, 1.6);
+    this.routeNoise(dest, 0.6, 0.12 * v, 'bandpass', 1400, 500, 1.6, 3.0);
+    this.routeNoise(dest, 1.8, 0.18 * v, 'lowpass', 160, 38, 0.9, 4.2);
+  }
+
   /**
    * Small brass casing tinkle when a shell hits the deck. Spatialized and
    * occluded like other world sounds, with a short cooldown so bursts stay clean.
@@ -1363,7 +1461,7 @@ export class SoundSystem {
    * cues bypass wall occlusion but run through a low-pass set by whiz.lowpassHz.
    */
   bulletWhiz(origin: Vec3, dir: Vec3, weapon: WeaponId, local: boolean, nowMs: number): void {
-    if (local || weapon === 'rocket' || weapon === 'voidblade') return;
+    if (local || weapon === 'rocket' || weapon === 'voidblade' || weapon === 'gl') return;
     const ctx = this.ctx;
     if (!ctx || ctx.state === 'closed' || this.muted) return;
     if (!this.listenerReady) return;
@@ -1499,6 +1597,40 @@ export class SoundSystem {
     this.tone('sine', 105, 60, 0.1, 0.14);
   }
 
+  /** Heavy touchdown thud and dust-settle hiss for a landing Skybike or Gunship. */
+  vehicleLand(volume = 1): void {
+    if (!this.canPlay()) return;
+    const v = clampNumber(volume, 0, 1, 1);
+    if (v <= 0.01) return;
+    this.noise(0.28, 0.34 * v, 'lowpass', 420, 95, 1);
+    this.noise(0.14, 0.12 * v, 'bandpass', 1100, 420, 1.3, 0.02);
+    this.tone('sine', 92, 42, 0.3, 0.4 * v);
+    this.tone('triangle', 58, 34, 0.42, 0.24 * v, 0.02);
+    this.tone('sine', 1240, 920, 0.08, 0.03 * v, 0.05);
+  }
+
+  /** Radio-style wreck alert when a vehicle is destroyed. `near` is 0..1 proximity. */
+  vehicleDestroyedCue(near = 1): void {
+    if (!this.canPlay()) return;
+    const v = clampNumber(near, 0, 1, 1);
+    if (v <= 0.01) return;
+    this.noise(0.3, 0.17 * v, 'lowpass', 360, 120, 1);
+    this.tone('sawtooth', 180, 82, 0.22, 0.11 * v);
+    this.tone('square', 470, 330, 0.08, 0.05 * v, 0.04);
+    this.tone('square', 470, 330, 0.08, 0.045 * v, 0.15);
+  }
+
+  /** Rising confirmation beeps when a wrecked vehicle rebuilds at its pad. */
+  vehicleRespawnCue(near = 1): void {
+    if (!this.canPlay()) return;
+    const v = clampNumber(near, 0, 1, 1);
+    if (v <= 0.01) return;
+    this.tone('triangle', 330, 440, 0.1, 0.09 * v);
+    this.tone('triangle', 550, 660, 0.12, 0.09 * v, 0.09);
+    this.tone('sine', 880, 990, 0.18, 0.06 * v, 0.2);
+    this.noise(0.1, 0.035 * v, 'highpass', 2600, 3400, 1, 0.2);
+  }
+
   footstep(theme: MapTheme): void {
     if (!this.canPlay()) return;
     this.stepFlip = !this.stepFlip;
@@ -1509,6 +1641,14 @@ export class SoundSystem {
     } else if (theme === 'frost') {
       this.noise(0.085, 0.085, 'highpass', 1500 * p, 900, 1.2);
       this.noise(0.06, 0.045, 'lowpass', 380, 200, 1);
+    } else if (theme === 'harbor') {
+      // Wet rain-slicked dock asphalt: crisp boot tap with faint water hiss.
+      this.noise(0.05, 0.072, 'bandpass', 1200 * p, 700, 1.8);
+      this.noise(0.04, 0.042, 'highpass', 2600 * p, 1800, 1.0);
+    } else if (theme === 'desert') {
+      // Gritty runway concrete and windblown sand crunch.
+      this.noise(0.068, 0.078, 'bandpass', 1350 * p, 620, 1.4);
+      this.noise(0.055, 0.055, 'lowpass', 460 * p, 190, 1.1);
     } else {
       this.noise(0.06, 0.075, 'lowpass', 420 * p, 170, 1.1);
       this.noise(0.03, 0.03, 'bandpass', 1600 * p, 1100, 2);

@@ -19,7 +19,8 @@ describe('tunnel-publish.ps1 preflight', () => {
     expect(publishScript).toContain("$weaponsSource -match 'goliath'");
     expect(publishScript).toContain("$weaponsSource -match 'prowler'");
     expect(publishScript).toContain('OLD build');
-    expect(publishScript).toContain('freebuff/halo-3-hybrid-shooter-orchestration-plan');
+    expect(publishScript).toContain('git switch main');
+    expect(publishScript).not.toContain('freebuff/halo-3-hybrid-shooter-orchestration-plan');
     expect(publishScript).toContain('The stable server was not changed.');
 
     const preflightAt = publishScript.indexOf('Project source check passed');
@@ -67,14 +68,15 @@ describe('tunnel-publish.ps1 preflight', () => {
 });
 
 describe('README publish and voice docs', () => {
-  it('documents the exact PC publish steps and warns against main or old folders', () => {
+  it('documents the exact PC publish steps from main and warns against old folders', () => {
     const publishSection = readme.slice(readme.indexOf('To publish newer game changes'), readme.indexOf('Freebuff community page'));
     expect(publishSection).toContain('git fetch origin');
-    expect(publishSection).toContain('git switch freebuff/halo-3-hybrid-shooter-orchestration-plan');
+    expect(publishSection).toContain('git switch main');
     expect(publishSection).toContain('git pull');
     expect(publishSection).toContain('npm run tunnel:publish');
-    expect(publishSection).toContain('Do not publish from `main` or an old checkout');
-    expect(publishSection).toContain('old 4-map build');
+    expect(publishSection).toContain('Do not publish from an old branch or old checkout');
+    expect(publishSection).toContain('Publish from `main`, the merged current build');
+    expect(publishSection).not.toContain('git switch freebuff/halo-3-hybrid-shooter-orchestration-plan');
     expect(publishSection).toContain('Before it stops anything');
     expect(publishSection).toContain('After the restart');
     expect(publishSection).toContain('cinder_reach');

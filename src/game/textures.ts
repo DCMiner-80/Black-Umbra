@@ -367,7 +367,7 @@ export class TextureKit {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    tex.anisotropy = String(this.quality) === 'ultra' ? 8 : 4;
+    tex.anisotropy = 8;
     tex.repeat.set(repeat, repeat);
     tex.needsUpdate = true;
     this.textures.push(tex);
@@ -881,6 +881,8 @@ const ROCK_PAL: Record<MapTheme, { dark: RGB; mid: RGB; light: RGB; moss: RGB; c
   citadel: { dark: rgbOf('#272a2e'), mid: rgbOf('#565c62'), light: rgbOf('#8c9399'), moss: rgbOf('#5a6062'), crack: rgbOf('#15171a') },
   frost: { dark: rgbOf('#405363'), mid: rgbOf('#748694'), light: rgbOf('#b6c4ce'), moss: rgbOf('#e0e9ef'), crack: rgbOf('#24313d') },
   forge: { dark: rgbOf('#2c2a28'), mid: rgbOf('#59554e'), light: rgbOf('#8d877c'), moss: rgbOf('#6e5a40'), crack: rgbOf('#171513') },
+  desert: { dark: rgbOf('#524030'), mid: rgbOf('#9a7e5c'), light: rgbOf('#cbb089'), moss: rgbOf('#7c7352'), crack: rgbOf('#2b2016') },
+  harbor: { dark: rgbOf('#252a2f'), mid: rgbOf('#4c545b'), light: rgbOf('#7d8790'), moss: rgbOf('#45554a'), crack: rgbOf('#13171b') },
 };
 
 const METAL_PAL: Record<MapTheme, { dark: RGB; base: RGB; light: RGB; paint: RGB; grime: RGB; rivet: string }> = {
@@ -888,6 +890,8 @@ const METAL_PAL: Record<MapTheme, { dark: RGB; base: RGB; light: RGB; paint: RGB
   citadel: { dark: rgbOf('#1d2023'), base: rgbOf('#474c51'), light: rgbOf('#868d93'), paint: rgbOf('#5b4e3d'), grime: rgbOf('#242629'), rivet: '#b5bcc2' },
   frost: { dark: rgbOf('#2a343c'), base: rgbOf('#596771'), light: rgbOf('#b3c0c8'), paint: rgbOf('#4a5a65'), grime: rgbOf('#d2dde3'), rivet: '#dbe4e9' },
   forge: { dark: rgbOf('#25231f'), base: rgbOf('#4f4b43'), light: rgbOf('#8e887c'), paint: rgbOf('#7a5f3f'), grime: rgbOf('#2a2621'), rivet: '#c2b9a9' },
+  desert: { dark: rgbOf('#36322b'), base: rgbOf('#6c6455'), light: rgbOf('#a89d8a'), paint: rgbOf('#8b7a5e'), grime: rgbOf('#4c3d2d'), rivet: '#cfc4b0' },
+  harbor: { dark: rgbOf('#1d242b'), base: rgbOf('#43505c'), light: rgbOf('#7e8e9b'), paint: rgbOf('#374b5a'), grime: rgbOf('#3d2b1f'), rivet: '#b5c2cc' },
 };
 
 const CRATE_PAL: Record<MapTheme, { dark: RGB; base: RGB; light: RGB; band: RGB; bandDark: RGB; mark: RGB; grime: RGB }> = {
@@ -895,6 +899,8 @@ const CRATE_PAL: Record<MapTheme, { dark: RGB; base: RGB; light: RGB; band: RGB;
   citadel: { dark: rgbOf('#242629'), base: rgbOf('#4c4f4b'), light: rgbOf('#7d8078'), band: rgbOf('#b8874f'), bandDark: rgbOf('#1d1e1e'), mark: rgbOf('#d6d1c1'), grime: rgbOf('#2c2b28') },
   frost: { dark: rgbOf('#3a2b22'), base: rgbOf('#8a5a3a'), light: rgbOf('#c99a70'), band: rgbOf('#e0e7ea'), bandDark: rgbOf('#2c353c'), mark: rgbOf('#eee6d8'), grime: rgbOf('#c6d2d6') },
   forge: { dark: rgbOf('#24211d'), base: rgbOf('#555047'), light: rgbOf('#8e8679'), band: rgbOf('#c7954f'), bandDark: rgbOf('#1f1c18'), mark: rgbOf('#ded3bc'), grime: rgbOf('#302a22') },
+  desert: { dark: rgbOf('#332c22'), base: rgbOf('#7d6f56'), light: rgbOf('#b0a186'), band: rgbOf('#c2893e'), bandDark: rgbOf('#241f18'), mark: rgbOf('#ebe1cc'), grime: rgbOf('#4b3d2c') },
+  harbor: { dark: rgbOf('#241b17'), base: rgbOf('#7b3d2c'), light: rgbOf('#aa6048'), band: rgbOf('#d19c3e'), bandDark: rgbOf('#1c1e22'), mark: rgbOf('#e4dfd4'), grime: rgbOf('#2c2824') },
 };
 
 const STONE_PAL: Record<MapTheme, { dark: RGB; base: RGB; light: RGB; seam: RGB; moss: RGB; glyph: string; glow: string }> = {
@@ -902,6 +908,8 @@ const STONE_PAL: Record<MapTheme, { dark: RGB; base: RGB; light: RGB; seam: RGB;
   citadel: { dark: rgbOf('#282c30'), base: rgbOf('#4d5257'), light: rgbOf('#7b8287'), seam: rgbOf('#17191c'), moss: rgbOf('#545a5d'), glyph: '#14171a', glow: '#c49a62' },
   frost: { dark: rgbOf('#41515e'), base: rgbOf('#71818d'), light: rgbOf('#a8b6c0'), seam: rgbOf('#1c2731'), moss: rgbOf('#d5e0e7'), glyph: '#1c2832', glow: '#b7cbd6' },
   forge: { dark: rgbOf('#2d2b27'), base: rgbOf('#565149'), light: rgbOf('#868074'), seam: rgbOf('#191714'), moss: rgbOf('#705b40'), glyph: '#171512', glow: '#c99c5a' },
+  desert: { dark: rgbOf('#5c5243'), base: rgbOf('#918571'), light: rgbOf('#beb19b'), seam: rgbOf('#332c22'), moss: rgbOf('#7e7257'), glyph: '#362e23', glow: '#d4ae72' },
+  harbor: { dark: rgbOf('#31373d'), base: rgbOf('#5a626a'), light: rgbOf('#8a939c'), seam: rgbOf('#1a1f24'), moss: rgbOf('#4a5c51'), glyph: '#1a2026', glow: '#bfa06e' },
 };
 
 // ---------------------------------------------------------------------------
@@ -974,6 +982,10 @@ function buildGround(theme: MapTheme, seed: number): SurfaceBuffers {
       return buildFrostGround(seed);
     case 'forge':
       return buildForgeGround(seed);
+    case 'desert':
+      return buildDesertGround(seed);
+    case 'harbor':
+      return buildHarborGround(seed);
   }
 }
 
@@ -1217,12 +1229,134 @@ function buildForgeGround(seed: number): SurfaceBuffers {
   return { color: col.canvas, height: hgt.canvas, rough: rgh.canvas, metal: null };
 }
 
+function buildDesertGround(seed: number): SurfaceBuffers {
+  const size = 512;
+  const col = makeLayer(size);
+  const hgt = makeLayer(size);
+  const rgh = makeLayer(size);
+  const noise = new Noise(seed);
+  const nCr = new Noise(seed ^ 0x62ed371b);
+  const rgb = [0, 0, 0];
+  const sandDark = rgbOf('#6c5a44');
+  const sandMid = rgbOf('#998262');
+  const sandLight = rgbOf('#c2aa84');
+  const tarmac = rgbOf('#575249');
+  const seamC = rgbOf('#2c261f');
+  const paintLine = rgbOf('#d9bc7a');
+  const cells = 4;
+  const cellPx = size / cells;
+
+  for (let y = 0; y < size; y++) {
+    const v = (y + 0.5) / size;
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size;
+      const big = noise.fbm(u, v, 4, 4, 0.54);
+      const med = noise.fbm(u, v, 14, 3, 0.5);
+      const fine = noise.fbm(u, v, 48, 2, 0.5);
+      const cxi = Math.floor(x / cellPx);
+      const cyi = Math.floor(y / cellPx);
+      const fx = x - cxi * cellPx;
+      const fy = y - cyi * cellPx;
+      const edge = Math.min(fx, cellPx - fx, fy, cellPx - fy);
+      const seam = 1 - smoothstep(0.8, 3.2, edge);
+      const slabRnd = hashCell(cxi, cyi, seed);
+      const ridge = nCr.ridged(u, v, 6, 3);
+      const crackM = smoothstep(0.84, 0.98, ridge) * (0.45 + 0.55 * med);
+      const driftSand = smoothstep(0.42, 0.7, noise.fbm(u, v, 3, 3, 0.55));
+      const windRip = 0.5 + 0.5 * Math.sin((u * 14 + big * 1.4) * TAU);
+
+      // Sun-baked concrete airfield apron slabs partially covered by windblown desert sand.
+      ramp3(sandDark, tarmac, sandLight, clamp01(0.28 + big * 0.36 + (slabRnd - 0.5) * 0.2 + fine * 0.14), rgb);
+      tint(rgb, sandMid, driftSand * (0.58 + 0.22 * windRip));
+      tint(rgb, sandLight, driftSand * windRip * 0.25);
+      tint(rgb, seamC, seam * (1 - driftSand * 0.65) * 0.85);
+      tint(rgb, seamC, crackM * 0.72);
+      // Faded taxiway edge markings along one slab line.
+      const stripe = cxi === 1 && fx > 8 && fx < 16 && (y % 48) < 28 ? (1 - driftSand * 0.65) * 0.55 : 0;
+      tint(rgb, paintLine, stripe);
+
+      writeRgb(col, x, y, size, rgb);
+      writeGray(hgt, x, y, size, clamp01(0.5 + (big - 0.5) * 0.24 + fine * 0.16 + driftSand * windRip * 0.12 - seam * 0.45 - crackM * 0.35));
+      writeGray(rgh, x, y, size, clamp01(0.88 + driftSand * 0.08 + (fine - 0.5) * 0.12 - seam * 0.08));
+    }
+  }
+  commit(col);
+  commit(hgt);
+  commit(rgh);
+
+  drawFractures(col.ctx, size, mulberry32(seed ^ 0x1a3f5a7b), 7, 'rgba(30,24,18,0.45)', 1.1);
+  drawFractures(hgt.ctx, size, mulberry32(seed ^ 0x1a3f5a7b), 7, 'rgba(0,0,0,0.68)', 1.3);
+  drawScratches(col.ctx, size, mulberry32(seed ^ 0x4b7c1f43), 26, 'rgba(218,195,155,1)', 0.05, 0.14, 10, 40, 0.9);
+
+  return { color: col.canvas, height: hgt.canvas, rough: rgh.canvas, metal: null };
+}
+
+function buildHarborGround(seed: number): SurfaceBuffers {
+  const size = 512;
+  const col = makeLayer(size);
+  const hgt = makeLayer(size);
+  const rgh = makeLayer(size);
+  const noise = new Noise(seed);
+  const nCr = new Noise(seed ^ 0x33ed550b);
+  const rgb = [0, 0, 0];
+  const wetDark = rgbOf('#181d22');
+  const asphalt = rgbOf('#31373e');
+  const concrete = rgbOf('#525a63');
+  const seamC = rgbOf('#111519');
+  const safetyLine = rgbOf('#c99a45');
+  const cells = 4;
+  const cellPx = size / cells;
+
+  for (let y = 0; y < size; y++) {
+    const v = (y + 0.5) / size;
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size;
+      const big = noise.fbm(u, v, 4, 4, 0.52);
+      const med = noise.fbm(u, v, 14, 3, 0.5);
+      const fine = noise.fbm(u, v, 56, 2, 0.5);
+      const cxi = Math.floor(x / cellPx);
+      const cyi = Math.floor(y / cellPx);
+      const fx = x - cxi * cellPx;
+      const fy = y - cyi * cellPx;
+      const edge = Math.min(fx, cellPx - fx, fy, cellPx - fy);
+      const seam = 1 - smoothstep(0.9, 3.2, edge);
+      const slabRnd = hashCell(cxi, cyi, seed);
+      // Rain-slicked dockyard puddles create crisp glossy specular variation on the tarmac!
+      const puddle = smoothstep(0.56, 0.7, noise.fbm(u, v, 3, 3, 0.52));
+      const ridge = nCr.ridged(u, v, 6, 3);
+      const crackM = smoothstep(0.84, 0.985, ridge) * (1 - puddle * 0.7);
+
+      ramp3(wetDark, asphalt, concrete, clamp01(0.32 + big * 0.36 + (slabRnd - 0.5) * 0.18 + fine * 0.18), rgb);
+      tint(rgb, wetDark, puddle * 0.52);
+      tint(rgb, seamC, seam * 0.88);
+      tint(rgb, seamC, crackM * 0.75);
+      const lineMask = cyi === 2 && fy > 10 && fy < 17 ? (1 - puddle * 0.45) * 0.62 : 0;
+      tint(rgb, safetyLine, lineMask);
+
+      writeRgb(col, x, y, size, rgb);
+      // Puddles flatten micro-height for mirror-like reflections.
+      const baseH = clamp01(0.52 + (big - 0.5) * 0.22 + (fine - 0.5) * 0.24 - seam * 0.48 - crackM * 0.32);
+      writeGray(hgt, x, y, size, baseH * (1 - puddle * 0.82) + 0.46 * (puddle * 0.82));
+      writeGray(rgh, x, y, size, clamp01(0.82 - puddle * 0.68 + (fine - 0.5) * 0.16 - seam * 0.1));
+    }
+  }
+  commit(col);
+  commit(hgt);
+  commit(rgh);
+
+  drawFractures(col.ctx, size, mulberry32(seed ^ 0x5c3f1a7b), 6, 'rgba(10,13,18,0.5)', 1.1);
+  drawFractures(hgt.ctx, size, mulberry32(seed ^ 0x5c3f1a7b), 6, 'rgba(0,0,0,0.65)', 1.2);
+  drawScratches(col.ctx, size, mulberry32(seed ^ 0x7b2c1f43), 24, 'rgba(180,192,205,1)', 0.04, 0.14, 12, 42, 0.8);
+
+  return { color: col.canvas, height: hgt.canvas, rough: rgh.canvas, metal: null };
+}
+
 // ---------------------------------------------------------------------------
-// Builders: metal (256)
+// Builders: metal (512)
 // ---------------------------------------------------------------------------
 
 function buildMetal(theme: MapTheme, seed: number): SurfaceBuffers {
-  const size = layerSize(256);
+  const size = layerSize(512);
   const P = METAL_PAL[theme];
   const col = makeLayer(size);
   const hgt = makeLayer(size);
@@ -1238,21 +1372,23 @@ function buildMetal(theme: MapTheme, seed: number): SurfaceBuffers {
     for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size;
       const big = noise.fbm(u, v, 3, 4, 0.5);
-      const med = noise.fbm(u, v, 10, 3, 0.5);
-      const fine = noise.fbm(u, v, 32, 2, 0.5);
+      const med = noise.fbm(u, v, 12, 3, 0.5);
+      const fine = noise.fbm(u, v, 44, 2, 0.5);
+      const brushed = noise.value(u * 0.25, v, 64) * 0.6 + fine * 0.4;
       const cxi = Math.floor(x / cellPx);
       const cyi = Math.floor(y / cellPx);
       const fx = x - cxi * cellPx;
       const fy = y - cyi * cellPx;
       const edge = Math.min(fx, cellPx - fx, fy, cellPx - fy);
-      const seam = 1 - smoothstep(0.8, 2.8, edge);
+      const seam = 1 - smoothstep(1.2, 4.4, edge);
+      const edgeWear = (1 - smoothstep(3.5, 11.0, edge)) * smoothstep(0.45, 0.8, med) * 0.45;
       const panelRnd = hashCell(cxi, cyi, seed);
       const paintAmt = clamp01(smoothstep(0.32, 0.62, big) * 0.8 + (panelRnd > 0.55 ? 0.35 : 0));
-      const t = clamp01(0.28 + big * 0.45 + fine * 0.16 + (panelRnd - 0.5) * 0.2);
+      const t = clamp01(0.28 + big * 0.42 + brushed * 0.18 + (panelRnd - 0.5) * 0.2);
 
       ramp3(P.dark, P.base, P.light, t, rgb);
       tint(rgb, P.paint, smoothstep(0.35, 0.95, paintAmt) * 0.72);
-      tint(rgb, P.light, smoothstep(0.66, 0.82, med) * 0.5);
+      tint(rgb, P.light, smoothstep(0.66, 0.82, med) * 0.5 + edgeWear);
       tint(rgb, P.grime, smoothstep(0.58, 0.85, fine) * 0.28);
       tint(rgb, P.dark, seam * 0.9);
       const ao = 0.88 + 0.12 * big;
@@ -1261,9 +1397,9 @@ function buildMetal(theme: MapTheme, seed: number): SurfaceBuffers {
       rgb[2] *= ao;
 
       writeRgb(col, x, y, size, rgb);
-      writeGray(hgt, x, y, size, clamp01(0.52 + (big - 0.5) * 0.24 + fine * 0.12 - seam * 0.55));
-      writeGray(rgh, x, y, size, clamp01(0.5 + (med - 0.5) * 0.34 - seam * 0.08 - paintAmt * 0.06));
-      writeGray(met, x, y, size, clamp01(0.88 - paintAmt * 0.34 - seam * 0.3));
+      writeGray(hgt, x, y, size, clamp01(0.52 + (big - 0.5) * 0.24 + brushed * 0.12 - seam * 0.55));
+      writeGray(rgh, x, y, size, clamp01(0.48 + (med - 0.5) * 0.34 - seam * 0.08 - paintAmt * 0.06 - edgeWear * 0.25));
+      writeGray(met, x, y, size, clamp01(0.88 - paintAmt * 0.34 - seam * 0.3 + edgeWear * 0.25));
     }
   }
   commit(col);
@@ -1274,16 +1410,16 @@ function buildMetal(theme: MapTheme, seed: number): SurfaceBuffers {
   // Rivets along the panel seams.
   for (let i = 0; i < panels; i++) {
     for (let k = 0; k < 5; k++) {
-      const off = 8 + k * ((cellPx - 16) / 4);
+      const off = 16 + k * ((cellPx - 32) / 4);
       const pts: [number, number][] = [
-        [i * cellPx + 9, off],
-        [i * cellPx + cellPx - 9, off],
-        [off, i * cellPx + 9],
-        [off, i * cellPx + cellPx - 9],
+        [i * cellPx + 18, off],
+        [i * cellPx + cellPx - 18, off],
+        [off, i * cellPx + 18],
+        [off, i * cellPx + cellPx - 18],
       ];
       for (const [px, py] of pts) {
-        drawRivet(col.ctx, size, px, py, 3.1, P.rivet, 'rgba(15,18,22,0.95)');
-        drawRivet(hgt.ctx, size, px, py, 3.4, '#ffffff', '#8a8a8a');
+        drawRivet(col.ctx, size, px, py, 5.2, P.rivet, 'rgba(15,18,22,0.95)');
+        drawRivet(hgt.ctx, size, px, py, 5.6, '#ffffff', '#8a8a8a');
       }
     }
   }
@@ -1291,10 +1427,10 @@ function buildMetal(theme: MapTheme, seed: number): SurfaceBuffers {
   // Grime drips.
   const dripRnd = mulberry32(seed ^ 0x2f9be6b1);
   col.ctx.save();
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 22; i++) {
     const px = dripRnd() * size;
     const py = dripRnd() * size;
-    const len = 18 + dripRnd() * 46;
+    const len = 32 + dripRnd() * 88;
     const g = col.ctx.createLinearGradient(px, py, px, py + len);
     g.addColorStop(0, rgbCss(P.grime, 0.34));
     g.addColorStop(1, rgbCss(P.grime, 0));
@@ -1303,26 +1439,26 @@ function buildMetal(theme: MapTheme, seed: number): SurfaceBuffers {
       for (let oy = -size; oy <= size; oy += size) {
         const x0 = px + ox;
         const y0 = py + oy;
-        if (x0 < -10 || x0 > size + 10 || y0 < -len || y0 > size) continue;
-        col.ctx.fillRect(x0 - 1.4, y0, 2.8, len);
+        if (x0 < -14 || x0 > size + 14 || y0 < -len || y0 > size) continue;
+        col.ctx.fillRect(x0 - 2.2, y0, 4.4, len);
       }
     }
   }
   col.ctx.restore();
 
-  drawScratches(col.ctx, size, mulberry32(seed ^ 0x5d1f3a21), 26, 'rgba(230,240,245,1)', 0.06, 0.28, 6, 26, 0.8);
-  drawScratches(col.ctx, size, mulberry32(seed ^ 0x77aa1100), 14, 'rgba(5,8,12,1)', 0.12, 0.3, 8, 30, 1.0);
-  drawScratches(hgt.ctx, size, mulberry32(seed ^ 0x77aa1100), 14, 'rgba(0,0,0,1)', 0.3, 0.5, 8, 30, 1.0);
+  drawScratches(col.ctx, size, mulberry32(seed ^ 0x5d1f3a21), 40, 'rgba(230,240,245,1)', 0.06, 0.28, 10, 44, 1.1);
+  drawScratches(col.ctx, size, mulberry32(seed ^ 0x77aa1100), 20, 'rgba(5,8,12,1)', 0.12, 0.3, 12, 48, 1.3);
+  drawScratches(hgt.ctx, size, mulberry32(seed ^ 0x77aa1100), 20, 'rgba(0,0,0,1)', 0.3, 0.5, 12, 48, 1.3);
 
   return { color: col.canvas, height: hgt.canvas, rough: rgh.canvas, metal: met.canvas };
 }
 
 // ---------------------------------------------------------------------------
-// Builders: crate (256)
+// Builders: crate (512 — corrugated military ISO container)
 // ---------------------------------------------------------------------------
 
 function buildCrate(theme: MapTheme, seed: number): SurfaceBuffers {
-  const size = layerSize(256);
+  const size = layerSize(512);
   const P = CRATE_PAL[theme];
   const col = makeLayer(size);
   const hgt = makeLayer(size);
@@ -1337,23 +1473,25 @@ function buildCrate(theme: MapTheme, seed: number): SurfaceBuffers {
     for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size;
       const big = noise.fbm(u, v, 4, 3, 0.5);
-      const fine = noise.fbm(u, v, 24, 2, 0.5);
+      const fine = noise.fbm(u, v, 36, 2, 0.5);
       const edge = Math.min(x, size - 1 - x, y, size - 1 - y);
-      const frame = 1 - smoothstep(frameW - 1, frameW + 1.5, edge);
-      const bevel = (1 - smoothstep(frameW, frameW + 6, edge)) * (1 - frame);
-      const ribPh = (u * 6) % 1;
-      const ribD = Math.min(ribPh, 1 - ribPh) * (size / 6);
-      const rib = (1 - smoothstep(2.2, 5.5, ribD)) * (1 - frame);
+      const frame = 1 - smoothstep(frameW - 1.5, frameW + 2.5, edge);
+      const bevel = (1 - smoothstep(frameW, frameW + 10, edge)) * (1 - frame);
+      // Corrugated steel container ribs (10 vertical corrugations across the panel).
+      const ribPh = (u * 10) % 1;
+      const ribD = Math.min(ribPh, 1 - ribPh) * (size / 10);
+      const rib = (1 - smoothstep(4.5, 10.5, ribD)) * (1 - frame);
+      const chip = smoothstep(0.68, 0.85, fine) * (frame * 0.4 + rib * 0.25);
 
       ramp3(P.dark, P.base, P.light, clamp01(0.3 + big * 0.42 + fine * 0.2), rgb);
-      tint(rgb, P.grime, smoothstep(0.62, 0.85, fine) * 0.22);
-      tint(rgb, P.light, frame * 0.24 + rib * 0.3);
-      tint(rgb, P.dark, bevel * 0.45);
+      tint(rgb, P.grime, smoothstep(0.62, 0.85, fine) * 0.24);
+      tint(rgb, P.light, frame * 0.24 + rib * 0.34 + chip * 0.4);
+      tint(rgb, P.dark, bevel * 0.48);
 
       writeRgb(col, x, y, size, rgb);
-      writeGray(hgt, x, y, size, clamp01(0.45 + (big - 0.5) * 0.2 + fine * 0.1 + frame * 0.34 + rib * 0.26 - bevel * 0.22));
-      writeGray(rgh, x, y, size, clamp01(0.56 + (big - 0.5) * 0.24 - frame * 0.08 + (fine - 0.5) * 0.16));
-      writeGray(met, x, y, size, clamp01(0.62 - bevel * 0.1 + (fine - 0.5) * 0.14));
+      writeGray(hgt, x, y, size, clamp01(0.42 + (big - 0.5) * 0.18 + fine * 0.08 + frame * 0.36 + rib * 0.32 - bevel * 0.22));
+      writeGray(rgh, x, y, size, clamp01(0.56 + (big - 0.5) * 0.24 - frame * 0.08 + (fine - 0.5) * 0.16 - chip * 0.25));
+      writeGray(met, x, y, size, clamp01(0.64 - bevel * 0.1 + (fine - 0.5) * 0.14 + chip * 0.25));
     }
   }
   commit(col);
@@ -1364,7 +1502,7 @@ function buildCrate(theme: MapTheme, seed: number): SurfaceBuffers {
   // Hazard stripe band across the middle.
   const bandTop = size * 0.43;
   const bandBot = size * 0.57;
-  const innerX = frameW + 7;
+  const innerX = frameW + 14;
   const innerW = size - innerX * 2;
   col.ctx.save();
   col.ctx.beginPath();
@@ -1373,14 +1511,14 @@ function buildCrate(theme: MapTheme, seed: number): SurfaceBuffers {
   col.ctx.fillStyle = rgbCss(P.band);
   col.ctx.fillRect(0, bandTop, size, bandBot - bandTop);
   col.ctx.fillStyle = rgbCss(P.bandDark);
-  const step = 26;
+  const step = 48;
   const bandH = bandBot - bandTop;
   for (let sx = -size; sx < size * 2; sx += step) {
     col.ctx.beginPath();
-    col.ctx.moveTo(sx, bandBot + 2);
-    col.ctx.lineTo(sx + 13, bandBot + 2);
-    col.ctx.lineTo(sx + 13 + bandH, bandTop - 2);
-    col.ctx.lineTo(sx + bandH, bandTop - 2);
+    col.ctx.moveTo(sx, bandBot + 4);
+    col.ctx.lineTo(sx + 24, bandBot + 4);
+    col.ctx.lineTo(sx + 24 + bandH, bandTop - 4);
+    col.ctx.lineTo(sx + bandH, bandTop - 4);
     col.ctx.closePath();
     col.ctx.fill();
   }
@@ -1393,54 +1531,54 @@ function buildCrate(theme: MapTheme, seed: number): SurfaceBuffers {
   hgt.ctx.fillRect(innerX, bandTop, innerW, bandH);
   hgt.ctx.restore();
 
-  // Stencil marks (abstract bars, arrow, barcode).
+  // Stencil marks (cargo unit markings, directional arrow, manifest barcode).
   col.ctx.save();
   col.ctx.fillStyle = rgbCss(P.mark);
-  col.ctx.globalAlpha = 0.72;
-  const mx = frameW + 14;
-  const my = frameW + 12;
-  col.ctx.fillRect(mx, my, 34, 7);
-  col.ctx.fillRect(mx, my + 12, 22, 5);
-  col.ctx.fillRect(mx, my + 22, 28, 5);
-  const ax = size - frameW - 36;
-  const ay = frameW + 12;
+  col.ctx.globalAlpha = 0.76;
+  const mx = frameW + 26;
+  const my = frameW + 24;
+  col.ctx.fillRect(mx, my, 68, 13);
+  col.ctx.fillRect(mx, my + 22, 44, 9);
+  col.ctx.fillRect(mx, my + 40, 56, 9);
+  const ax = size - frameW - 68;
+  const ay = frameW + 24;
   col.ctx.beginPath();
   col.ctx.moveTo(ax, ay);
-  col.ctx.lineTo(ax + 18, ay + 13);
-  col.ctx.lineTo(ax + 8, ay + 13);
-  col.ctx.lineTo(ax + 8, ay + 24);
-  col.ctx.lineTo(ax - 8, ay + 24);
-  col.ctx.lineTo(ax - 8, ay + 13);
-  col.ctx.lineTo(ax - 18, ay + 13);
+  col.ctx.lineTo(ax + 34, ay + 24);
+  col.ctx.lineTo(ax + 15, ay + 24);
+  col.ctx.lineTo(ax + 15, ay + 46);
+  col.ctx.lineTo(ax - 15, ay + 46);
+  col.ctx.lineTo(ax - 15, ay + 24);
+  col.ctx.lineTo(ax - 34, ay + 24);
   col.ctx.closePath();
   col.ctx.fill();
-  const bx0 = frameW + 16;
-  const by0 = size - frameW - 24;
-  for (let i = 0; i < 7; i++) {
-    const w = 1 + ((i * 7 + 3) % 3);
-    col.ctx.fillRect(bx0 + i * 5, by0, w, 14);
+  const bx0 = frameW + 28;
+  const by0 = size - frameW - 44;
+  for (let i = 0; i < 10; i++) {
+    const w = 2 + ((i * 7 + 3) % 5);
+    col.ctx.fillRect(bx0 + i * 9, by0, w, 26);
   }
   col.ctx.restore();
 
-  // Corner and edge bolts.
+  // Corner twist-lock castings and edge bolts.
   const bolts: [number, number][] = [
-    [12, 12],
-    [size - 12, 12],
-    [12, size - 12],
-    [size - 12, size - 12],
-    [size / 2, 12],
-    [size / 2, size - 12],
-    [12, size / 2],
-    [size - 12, size / 2],
+    [22, 22],
+    [size - 22, 22],
+    [22, size - 22],
+    [size - 22, size - 22],
+    [size / 2, 22],
+    [size / 2, size - 22],
+    [22, size / 2],
+    [size - 22, size / 2],
   ];
   for (const [px, py] of bolts) {
-    drawRivet(col.ctx, size, px, py, 3.4, rgbCss(P.mark), 'rgba(10,10,8,0.95)');
-    drawRivet(hgt.ctx, size, px, py, 3.8, '#ffffff', '#8c8c8c');
+    drawRivet(col.ctx, size, px, py, 6.2, rgbCss(P.mark), 'rgba(10,10,8,0.95)');
+    drawRivet(hgt.ctx, size, px, py, 6.8, '#ffffff', '#8c8c8c');
   }
 
-  drawScratches(col.ctx, size, mulberry32(seed ^ 0x2d91c3a7), 26, 'rgba(240,236,220,1)', 0.06, 0.22, 6, 24, 0.8);
-  drawScratches(col.ctx, size, mulberry32(seed ^ 0x6b2f44a1), 16, 'rgba(8,8,6,1)', 0.12, 0.3, 8, 28, 1.0);
-  drawScratches(hgt.ctx, size, mulberry32(seed ^ 0x6b2f44a1), 16, 'rgba(0,0,0,1)', 0.25, 0.45, 8, 28, 1.0);
+  drawScratches(col.ctx, size, mulberry32(seed ^ 0x2d91c3a7), 38, 'rgba(240,236,220,1)', 0.06, 0.24, 10, 44, 1.2);
+  drawScratches(col.ctx, size, mulberry32(seed ^ 0x6b2f44a1), 24, 'rgba(8,8,6,1)', 0.12, 0.3, 14, 52, 1.4);
+  drawScratches(hgt.ctx, size, mulberry32(seed ^ 0x6b2f44a1), 24, 'rgba(0,0,0,1)', 0.25, 0.45, 14, 52, 1.4);
 
   return { color: col.canvas, height: hgt.canvas, rough: rgh.canvas, metal: met.canvas };
 }
@@ -1682,7 +1820,7 @@ function buildGrate(theme: MapTheme, seed: number): SurfaceBuffers {
 // ---------------------------------------------------------------------------
 
 function buildArmor(seed: number): SurfaceBuffers {
-  const size = layerSize(256);
+  const size = layerSize(512);
   const col = makeLayer(size);
   const hgt = makeLayer(size);
   const rgh = makeLayer(size);
@@ -1700,10 +1838,10 @@ function buildArmor(seed: number): SurfaceBuffers {
     for (let x = 0; x < size; x++) {
       const u = (x + 0.5) / size;
       const big = noise.fbm(u, v, 6, 4, 0.5);
-      const fine = noise.fbm(u, v, 28, 2, 0.5);
+      const fine = noise.fbm(u, v, 40, 2, 0.5);
       const sy = Math.abs(v - 0.5) * size;
       const sx = Math.abs(u - 0.5) * size;
-      const seam = 1 - smoothstep(0.7, 2.0, Math.min(sy, sx));
+      const seam = 1 - smoothstep(1.2, 3.6, Math.min(sy, sx));
       const wear = smoothstep(0.62, 0.8, noise.fbm(u, v, 4, 2, 0.5));
 
       ramp3(dark, base, light, clamp01(0.25 + big * 0.45 + fine * 0.15), rgb);
@@ -1722,11 +1860,11 @@ function buildArmor(seed: number): SurfaceBuffers {
   commit(met);
 
   // Micro-scratches and scuffs.
-  drawScratches(col.ctx, size, mulberry32(seed ^ 0x7d3b1c9f), 58, scratch, 0.08, 0.3, 6, 26, 0.7);
-  drawScratches(col.ctx, size, mulberry32(seed ^ 0x1f9c4a33), 10, 'rgba(190,205,225,1)', 0.08, 0.2, 12, 34, 1.6);
-  drawScratches(col.ctx, size, mulberry32(seed ^ 0x52e7b0c1), 12, 'rgba(2,3,5,1)', 0.16, 0.34, 8, 26, 0.9);
-  drawScratches(hgt.ctx, size, mulberry32(seed ^ 0x7d3b1c9f), 58, 'rgba(0,0,0,1)', 0.25, 0.5, 6, 26, 0.8);
-  drawScratches(hgt.ctx, size, mulberry32(seed ^ 0x52e7b0c1), 12, 'rgba(0,0,0,1)', 0.35, 0.55, 8, 26, 1.0);
+  drawScratches(col.ctx, size, mulberry32(seed ^ 0x7d3b1c9f), 78, scratch, 0.08, 0.3, 10, 44, 0.9);
+  drawScratches(col.ctx, size, mulberry32(seed ^ 0x1f9c4a33), 16, 'rgba(190,205,225,1)', 0.08, 0.2, 18, 56, 2.0);
+  drawScratches(col.ctx, size, mulberry32(seed ^ 0x52e7b0c1), 18, 'rgba(2,3,5,1)', 0.16, 0.34, 12, 42, 1.2);
+  drawScratches(hgt.ctx, size, mulberry32(seed ^ 0x7d3b1c9f), 78, 'rgba(0,0,0,1)', 0.25, 0.5, 10, 44, 1.0);
+  drawScratches(hgt.ctx, size, mulberry32(seed ^ 0x52e7b0c1), 18, 'rgba(0,0,0,1)', 0.35, 0.55, 12, 42, 1.3);
 
   return { color: col.canvas, height: hgt.canvas, rough: rgh.canvas, metal: met.canvas };
 }

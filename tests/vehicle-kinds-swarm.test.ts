@@ -133,8 +133,8 @@ function shotsBy(match: Match, playerId: string): ShotEvent[] {
 }
 
 describe('vehicle roster specs (Goliath and Prowler)', () => {
-  it('defines four distinct kinds and keeps Raider and Skybike legacy values', () => {
-    const kinds: VehicleKind[] = ['raider', 'skybike', 'goliath', 'prowler'];
+  it('defines six distinct kinds and keeps Raider and Skybike legacy values', () => {
+    const kinds: VehicleKind[] = ['raider', 'skybike', 'goliath', 'prowler', 'tank', 'gunship'];
     expect(Object.keys(VEHICLE_SPECS).sort()).toEqual([...kinds].sort());
     const names = new Set<string>();
     for (const kind of kinds) {
@@ -150,7 +150,7 @@ describe('vehicle roster specs (Goliath and Prowler)', () => {
       expect(spec.radius).toBeGreaterThan(0.5);
       expect(spec.camera.distance).toBeGreaterThan(3);
       expect(spec.camera.height).toBeGreaterThan(1);
-      if (spec.flying) {
+      if (spec.flying && spec.kind === 'skybike') {
         expect(spec.cannon).toBeNull();
       } else {
         expect(spec.cannon).not.toBeNull();
@@ -159,7 +159,7 @@ describe('vehicle roster specs (Goliath and Prowler)', () => {
         expect(spec.camera.bank).toBeGreaterThanOrEqual(0);
       }
     }
-    expect(names.size).toBe(4);
+    expect(names.size).toBe(6);
 
     const raider = VEHICLE_SPECS.raider;
     expect(raider.flying).toBe(false);
@@ -229,7 +229,9 @@ describe('vehicle roster specs (Goliath and Prowler)', () => {
     expect(normalizeVehicleKind('skybike')).toBe('skybike');
     expect(normalizeVehicleKind('goliath')).toBe('goliath');
     expect(normalizeVehicleKind('prowler')).toBe('prowler');
-    expect(normalizeVehicleKind('tank')).toBe('raider');
+    expect(normalizeVehicleKind('tank')).toBe('tank');
+    expect(normalizeVehicleKind('gunship')).toBe('gunship');
+    expect(normalizeVehicleKind('helicopter')).toBe('raider');
     expect(normalizeVehicleKind(undefined)).toBe('raider');
     expect(normalizeVehicleKind(null)).toBe('raider');
     expect(normalizeVehicleKind(42)).toBe('raider');
@@ -418,7 +420,7 @@ describe('Goliath and Prowler spawn, handling and weapons', () => {
 
   it('spawns legacy or unknown vehicle kinds safely as Raiders', () => {
     const vehicles: MapDef['vehicles'] = [
-      { id: 'v-legacy', x: 0, z: 0, yaw: 0, kind: 'tank' as unknown as VehicleKind },
+      { id: 'v-legacy', x: 0, z: 0, yaw: 0, kind: 'helicopter' as unknown as VehicleKind },
       { id: 'v-missing', x: 10, z: 0, yaw: 0 },
       { id: 'v-goliath', x: -10, z: 0, yaw: 0, kind: 'goliath' },
     ];

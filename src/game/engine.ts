@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { DEFAULT_KEYBINDS } from '../../shared/types';
 import type {
   GameEvent,
   GameMode,
   GameSettings,
   GameSnapshot,
+  KeybindMap,
   MapCollider,
   MapDef,
   PlayerInput,
@@ -14,13 +16,26 @@ import type {
   VehicleSnapshot,
   WeaponId,
 } from '../../shared/types';
-import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS, EQUIPMENT, VEHICLE_ENTER_RANGE, VEHICLE_SPECS, VEHICLE_TURRET_AIM_MAX_SPEED, normalizeVehicleKind } from '../../shared/weapons';
+import {
+  INFECTION_TEAM_COLORS,
+  TEAM_COLORS,
+  WEAPONS,
+  EQUIPMENT,
+  VEHICLE_ENTER_RANGE,
+  VEHICLE_ENTER_VERTICAL_TOLERANCE,
+  SKYBIKE_ENTER_VERTICAL_TOLERANCE,
+  GUNSHIP_ENTER_VERTICAL_TOLERANCE,
+  VEHICLE_SPECS,
+  VEHICLE_TURRET_AIM_MAX_SPEED,
+  normalizeVehicleKind,
+} from '../../shared/weapons';
 import { TUNING_CONFIG } from '../../shared/tuning';
 import {
   createMoveState,
   resetMoveEvents,
   resetMoveState,
   stepMovement,
+  supportHeightAt,
   type MoveCommand,
   type MoveContext,
   type MoveEvents,
@@ -50,10 +65,12 @@ import { BallisticSystem } from './ballistics';
 import {
   ModelFactory,
   PlayerModel,
+  createGunshipModel,
   createRaiderModel,
   createSkybikeModel,
   createGoliathModel,
   createProwlerModel,
+  createTankModel,
   createWeaponModel,
   disposeModelGeometry,
   type PoseInput,
@@ -66,9 +83,178 @@ import { WeaponVisualFX, type WeaponVisualState } from './weaponVisuals';
 import { resolveRenderProfile, ultraPixelRatio, type RenderOverrides } from './pbr/renderQuality';
 import { makeSoftSprite } from './textures';
 
+export interface EngineRoomMember {
+  id: string;
+  name: string;
+  team: 'alpha' | 'bravo';
+  color: string;
+  emblem: string;
+  isBot: boolean;
+}
+
+export interface EngineSafetyState {
+  selfId?: string;
+  hostId?: string;
+  members?: EngineRoomMember[];
+  mutedIds?: string[];
+}
+
 export interface EngineCallbacks {
   onInput: (input: PlayerInput) => void;
   onExit: () => void;
+  onToggleMute?: (id: string) => void;
+  onReportPlayer?: (id: string) => void;
+  onKickPlayer?: (id: string) => void;
+  onPauseChange?: (paused: boolean) => void;
+  onMuteChange?: (muted: boolean) => void;
+  initialSafety?: EngineSafetyState;
+}
+
+/** Merge saved keybinds with defaults, ignoring empty or oversized entries. */
+export function resolveKeybinds(custom?: Partial<KeybindMap> | null): KeybindMap {
+  const out: KeybindMap = { ...DEFAULT_KEYBINDS };
+  if (!custom || typeof custom !== 'object') return out;
+  for (const key of Object.keys(DEFAULT_KEYBINDS) as (keyof KeybindMap)[]) {
+    const value = custom[key];
+    if (typeof value === 'string' && value.trim().length > 0 && value.length <= 32) out[key] = value;
+  }
+  return out;
+}
+
+/** Builds a physical-code -> canonical-action lookup for the current keybinds. */
+export function buildKeybindLookup(binds: KeybindMap): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  const add = (code: string, canonical: string): void => {
+    if (!code) return;
+    let list = map.get(code);
+    if (!list) {
+      list = [];
+      map.set(code, list);
+    }
+    if (!list.includes(canonical)) list.push(canonical);
+  };
+  add(binds.forward, 'KeyW');
+  add(binds.backward, 'KeyS');
+  add(binds.left, 'KeyA');
+  add(binds.right, 'KeyD');
+  add(binds.jump, 'Space');
+  add(binds.crouch, 'KeyC');
+  add(binds.sprint, 'ShiftLeft');
+  add(binds.reload, 'KeyR');
+  add(binds.melee, 'KeyF');
+  add(binds.interact, 'KeyE');
+  add(binds.shield, 'KeyX');
+  add(binds.drop, 'KeyZ');
+  add(binds.frag, 'KeyQ');
+  add(binds.plasma, 'KeyG');
+  add(binds.scoreboard, 'Tab');
+  // Arrow movement stays as a fallback. Only add the right-Shift alias when
+  // Shift is still the bound zoom/boost key, so a custom bind never leaves
+  // an unintended extra zoom key behind.
+  add('ArrowUp', 'KeyW');
+  add('ArrowDown', 'KeyS');
+  add('ArrowLeft', 'KeyA');
+  add('ArrowRight', 'KeyD');
+  if (binds.sprint === 'ShiftLeft') add('ShiftRight', 'ShiftLeft');
+  return map;
+}
+
+/** Short display label for a physical KeyboardEvent.code value. */
+export function formatKeyLabel(code: string): string {
+  if (!code) return '?';
+  if (code.startsWith('Key') && code.length === 4) return code.slice(3);
+  if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
+  if (code.startsWith('Numpad') && code.length > 6) return code.slice(6).toUpperCase();
+  switch (code) {
+    case 'ShiftLeft':
+    case 'ShiftRight': return 'SHIFT';
+    case 'ControlLeft':
+    case 'ControlRight': return 'CTRL';
+    case 'AltLeft':
+    case 'AltRight': return 'ALT';
+    case 'Space': return 'SPACE';
+    case 'ArrowUp': return 'UP';
+    case 'ArrowDown': return 'DOWN';
+    case 'ArrowLeft': return 'LEFT';
+    case 'ArrowRight': return 'RIGHT';
+    case 'Tab': return 'TAB';
+    case 'Escape': return 'ESC';
+    case 'Enter': return 'ENTER';
+    case 'Backspace': return 'BKSP';
+    case 'Comma': return ',';
+    case 'Period': return '.';
+    case 'Slash': return '/';
+    case 'Semicolon': return ';';
+    case 'Quote': return "'";
+    case 'BracketLeft': return '[';
+    case 'BracketRight': return ']';
+    case 'Backslash': return '\\';
+    case 'Minus': return '-';
+    case 'Equal': return '=';
+    case 'Backquote': return '`';
+    default: return code.toUpperCase().slice(0, 6);
+  }
+}
+
+/** Radial deadzone: returns 0 inside the zone, then rescales the remaining range to 0..1. */
+export function padAxis(value: number, deadzone = 0.18): number {
+  const v = Number.isFinite(value) ? clamp(value, -1, 1) : 0;
+  const a = Math.abs(v);
+  if (a <= deadzone) return 0;
+  const scaled = (a - deadzone) / Math.max(0.0001, 1 - deadzone);
+  return v < 0 ? -scaled : scaled;
+}
+
+function padAxesValue(axes: readonly number[] | undefined | null, index: number): number {
+  return axes && index < axes.length ? axes[index] : 0;
+}
+
+/** Reads a gamepad button as pressed for both digital and analog triggers. */
+export function padButtonPressed(
+  buttons: ReadonlyArray<{ pressed?: boolean; value?: number }> | null | undefined,
+  index: number,
+): boolean {
+  const b = buttons?.[index];
+  if (!b) return false;
+  return Boolean(b.pressed) || (typeof b.value === 'number' && b.value > 0.5);
+}
+
+/**
+ * Pure touch-device gate used by the engine and unit tests.
+ * A coarse primary pointer is required when the browser exposes the media
+ * query. Only old browsers without matchMedia fall back to maxTouchPoints,
+ * so desktop touchscreen laptops do not get the overlay by default.
+ */
+export function resolveTouchEnabled(
+  setting: boolean | undefined,
+  coarse: boolean,
+  maxTouchPoints: number,
+  hasPointerMedia = true,
+): boolean {
+  if (setting === false) return false;
+  if (hasPointerMedia) return coarse;
+  return maxTouchPoints > 0;
+}
+
+export function shouldShowTouchControls(settings: GameSettings): boolean {
+  let coarse = false;
+  let points = 0;
+  let hasPointerMedia = false;
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      hasPointerMedia = true;
+      coarse = window.matchMedia('(pointer: coarse)').matches;
+    }
+  } catch {
+    hasPointerMedia = false;
+    coarse = false;
+  }
+  try {
+    if (typeof navigator !== 'undefined') points = Number(navigator.maxTouchPoints) || 0;
+  } catch {
+    points = 0;
+  }
+  return resolveTouchEnabled(settings.touchControls, coarse, points, hasPointerMedia);
 }
 
 interface PlayerSample {
@@ -145,6 +331,11 @@ interface VehicleRunner {
   turretAimPitch: number;
   smokeTimer: number;
   boostTimer: number;
+  /** True while a flying vehicle rests on the ground, deck or ramp. */
+  grounded: boolean;
+  /** Smoothed chassis tilt that matches the ramp slope while landed. */
+  rampPitch: number;
+  rampRoll: number;
   current: VehicleSnapshot;
 }
 
@@ -155,9 +346,10 @@ interface PendingEdges {
   interact: boolean;
   equipment: boolean;
   drop: boolean;
+  moab: boolean;
 }
 
-const ZERO_EDGES = (): PendingEdges => ({ melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false });
+const ZERO_EDGES = (): PendingEdges => ({ melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false, moab: false });
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
@@ -186,6 +378,16 @@ const BOOST_CONE_SPECS: Record<VehicleKind, { x: number; y: number; z: number; w
     { x: -0.18, y: 0.70, z: 1.54, w: 0.32, l: 2.3 },
     { x: 0.18, y: 0.70, z: 1.54, w: 0.32, l: 2.3 },
   ],
+  // Vanguard tank: twin rear turbine vents, short heavy plume.
+  tank: [
+    { x: -0.44, y: 0.94, z: 2.84, w: 0.36, l: 1.9 },
+    { x: 0.44, y: 0.94, z: 2.84, w: 0.36, l: 1.9 },
+  ],
+  // Kestrel gunship: twin side turboshaft exhausts.
+  gunship: [
+    { x: -0.8, y: 1.84, z: 1.78, w: 0.30, l: 1.9 },
+    { x: 0.8, y: 1.84, z: 1.78, w: 0.30, l: 1.9 },
+  ],
 };
 
 /** Builds the right vehicle model for a vehicle kind (unknown kinds fall back to the Raider). */
@@ -194,8 +396,54 @@ function createVehicleModel(kind: VehicleKind, factory: ModelFactory): RaiderMod
     case 'skybike': return createSkybikeModel(factory);
     case 'goliath': return createGoliathModel(factory);
     case 'prowler': return createProwlerModel(factory);
+    case 'tank': return createTankModel(factory);
+    case 'gunship': return createGunshipModel(factory);
     default: return createRaiderModel(factory);
   }
+}
+
+interface VehicleViewSpec {
+  flying: boolean;
+  markerHeight: number;
+  enterVerticalTolerance: number;
+  turretTraverse: number;
+  boostJets: boolean;
+  camera: { distance: number; height: number; minPitch: number; maxPitch: number; bank: number; bob: number };
+}
+
+/** Fallback view tuning for legacy tank/gunship kinds if the shared spec table does not list them. */
+const VEHICLE_VIEW_FALLBACKS: Record<string, VehicleViewSpec> = {
+  raider: {
+    flying: false, markerHeight: 0.8, enterVerticalTolerance: VEHICLE_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI * 0.75, boostJets: false,
+    camera: { distance: 6.4, height: 3.15, minPitch: -0.28, maxPitch: 0.42, bank: 0, bob: 0.02 },
+  },
+  skybike: {
+    flying: true, markerHeight: 0.85, enterVerticalTolerance: SKYBIKE_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI, boostJets: true,
+    camera: { distance: 7.2, height: 2.6, minPitch: -0.85, maxPitch: 0.65, bank: 0.52, bob: 0.035 },
+  },
+  tank: {
+    flying: false, markerHeight: 1.25, enterVerticalTolerance: VEHICLE_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI, boostJets: false,
+    camera: { distance: 8.4, height: 3.6, minPitch: -0.18, maxPitch: 0.36, bank: 0, bob: 0.012 },
+  },
+  gunship: {
+    flying: true, markerHeight: 1.15, enterVerticalTolerance: GUNSHIP_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI, boostJets: false,
+    camera: { distance: 9.6, height: 3.8, minPitch: -0.85, maxPitch: 0.65, bank: 0.34, bob: 0.035 },
+  },
+  goliath: {
+    flying: false, markerHeight: 1.1, enterVerticalTolerance: VEHICLE_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI, boostJets: false,
+    camera: { distance: 8.8, height: 4.3, minPitch: -0.34, maxPitch: 0.38, bank: 0, bob: 0.02 },
+  },
+  prowler: {
+    flying: false, markerHeight: 0.75, enterVerticalTolerance: VEHICLE_ENTER_VERTICAL_TOLERANCE, turretTraverse: Math.PI / 2, boostJets: true,
+    camera: { distance: 5.6, height: 2.4, minPitch: -0.3, maxPitch: 0.4, bank: 0.14, bob: 0.025 },
+  },
+};
+
+/** Reads the shared vehicle spec, with safe view fallbacks for every supported kind. */
+function vehicleViewSpec(kind: VehicleKind): VehicleViewSpec {
+  const normalized = normalizeVehicleKind(kind);
+  const fromShared = (VEHICLE_SPECS as unknown as Record<string, VehicleViewSpec | undefined>)[normalized];
+  return fromShared ?? VEHICLE_VIEW_FALLBACKS[normalized] ?? VEHICLE_VIEW_FALLBACKS.raider;
 }
 
 // Adaptive internal resolution keeps weak GPUs fluid without changing CSS/HUD size.
@@ -371,9 +619,46 @@ export class GameEngine {
   private keys = new Set<string>();
   /** Physical keys currently held, so WASD/arrow aliases release independently. */
   private rawKeys = new Set<string>();
+  /** Resolved keybinds; physical codes map to canonical action codes kept in `keys`. */
+  private keybinds: KeybindMap = { ...DEFAULT_KEYBINDS };
+  private bindMap: Map<string, string[]> = new Map();
   private fireHeld = false;
   private zoomHeld = false;
   private edges: PendingEdges = ZERO_EDGES();
+
+  // Gamepad state (polled once per frame).
+  private pad = {
+    connected: false,
+    forward: 0,
+    strafe: 0,
+    lookX: 0,
+    lookY: 0,
+    fire: false,
+    zoom: false,
+    jump: false,
+    crouch: false,
+    reload: false,
+    prevInteract: false,
+    prevMelee: false,
+    prevEquipment: false,
+    prevGrenade: false,
+    prevScore: false,
+    prevPause: false,
+    prevSwap: false,
+    prevDrop: false,
+  };
+
+  // Touch controls (phones and tablets).
+  private touchRoot: HTMLElement | null = null;
+  private touchStickEl: HTMLElement | null = null;
+  private touchKnobEl: HTMLElement | null = null;
+  private touchStickId: number | null = null;
+  private touchLookId: number | null = null;
+  private touchLookX = 0;
+  private touchLookY = 0;
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private readonly touchButtons = new Map<number, string>();
   private locked = false;
   private fallbackActive = false;
   private hasLockedOnce = false;
@@ -392,6 +677,7 @@ export class GameEngine {
   private viewModels = new Map<WeaponId, WeaponModelInfo>();
   private muzzleFlash = new THREE.Group();
   private muzzleFlashMats: THREE.MeshBasicMaterial[] = [];
+  private muzzleLight = new THREE.PointLight('#ffbe6b', 0, 14, 2);
   private activeViewModel: WeaponId | null = null;
   private readonly rig = new WeaponRig();
   private weaponFx: WeaponVisualFX;
@@ -481,6 +767,9 @@ export class GameEngine {
   private onPointerLockBound = () => this.onPointerLockChange();
   private onBlurBound = () => this.onWindowBlur();
   private onResizeBound = () => this.resize();
+  private onTouchDownBound = (e: PointerEvent) => this.onTouchPointerDown(e);
+  private onTouchMoveBound = (e: PointerEvent) => this.onTouchPointerMove(e);
+  private onTouchUpBound = (e: PointerEvent) => this.onTouchPointerUp(e);
 
   constructor(container: HTMLElement, settings: GameSettings, profile: PlayerProfile, callbacks: EngineCallbacks) {
     this.container = container;
@@ -490,7 +779,9 @@ export class GameEngine {
     this.factory = new ModelFactory(this.settings.quality);
     this.profile = { ...profile };
     this.callbacks = callbacks;
-    this.camera = new THREE.PerspectiveCamera(baseFov, 16 / 9, 0.07, 520);
+    this.keybinds = resolveKeybinds(settings.keybinds);
+    this.buildKeybindMap();
+    this.camera = new THREE.PerspectiveCamera(baseFov, 16 / 9, 0.07, 720);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
     this.camera.add(this.viewGroup);
@@ -501,8 +792,31 @@ export class GameEngine {
       onEnterBattle: () => this.enterBattle(),
       onResume: () => this.resumeBattle(),
       onLeave: () => this.leaveMatch(),
+      onToggleMute: (id) => this.callbacks.onToggleMute?.(id),
+      onReportPlayer: (id) => this.callbacks.onReportPlayer?.(id),
+      onKickPlayer: (id) => this.callbacks.onKickPlayer?.(id),
     });
     this.hud.setFpsVisible(settings.showFps);
+    this.hud.setKeybinds({
+      forward: formatKeyLabel(this.keybinds.forward),
+      backward: formatKeyLabel(this.keybinds.backward),
+      left: formatKeyLabel(this.keybinds.left),
+      right: formatKeyLabel(this.keybinds.right),
+      jump: formatKeyLabel(this.keybinds.jump),
+      crouch: formatKeyLabel(this.keybinds.crouch),
+      sprint: formatKeyLabel(this.keybinds.sprint),
+      reload: formatKeyLabel(this.keybinds.reload),
+      melee: formatKeyLabel(this.keybinds.melee),
+      interact: formatKeyLabel(this.keybinds.interact),
+      shield: formatKeyLabel(this.keybinds.shield),
+      drop: formatKeyLabel(this.keybinds.drop),
+      frag: formatKeyLabel(this.keybinds.frag),
+      plasma: formatKeyLabel(this.keybinds.plasma),
+      scoreboard: formatKeyLabel(this.keybinds.scoreboard),
+    });
+    if (callbacks.initialSafety) this.setSafetyState(callbacks.initialSafety);
+    this.hud.setTouchControls(shouldShowTouchControls(settings));
+    this.setupTouchControls();
     this.shieldFx = new ShieldFeedback(container);
     this.weaponFx = new WeaponVisualFX(this.settings.quality);
     this.fovSpring.snap(baseFov);
@@ -541,6 +855,8 @@ export class GameEngine {
     this.muzzleFlash.add(flashCore);
     this.muzzleFlash.visible = false;
     this.viewGroup.add(this.muzzleFlash);
+    this.muzzleLight.intensity = 0;
+    this.scene.add(this.muzzleLight);
 
     // Renderer.
     try {
@@ -577,6 +893,13 @@ export class GameEngine {
     document.addEventListener('visibilitychange', this.onBlurBound);
     window.addEventListener('blur', this.onBlurBound);
     window.addEventListener('resize', this.onResizeBound);
+    if (this.touchRoot) {
+      this.touchRoot.addEventListener('pointerdown', this.onTouchDownBound);
+      this.touchRoot.addEventListener('pointermove', this.onTouchMoveBound);
+      this.touchRoot.addEventListener('pointerup', this.onTouchUpBound);
+      this.touchRoot.addEventListener('pointercancel', this.onTouchUpBound);
+      this.touchRoot.addEventListener('lostpointercapture', this.onTouchUpBound);
+    }
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObs = new ResizeObserver(() => this.resize());
       this.resizeObs.observe(container);
@@ -589,6 +912,16 @@ export class GameEngine {
   // =========================================================================
   // Public API
   // =========================================================================
+
+  /** Update the pause-menu roster used for mute, report and host kick controls. */
+  setSafetyState(state: EngineSafetyState): void {
+    this.hud.setSafetyState({
+      selfId: state.selfId,
+      hostId: state.hostId,
+      members: state.members ?? [],
+      mutedIds: state.mutedIds ?? [],
+    });
+  }
 
   pushSnapshot(snapshot: GameSnapshot): void {
     if (this.disposed || !this.renderer) return;
@@ -634,10 +967,9 @@ export class GameEngine {
     this.clearInputs();
     this.sendNeutral();
     this.hud.setBriefing(false);
-    this.hud.setPaused(false);
     this.hud.setLocked(false);
     this.briefingOpen = false;
-    this.paused = false;
+    this.setPausedState(false);
     const canvas = this.renderer?.domElement;
     if (canvas && document.pointerLockElement === canvas) {
       try {
@@ -651,6 +983,11 @@ export class GameEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.paused) {
+      this.paused = false;
+      this.hud.setPaused(false);
+      this.callbacks.onPauseChange?.(false);
+    }
     cancelAnimationFrame(this.raf);
     this.audio.vehicleStop();
     this.vehicleAudioActive = false;
@@ -666,6 +1003,16 @@ export class GameEngine {
     document.removeEventListener('visibilitychange', this.onBlurBound);
     window.removeEventListener('blur', this.onBlurBound);
     window.removeEventListener('resize', this.onResizeBound);
+    if (this.touchRoot) {
+      this.touchRoot.removeEventListener('pointerdown', this.onTouchDownBound);
+      this.touchRoot.removeEventListener('pointermove', this.onTouchMoveBound);
+      this.touchRoot.removeEventListener('pointerup', this.onTouchUpBound);
+      this.touchRoot.removeEventListener('pointercancel', this.onTouchUpBound);
+      this.touchRoot.removeEventListener('lostpointercapture', this.onTouchUpBound);
+      this.touchRoot = null;
+      this.touchStickEl = null;
+      this.touchKnobEl = null;
+    }
     this.resizeObs?.disconnect();
     this.resizeObs = null;
     if (this.renderer && document.pointerLockElement === this.renderer.domElement) {
@@ -974,11 +1321,17 @@ export class GameEngine {
     for (const p of snapshot.players) {
       if (p.id === snapshot.youId) continue;
       seen.add(p.id);
+      const op = p.operator ?? 'assault';
       let r = this.runners.get(p.id);
+      if (r && r.model.operator !== op) {
+        r.model.dispose();
+        this.runners.delete(p.id);
+        r = undefined;
+      }
       if (!r) {
         const model = new PlayerModel(
           this.factory,
-          { id: p.id, name: p.name, team: p.team, color: p.color, emblem: p.emblem, infected: p.infected },
+          { id: p.id, name: p.name, team: p.team, color: p.color, emblem: p.emblem, infected: p.infected, operator: op },
           this.hud.labelsLayer,
         );
         model.root.position.set(p.x, p.y, p.z);
@@ -987,7 +1340,7 @@ export class GameEngine {
           model,
           samples: [],
           pos: new THREE.Vector3(p.x, p.y, p.z),
-          pose: { alive: true, movingSpeed: 0, firing: 0, reloading: false, vehicleId: null, time: 0 },
+          pose: { alive: true, movingSpeed: 0, firing: 0, reloading: false, vehicleId: null, time: 0, pitch: 0, crouching: false, sprinting: false },
           speed: 0,
           firingUntil: 0,
           lookKey: this.lookKey(p),
@@ -1006,7 +1359,7 @@ export class GameEngine {
       const key = this.lookKey(p);
       if (key !== r.lookKey) {
         r.lookKey = key;
-        r.model.setLook({ id: p.id, name: p.name, team: p.team, color: p.color, emblem: p.emblem, infected: p.infected });
+        r.model.setLook({ id: p.id, name: p.name, team: p.team, color: p.color, emblem: p.emblem, infected: p.infected, operator: op });
       }
     }
     for (const [id, r] of this.runners) {
@@ -1019,7 +1372,7 @@ export class GameEngine {
   }
 
   private lookKey(p: PlayerSnapshot): string {
-    return `${p.team}|${p.color}|${p.emblem}|${p.name}|${p.infected}`;
+    return `${p.team}|${p.color}|${p.emblem}|${p.name}|${p.infected}|${p.operator ?? 'assault'}`;
   }
 
   private syncVehicles(snapshot: GameSnapshot): void {
@@ -1034,6 +1387,9 @@ export class GameEngine {
       const turretYaw = typeof v.turretYaw === 'number' && Number.isFinite(v.turretYaw) ? normalizeAngle(v.turretYaw) : 0;
       const turretPitch = typeof v.turretPitch === 'number' && Number.isFinite(v.turretPitch) ? v.turretPitch : 0;
       let r = this.vehicles.get(v.id);
+      const isNewVehicle = !r;
+      const wasDestroyed = r ? r.current.destroyedAt !== null || r.current.health <= 0 : false;
+      const nowDestroyed = v.destroyedAt !== null || v.health <= 0;
       if (!r) {
         const model = createVehicleModel(kind, this.factory);
         this.scene.add(model.group);
@@ -1069,12 +1425,20 @@ export class GameEngine {
           turretAimPitch: turretPitch,
           smokeTimer: 0,
           boostTimer: 0,
+          grounded: true,
+          rampPitch: 0,
+          rampRoll: 0,
           current: v,
         };
         this.vehicles.set(v.id, r);
       }
       const last = r.samples[r.samples.length - 1];
       if (!last || last.t !== snapshot.serverTime) {
+        // A destroyed vehicle that respawns, or any large server teleport, must snap to
+        // the new pose instead of gliding through the map between old and new samples.
+        const justRespawned = r.current.health <= 0 && v.health > 0;
+        const jumped = Math.hypot(v.x - r.x, v.z - r.z) > 6;
+        if (justRespawned || jumped) r.samples.length = 0;
         r.samples.push({
           t: snapshot.serverTime,
           kind,
@@ -1100,6 +1464,10 @@ export class GameEngine {
       }
       r.current = v;
       r.maxHealth = v.maxHealth;
+      if (!isNewVehicle) {
+        if (!wasDestroyed && nowDestroyed) this.handleVehicleDestroyed(r, v);
+        else if (wasDestroyed && !nowDestroyed) this.handleVehicleRespawned(r, v);
+      }
     }
     for (const [id, r] of this.vehicles) {
       if (!seen.has(id)) {
@@ -1109,6 +1477,27 @@ export class GameEngine {
         this.vehicles.delete(id);
       }
     }
+  }
+
+  /** Feed line + wreck alert cue when a vehicle is destroyed. */
+  private handleVehicleDestroyed(r: VehicleRunner, v: VehicleSnapshot): void {
+    this.hud.addVehicleFeed(r.kind, 'destroyed');
+    const dist = this.camera.position.distanceTo(_a.set(v.x, v.y + 1, v.z));
+    const near = clamp(1 - dist / 55, 0, 1);
+    if (near > 0.04) this.audio.vehicleDestroyedCue(near);
+  }
+
+  /** Feed line + rebuild cue when a wrecked vehicle returns at its spawn pad. */
+  private handleVehicleRespawned(r: VehicleRunner, v: VehicleSnapshot): void {
+    r.grounded = true;
+    r.rampPitch = 0;
+    r.rampRoll = 0;
+    r.model.group.rotation.x = 0;
+    r.model.group.rotation.z = 0;
+    this.hud.addVehicleFeed(r.kind, 'respawned');
+    const dist = this.camera.position.distanceTo(_a.set(v.x, v.y + 1, v.z));
+    const near = clamp(1 - dist / 55, 0, 1);
+    if (near > 0.04) this.audio.vehicleRespawnCue(near);
   }
 
   private handleLocalSnapshot(prevLocal: PlayerSnapshot | null, snapshot: GameSnapshot, now: number): void {
@@ -1248,10 +1637,9 @@ export class GameEngine {
     this.hud.setScoreboardVisible(false);
     this.scoreboardShown = false;
     this.hud.setBriefing(false);
-    this.hud.setPaused(false);
     this.hud.setLocked(false);
     this.briefingOpen = false;
-    this.paused = false;
+    this.setPausedState(false);
     if (this.renderer && document.pointerLockElement === this.renderer.domElement) {
       try {
         document.exitPointerLock();
@@ -1319,8 +1707,15 @@ export class GameEngine {
           from = this.localShotOrigin(ev.weapon, origin, dir);
           if (ev.weapon === 'rocket') from.addScaledVector(dir, 0.8);
         }
-        if (ev.weapon !== 'rocket' && ev.weapon !== 'voidblade' && ev.weapon !== 'sniper') {
+        if (ev.weapon !== 'rocket' && ev.weapon !== 'voidblade' && ev.weapon !== 'sniper' && ev.weapon !== 'gl') {
           this.ballistics?.onShot(ev.weapon, def.tracer, from, end, dir, Boolean(ev.hit && ev.targetId), local);
+        }
+        if (ev.weapon !== 'voidblade') {
+          const lightDist = this.camera.position.distanceTo(from);
+          if (local || lightDist < 26) {
+            this.muzzleLight.position.copy(from);
+            this.muzzleLight.intensity = local ? 3.2 : Math.max(0.8, 2.2 * (1 - lightDist / 26));
+          }
         }
         // Spatial audio: occlusion, distance attenuation and supersonic whiz live in SoundSystem.
         this.audio.shotAt(ev.weapon, local, ev.origin, nowPerf);
@@ -1342,9 +1737,36 @@ export class GameEngine {
           const r = this.runners.get(ev.playerId);
           if (r) r.firingUntil = nowPerf + 160;
         }
+        const mDist = this.camera.position.distanceTo(_a.set(ev.origin[0], ev.origin[1], ev.origin[2]));
+        if (local || mDist < 34) {
+          this.muzzleLight.position.set(ev.origin[0], ev.origin[1], ev.origin[2]);
+          this.muzzleLight.intensity = local ? 4.2 : 2.6;
+        }
         this.audio.shotAt('rocket', local, ev.origin, nowPerf);
         if (ev.playerId !== youId) {
           this.revealed.set(ev.playerId, now + 1500);
+        }
+        break;
+      }
+      case 'moab': {
+        const local = ev.playerId === youId;
+        const nowPerf = performance.now();
+        if (local) {
+          this.lastLocalShotPerf = nowPerf;
+          this.muzzleUntil = nowPerf + 120;
+          this.rig.addShot('rocket', !this.local?.vehicleId);
+          this.shake = Math.min(1.3, this.shake + 0.24);
+          this.hud.popup('M.O.A.B. RELEASED');
+        } else {
+          const r = this.runners.get(ev.playerId);
+          if (r) r.firingUntil = nowPerf + 220;
+        }
+        const moabDist = this.camera.position.distanceTo(_a.set(ev.origin[0], ev.origin[1], ev.origin[2]));
+        if (local || moabDist < 140) {
+          this.audio.moabLaunch(ev.origin[0], ev.origin[1], ev.origin[2], nowPerf);
+        }
+        if (ev.playerId !== youId) {
+          this.revealed.set(ev.playerId, now + 2400);
         }
         break;
       }
@@ -1419,9 +1841,23 @@ export class GameEngine {
       }
       case 'explosion': {
         const pos = { x: ev.x, y: Math.max(0.8, ev.y), z: ev.z };
-        fx?.explosion(pos.x, pos.y, pos.z, ev.radius, ev.kind === 'plasma' ? '#67e8ff' : '#ff9a4b');
+        const isMoab = ev.kind === 'moab';
+        const blastColor = isMoab ? '#ffd27a' : ev.kind === 'plasma' ? '#67e8ff' : ev.kind === 'shell' ? '#ff8e38' : ev.kind === 'grenade40' ? '#ffaa50' : '#ff9a4b';
         const dist = Math.hypot(this.camera.position.x - ev.x, this.camera.position.y - pos.y, this.camera.position.z - ev.z);
         const nowPerf = performance.now();
+        if (isMoab) {
+          // Nuclear-scale mushroom cloud, flash and long shockwave replace the normal blast.
+          fx?.moab(pos.x, pos.y, pos.z, ev.radius);
+          this.audio.moabAt(ev.x, pos.y, ev.z, nowPerf);
+          const closeness = clamp(1 - dist / Math.max(4, ev.radius * 3.6), 0, 1);
+          this.empPulse = Math.max(this.empPulse, 0.35 + closeness * 0.65);
+          const side = Math.random() < 0.5 ? -1 : 1;
+          this.punchX = clamp(this.punchX + side * (0.35 + closeness * 0.75), -1.2, 1.2);
+          this.punchY = clamp(this.punchY + 0.4 + closeness * 0.75, -0.4, 1.2);
+          this.shake = Math.min(1.5, this.shake + 0.5 + closeness * 0.95);
+          break;
+        }
+        fx?.explosion(pos.x, pos.y, pos.z, ev.radius, blastColor);
         this.audio.explosionAt(ev.x, pos.y, ev.z, nowPerf);
         const closeness = clamp(1 - dist / Math.max(4, ev.radius * 4.2), 0, 1);
         this.empPulse = Math.max(this.empPulse, closeness * 0.92);
@@ -1437,10 +1873,19 @@ export class GameEngine {
         if (ev.playerId === youId || near) this.audio.pickup();
         if (ev.playerId === youId) {
           const names: Record<string, string> = {
-            pulse: WEAPONS.pulse.name.toUpperCase(), sidearm: WEAPONS.sidearm.name.toUpperCase(),
-            shotgun: WEAPONS.shotgun.name.toUpperCase(), sniper: WEAPONS.sniper.name.toUpperCase(),
-            rocket: WEAPONS.rocket.name.toUpperCase(), voidblade: WEAPONS.voidblade.name.toUpperCase(),
-            overshield: 'OVERSHIELD', grenades: 'GRENADE PACK', bubble: 'BUBBLE SHIELD',
+            pulse: WEAPONS.pulse.name.toUpperCase(),
+            sidearm: WEAPONS.sidearm.name.toUpperCase(),
+            shotgun: WEAPONS.shotgun.name.toUpperCase(),
+            sniper: WEAPONS.sniper.name.toUpperCase(),
+            rocket: WEAPONS.rocket.name.toUpperCase(),
+            voidblade: WEAPONS.voidblade.name.toUpperCase(),
+            smg: WEAPONS.smg.name.toUpperCase(),
+            dmr: WEAPONS.dmr.name.toUpperCase(),
+            lmg: WEAPONS.lmg.name.toUpperCase(),
+            gl: WEAPONS.gl.name.toUpperCase(),
+            overshield: 'OVERSHIELD',
+            grenades: 'GRENADE PACK',
+            bubble: 'BUBBLE SHIELD',
           };
           this.hud.popup(names[ev.item] ?? ev.item.toUpperCase(), 'objective');
         }
@@ -1580,7 +2025,7 @@ export class GameEngine {
     if (this.snapshot && id === this.snapshot.youId && this.local) {
       if (this.local.vehicleId) {
         const v = this.vehicles.get(this.local.vehicleId);
-        if (v) return { x: v.x, y: v.y + VEHICLE_SPECS[normalizeVehicleKind(v.kind)].markerHeight, z: v.z };
+        if (v) return { x: v.x, y: v.y + vehicleViewSpec(v.kind).markerHeight, z: v.z };
       }
       return { x: this.pred.x, y: this.pred.y, z: this.pred.z };
     }
@@ -1624,12 +2069,27 @@ export class GameEngine {
 
   private resumeBattle(): void {
     this.audio.ensure();
-    if (!this.audio.ready) this.audio.startMusic();
     if (this.fallbackActive) {
       this.activateFallback(false);
       return;
     }
+    this.setPausedState(false);
+    this.audio.startMusic();
     this.requestPointer();
+  }
+
+  /** Single place for pause changes so the HUD, React overlay and music stay in sync. */
+  private setPausedState(paused: boolean): void {
+    const next = Boolean(paused);
+    if (next === this.paused) return;
+    this.paused = next;
+    this.hud.setPaused(next);
+    this.callbacks.onPauseChange?.(next);
+    if (next) {
+      this.audio.stopMusic();
+    } else if (this.snapshot && this.renderer && !this.briefingOpen && !this.ended && !this.disposed) {
+      this.audio.startMusic();
+    }
   }
 
   private inputLive(): boolean {
@@ -1643,11 +2103,10 @@ export class GameEngine {
   private activateFallback(announce: boolean): void {
     this.fallbackActive = true;
     this.hasLockedOnce = true;
-    this.paused = false;
     this.briefingOpen = false;
     this.suppressPause = false;
     this.hud.setBriefing(false);
-    this.hud.setPaused(false);
+    this.setPausedState(false);
     this.hud.setLocked(true);
     this.audio.ensure();
     this.audio.startMusic();
@@ -1663,14 +2122,39 @@ export class GameEngine {
 
   private toggleFallbackPause(): void {
     if (this.ended || !this.fallbackActive) return;
-    this.paused = !this.paused;
+    const next = !this.paused;
     this.clearInputs();
     this.sendNeutral();
-    if (this.paused && this.scoreboardShown) {
+    if (next && this.scoreboardShown) {
       this.scoreboardShown = false;
       this.hud.setScoreboardVisible(false);
     }
-    this.hud.setPaused(this.paused);
+    this.setPausedState(next);
+  }
+
+  /** Touch PAUSE button: use the same pause state as Escape/free-cursor mode. */
+  private pauseFromTouch(): void {
+    if (this.ended || this.paused || this.briefingOpen) return;
+    this.suppressPause = false;
+    this.clearInputs();
+    this.sendNeutral();
+    if (this.scoreboardShown) {
+      this.scoreboardShown = false;
+      this.hud.setScoreboardVisible(false);
+    }
+    if (this.locked) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // The explicit paused state below still opens the menu.
+      }
+      this.setPausedState(true);
+      return;
+    }
+    this.fallbackActive = true;
+    this.hasLockedOnce = true;
+    this.hud.setLocked(true);
+    this.setPausedState(true);
   }
 
   private leaveMatch(): void {
@@ -1716,11 +2200,10 @@ export class GameEngine {
     if (isLocked) {
       this.fallbackActive = false;
       this.hasLockedOnce = true;
-      this.paused = false;
       this.briefingOpen = false;
       this.suppressPause = false;
       this.hud.setBriefing(false);
-      this.hud.setPaused(false);
+      this.setPausedState(false);
       this.hud.setLocked(true);
       this.audio.ensure();
       this.audio.startMusic();
@@ -1738,8 +2221,7 @@ export class GameEngine {
       }
       this.sendNeutral();
       if (!this.ended && !this.suppressPause && this.hasLockedOnce) {
-        this.paused = true;
-        this.hud.setPaused(true);
+        this.setPausedState(true);
       }
     }
   }
@@ -1753,6 +2235,8 @@ export class GameEngine {
       this.zoomHeld = false;
       this.vehicleMouseSteer = 0;
       this.edges = ZERO_EDGES();
+      this.clearPadHeld();
+      this.resetTouchState();
       if (this.scoreboardShown) {
         this.scoreboardShown = false;
         this.hud.setScoreboardVisible(false);
@@ -1768,6 +2252,34 @@ export class GameEngine {
     this.zoomHeld = false;
     this.vehicleMouseSteer = 0;
     this.edges = ZERO_EDGES();
+    this.clearPadHeld();
+    this.resetTouchState();
+  }
+
+  /** Drops held gamepad inputs while keeping the pad and its button edges tracked. */
+  private clearPadHeld(): void {
+    this.pad.forward = 0;
+    this.pad.strafe = 0;
+    this.pad.lookX = 0;
+    this.pad.lookY = 0;
+    this.pad.fire = false;
+    this.pad.zoom = false;
+    this.pad.jump = false;
+    this.pad.crouch = false;
+    this.pad.reload = false;
+  }
+
+  private resetPadState(): void {
+    this.pad.connected = false;
+    this.clearPadHeld();
+    this.pad.prevInteract = false;
+    this.pad.prevMelee = false;
+    this.pad.prevEquipment = false;
+    this.pad.prevGrenade = false;
+    this.pad.prevScore = false;
+    this.pad.prevPause = false;
+    this.pad.prevSwap = false;
+    this.pad.prevDrop = false;
   }
 
   private isTypingTarget(e: Event): boolean {
@@ -1786,9 +2298,20 @@ export class GameEngine {
     return code;
   }
 
+  /** Physical key -> canonical action codes (KeyW forward, KeyR reload, ...). */
+  private buildKeybindMap(): void {
+    this.bindMap = buildKeybindLookup(this.keybinds);
+  }
+
+  private canonicalCodes(raw: string): string[] | null {
+    const list = this.bindMap.get(raw);
+    return list && list.length > 0 ? list : null;
+  }
+
   private onKeyDown(e: KeyboardEvent): void {
     if (this.disposed || this.isTypingTarget(e)) return;
-    const code = this.keyAlias(e.code);
+    const raw = e.code;
+    const code = this.keyAlias(raw);
     if (e.metaKey || e.ctrlKey) return;
     if (code === 'Escape') {
       if (this.fallbackActive) {
@@ -1809,7 +2332,9 @@ export class GameEngine {
     if (e.repeat) return;
     const playing = this.snapshot?.phase === 'playing';
     const alive = Boolean(this.local?.alive);
-    if (code === 'Tab') {
+    const canon = this.canonicalCodes(raw);
+    const isScoreboardKey = Boolean(canon && canon.includes('Tab'));
+    if (isScoreboardKey) {
       e.preventDefault();
       if (playing) {
         this.scoreboardShown = true;
@@ -1820,31 +2345,40 @@ export class GameEngine {
     if (code === 'KeyM') {
       const m = this.audio.toggleMuted();
       this.hud.setMuted(m);
+      this.callbacks.onMuteChange?.(m);
       return;
     }
-    const handled = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyQ', 'KeyG', 'KeyF', 'KeyE', 'KeyX', 'KeyZ', 'Digit1', 'Digit2', 'ShiftLeft', 'ShiftRight'];
-    if (!handled.includes(code)) return;
+    const handled = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyR', 'KeyQ', 'KeyG', 'KeyF', 'KeyE', 'KeyX', 'KeyZ', 'Digit1', 'Digit2', 'ShiftLeft'];
+    const fixed = raw === 'Digit1' || raw === 'Digit2';
+    if (!fixed && !canon && !handled.includes(raw)) return;
     e.preventDefault();
-    this.rawKeys.add(e.code);
-    this.keys.add(code);
+    this.rawKeys.add(raw);
+    if (canon) {
+      for (let i = 0; i < canon.length; i++) this.keys.add(canon[i]);
+    }
     if (!playing || !alive) return;
-    switch (code) {
-      case 'KeyQ': this.edges.grenade = 'frag'; break;
-      case 'KeyG': this.edges.grenade = 'plasma'; break;
-      case 'KeyF': this.edges.melee = true; break;
-      case 'KeyE': this.edges.interact = true; break;
-      case 'KeyX': this.edges.equipment = true; break;
-      case 'KeyZ': this.edges.drop = true; break;
-      case 'Digit1':
-      case 'Digit2': this.edges.swap = true; break;
-      default: break;
+    if (fixed) {
+      this.edges.swap = true;
+      return;
+    }
+    if (!canon) return;
+    for (let i = 0; i < canon.length; i++) {
+      switch (canon[i]) {
+        case 'KeyQ': this.edges.grenade = 'frag'; break;
+        case 'KeyG': this.edges.grenade = 'plasma'; break;
+        case 'KeyF': this.edges.melee = true; break;
+        case 'KeyE': this.edges.interact = true; break;
+        case 'KeyX': this.edges.equipment = true; break;
+        case 'KeyZ': this.edges.drop = true; break;
+        default: break;
+      }
     }
   }
 
   private onKeyUp(e: KeyboardEvent): void {
     const raw = e.code;
-    const code = this.keyAlias(raw);
-    if (code === 'Tab') {
+    const canon = this.canonicalCodes(raw);
+    if (canon && canon.includes('Tab')) {
       if (this.scoreboardShown) {
         this.scoreboardShown = false;
         this.hud.setScoreboardVisible(false);
@@ -1852,14 +2386,19 @@ export class GameEngine {
       return;
     }
     this.rawKeys.delete(raw);
-    let heldByAlias = false;
-    for (const held of this.rawKeys) {
-      if (this.keyAlias(held) === code) {
-        heldByAlias = true;
-        break;
+    if (!canon) return;
+    for (let i = 0; i < canon.length; i++) {
+      const target = canon[i];
+      let stillHeld = false;
+      for (const held of this.rawKeys) {
+        const heldCanon = this.bindMap.get(held);
+        if (heldCanon && heldCanon.includes(target)) {
+          stillHeld = true;
+          break;
+        }
       }
+      if (!stillHeld) this.keys.delete(target);
     }
-    if (!heldByAlias) this.keys.delete(code);
   }
 
   /** True when the local vehicle is still and no throttle key is held, so mouse X aims the turret. */
@@ -1868,7 +2407,9 @@ export class GameEngine {
       veh &&
       Math.abs(veh.speed) < VEHICLE_TURRET_AIM_MAX_SPEED &&
       !this.keys.has('KeyW') &&
-      !this.keys.has('KeyS'),
+      !this.keys.has('KeyS') &&
+      Math.abs(this.touchMoveY) < 0.2 &&
+      Math.abs(this.pad.forward) < 0.2,
     );
   }
 
@@ -1877,19 +2418,32 @@ export class GameEngine {
     if (this.paused || this.briefingOpen) return;
     const canvas = this.renderer?.domElement;
     if (this.locked && (!canvas || document.pointerLockElement !== canvas)) return;
+    this.applyLookDelta(e.movementX || 0, e.movementY || 0);
+  }
+
+  /** Shared look path for mouse, right stick and touch drag. */
+  private applyLookDelta(rawDx: number, rawDy: number): void {
+    if (!this.snapshot || this.ended) return;
     const sens = TUNING_CONFIG.player.sensitivity * this.settings.sensitivity;
-    const dx = clamp(e.movementX || 0, -120, 120);
-    const dy = clamp(e.movementY || 0, -120, 120);
+    const dx = clamp(rawDx, -120, 120);
+    const dy = clamp(rawDy, -120, 120);
+    if (dx === 0 && dy === 0) return;
     const invert = this.settings.invertY ? -1 : 1;
     const driving = Boolean(this.local?.vehicleId);
     if (driving) {
       const veh = this.vehicles.get(this.local?.vehicleId ?? '');
       const drivingKind = normalizeVehicleKind(veh?.kind);
-      const spec = VEHICLE_SPECS[drivingKind];
+      const spec = vehicleViewSpec(drivingKind);
       const parked = this.vehicleParkedForAim(veh);
       if (parked) {
         // Parked: mouse X swings the turret aim around the hull instead of steering.
         this.vehicleTurretAim = clamp(this.vehicleTurretAim - dx * sens, -spec.turretTraverse, spec.turretTraverse);
+      } else if (drivingKind === 'tank') {
+        // Tank mouse X rotates the 120mm turret independently while A/D steers the hull.
+        this.localYaw -= dx * sens;
+        if (this.localYaw > Math.PI * 3) this.localYaw -= Math.PI * 2;
+        if (this.localYaw < -Math.PI * 3) this.localYaw += Math.PI * 2;
+        this.vehicleMouseSteer = 0;
       } else {
         // Accumulate a virtual wheel from mouse X; it re-centers in the frame loop.
         this.vehicleMouseSteer = clamp(this.vehicleMouseSteer + dx * sens * VEHICLE_MOUSE_STEER_GAIN, -1, 1);
@@ -1908,16 +2462,298 @@ export class GameEngine {
     }
   }
 
+  private inputForward(): number {
+    let value = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    value += this.touchMoveY;
+    if (this.pad.connected) value += this.pad.forward;
+    return clamp(value, -1, 1);
+  }
+
+  private inputStrafe(): number {
+    let value = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    value += this.touchMoveX;
+    if (this.pad.connected) value += this.pad.strafe;
+    return clamp(value, -1, 1);
+  }
+
+  /** Polls the first connected gamepad and applies stick look + edge actions. */
+  private pollGamepad(dt: number): void {
+    const enabled = this.settings.gamepadEnabled !== false;
+    if (!enabled || typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function' || this.ended) {
+      if (this.pad.connected) this.resetPadState();
+      return;
+    }
+    let pad: Gamepad | null = null;
+    try {
+      const list = navigator.getGamepads();
+      if (list) {
+        for (let i = 0; i < list.length; i++) {
+          const candidate = list[i];
+          if (candidate && candidate.connected !== false && candidate.buttons && candidate.buttons.length > 0) {
+            pad = candidate;
+            break;
+          }
+        }
+      }
+    } catch {
+      pad = null;
+    }
+    if (!pad) {
+      if (this.pad.connected) this.resetPadState();
+      return;
+    }
+    this.pad.connected = true;
+    const buttons = pad.buttons;
+    const pause = padButtonPressed(buttons, 9);
+    const live = this.inputLive() && !this.paused && !this.briefingOpen && Boolean(this.snapshot);
+    if (!live) {
+      this.clearPadHeld();
+      // Start/A enters from the briefing, resumes from pause, or pauses a live battle.
+      if (pause && !this.pad.prevPause) {
+        if (this.briefingOpen) this.enterBattle();
+        else if (this.paused) this.resumeBattle();
+      }
+      this.pad.prevInteract = padButtonPressed(buttons, 3);
+      this.pad.prevMelee = padButtonPressed(buttons, 5) || padButtonPressed(buttons, 11);
+      this.pad.prevEquipment = padButtonPressed(buttons, 4);
+      this.pad.prevGrenade = padButtonPressed(buttons, 10);
+      this.pad.prevScore = padButtonPressed(buttons, 8);
+      this.pad.prevPause = pause;
+      this.pad.prevSwap = padButtonPressed(buttons, 14);
+      this.pad.prevDrop = padButtonPressed(buttons, 13);
+      return;
+    }
+    const axes = pad.axes;
+    let forward = -padAxis(padAxesValue(axes, 1));
+    let strafe = padAxis(padAxesValue(axes, 0));
+    // D-pad adds digital movement.
+    if (padButtonPressed(buttons, 12)) forward += 1;
+    if (padButtonPressed(buttons, 13)) forward -= 1;
+    if (padButtonPressed(buttons, 14)) strafe -= 1;
+    if (padButtonPressed(buttons, 15)) strafe += 1;
+    this.pad.forward = clamp(forward, -1, 1);
+    this.pad.strafe = clamp(strafe, -1, 1);
+    const lookX = padAxis(padAxesValue(axes, 2));
+    const lookY = padAxis(padAxesValue(axes, 3));
+    this.pad.lookX = lookX;
+    this.pad.lookY = lookY;
+    if (lookX !== 0 || lookY !== 0) {
+      this.applyLookDelta(lookX * 760 * dt, lookY * 520 * dt);
+    }
+    this.pad.fire = padButtonPressed(buttons, 7);
+    this.pad.zoom = padButtonPressed(buttons, 6);
+    this.pad.jump = padButtonPressed(buttons, 0);
+    this.pad.crouch = padButtonPressed(buttons, 1);
+    this.pad.reload = padButtonPressed(buttons, 2);
+    const interact = padButtonPressed(buttons, 3);
+    // RB (5) or R3 (11) melee; D-pad left swaps weapons, D-pad down drops flag/skull.
+    const melee = padButtonPressed(buttons, 5) || padButtonPressed(buttons, 11);
+    const equipment = padButtonPressed(buttons, 4);
+    const grenade = padButtonPressed(buttons, 10);
+    const score = padButtonPressed(buttons, 8);
+    const swap = padButtonPressed(buttons, 14);
+    const drop = padButtonPressed(buttons, 13);
+    const canAct = this.snapshot?.phase === 'playing' && Boolean(this.local?.alive);
+    if (canAct) {
+      if (interact && !this.pad.prevInteract) this.edges.interact = true;
+      if (melee && !this.pad.prevMelee) this.edges.melee = true;
+      if (equipment && !this.pad.prevEquipment) this.edges.equipment = true;
+      if (grenade && !this.pad.prevGrenade) this.edges.grenade = 'frag';
+      if (swap && !this.pad.prevSwap) this.edges.swap = true;
+      if (drop && !this.pad.prevDrop) this.edges.drop = true;
+    }
+    if (score && !this.pad.prevScore) {
+      this.scoreboardShown = !this.scoreboardShown;
+      this.hud.setScoreboardVisible(this.scoreboardShown);
+    }
+    if (pause && !this.pad.prevPause) {
+      if (this.fallbackActive) this.toggleFallbackPause();
+      else if (this.locked) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // Ignore.
+        }
+      }
+    }
+    this.pad.prevInteract = interact;
+    this.pad.prevMelee = melee;
+    this.pad.prevEquipment = equipment;
+    this.pad.prevGrenade = grenade;
+    this.pad.prevScore = score;
+    this.pad.prevPause = pause;
+    this.pad.prevSwap = swap;
+    this.pad.prevDrop = drop;
+  }
+
+  // -------------------------------------------------------------------------
+  // Touch controls
+  // -------------------------------------------------------------------------
+
+  private setupTouchControls(): void {
+    const root = this.hud.getTouchRoot();
+    if (!root) return;
+    this.touchRoot = root;
+    this.touchStickEl = root.querySelector('[data-touch-stick]') as HTMLElement | null;
+    this.touchKnobEl = root.querySelector('.bu-touch-knob') as HTMLElement | null;
+  }
+
+  private resetTouchState(): void {
+    this.touchStickId = null;
+    this.touchLookId = null;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchButtons.clear();
+    if (this.touchKnobEl) this.touchKnobEl.style.transform = 'translate(-50%, -50%)';
+  }
+
+  private onTouchPointerDown(e: PointerEvent): void {
+    if (e.pointerType === 'mouse') return;
+    if (!this.snapshot || this.ended || this.paused || this.briefingOpen) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const actionEl = target.closest('[data-touch]') as HTMLElement | null;
+    if (actionEl) {
+      const action = actionEl.dataset.touch;
+      if (!action) return;
+      this.touchButtons.set(e.pointerId, action);
+      this.applyTouchButton(action, true);
+      try {
+        actionEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic events may not support capture.
+      }
+      return;
+    }
+    const stickEl = target.closest('[data-touch-stick]') as HTMLElement | null;
+    if (stickEl) {
+      this.touchStickId = e.pointerId;
+      this.updateTouchStick(e.clientX, e.clientY);
+      try {
+        stickEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore.
+      }
+      return;
+    }
+    const lookEl = target.closest('[data-touch-look]') as HTMLElement | null;
+    if (lookEl) {
+      this.touchLookId = e.pointerId;
+      this.touchLookX = e.clientX;
+      this.touchLookY = e.clientY;
+      try {
+        lookEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore.
+      }
+    }
+  }
+
+  private onTouchPointerMove(e: PointerEvent): void {
+    if (e.pointerType === 'mouse') return;
+    if (e.pointerId === this.touchStickId) {
+      e.preventDefault();
+      this.updateTouchStick(e.clientX, e.clientY);
+    } else if (e.pointerId === this.touchLookId) {
+      e.preventDefault();
+      const dx = e.clientX - this.touchLookX;
+      const dy = e.clientY - this.touchLookY;
+      this.touchLookX = e.clientX;
+      this.touchLookY = e.clientY;
+      if (!this.paused && !this.briefingOpen) this.applyLookDelta(dx * 1.25, dy * 1.25);
+    }
+  }
+
+  private onTouchPointerUp(e: PointerEvent): void {
+    if (e.pointerType === 'mouse') return;
+    if (e.pointerId === this.touchStickId) {
+      this.touchStickId = null;
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      if (this.touchKnobEl) this.touchKnobEl.style.transform = 'translate(-50%, -50%)';
+    }
+    if (e.pointerId === this.touchLookId) this.touchLookId = null;
+    const action = this.touchButtons.get(e.pointerId);
+    if (action) {
+      this.touchButtons.delete(e.pointerId);
+      this.applyTouchButton(action, false);
+    }
+  }
+
+  private updateTouchStick(clientX: number, clientY: number): void {
+    const stick = this.touchStickEl;
+    if (!stick) return;
+    const rect = stick.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const max = Math.max(24, rect.width * 0.38);
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const len = Math.hypot(dx, dy);
+    if (len > max) {
+      dx = (dx / len) * max;
+      dy = (dy / len) * max;
+    }
+    this.touchMoveX = clamp(dx / max, -1, 1);
+    this.touchMoveY = clamp(-dy / max, -1, 1);
+    if (this.touchKnobEl) this.touchKnobEl.style.transform = `translate(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px))`;
+  }
+
+  private applyTouchButton(action: string, pressed: boolean): void {
+    if (action === 'pause') {
+      if (pressed) this.pauseFromTouch();
+      return;
+    }
+    switch (action) {
+      case 'fire': this.fireHeld = pressed; break;
+      case 'zoom': this.zoomHeld = pressed; break;
+      case 'jump':
+        if (pressed) this.keys.add('Space'); else this.keys.delete('Space');
+        break;
+      case 'crouch':
+        if (pressed) this.keys.add('KeyC'); else this.keys.delete('KeyC');
+        break;
+      case 'reload':
+        if (pressed) this.keys.add('KeyR'); else this.keys.delete('KeyR');
+        break;
+      default: break;
+    }
+    if (!pressed) return;
+    const canAct = this.snapshot?.phase === 'playing' && Boolean(this.local?.alive) && !this.paused && !this.briefingOpen && !this.ended;
+    if (!canAct) return;
+    switch (action) {
+      case 'interact': this.edges.interact = true; break;
+      case 'shield': this.edges.equipment = true; break;
+      case 'frag': this.edges.grenade = 'frag'; break;
+      case 'moab': this.edges.moab = true; break;
+      case 'melee': this.edges.melee = true; break;
+      case 'swap': this.edges.swap = true; break;
+      case 'drop': this.edges.drop = true; break;
+      default: break;
+    }
+  }
+
   private onMouseDown(e: MouseEvent): void {
     if (!this.inputLive() || this.ended) return;
     if (e.button === 0) {
       this.fireHeld = true;
       e.preventDefault();
     } else if (e.button === 2) {
-      // Right mouse button quick-throws a frag grenade (one edge per click, never auto-repeats).
-      const canThrow = !this.paused && !this.briefingOpen && !this.isTypingTarget(e)
-        && this.snapshot?.phase === 'playing' && Boolean(this.local?.alive) && !this.local?.vehicleId;
-      if (canThrow) this.edges.grenade = 'frag';
+      // Right mouse button quick-throws a frag grenade on foot, or releases the Skybike
+      // M.O.A.B. secondary (one edge per click, never auto-repeats).
+      const canAct = !this.paused && !this.briefingOpen && !this.isTypingTarget(e)
+        && this.snapshot?.phase === 'playing' && Boolean(this.local?.alive);
+      if (canAct) {
+        const vehicleId = this.local?.vehicleId;
+        if (vehicleId) {
+          const veh = this.vehicles.get(vehicleId);
+          if (veh && normalizeVehicleKind(veh.kind) === 'skybike') this.edges.moab = true;
+        } else {
+          this.edges.grenade = 'frag';
+        }
+      }
       e.preventDefault();
     } else if (e.button === 1) {
       // Zoom / ADS moved to middle mouse button; right mouse button is the grenade control.
@@ -1933,12 +2769,20 @@ export class GameEngine {
     else if (e.button === 1) this.zoomHeld = false;
   }
 
+  /**
+   * The 'sprint' keybind (default Shift) is the zoom / Skybike boost key.
+   * Right Shift is only a fallback when Shift is still the bound key; a
+   * custom bind maps to the same canonical action without leaving Shift active.
+   */
   private isZoomActive(): boolean {
-    return this.zoomHeld || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const shiftDown = this.keys.has('ShiftLeft');
+    const rightShiftFallback = this.keybinds.sprint === 'ShiftLeft' && this.rawKeys.has('ShiftRight');
+    return this.zoomHeld || shiftDown || rightShiftFallback || this.pad.zoom;
   }
 
-  /** Tactical sprint is requested only while moving forward without aiming, firing or reloading. */
+  /** Tactical sprint is requested only while moving forward without aiming, firing, crouching or reloading. */
   private wantsSprint(forward: number): boolean {
+    if (this.pad.fire || this.pad.reload || this.pad.crouch || this.keys.has('KeyC')) return false;
     return forward > 0 && !this.isZoomActive() && !this.fireHeld && !this.keys.has('KeyR') && !this.local?.reloading && this.local?.alive !== false;
   }
 
@@ -1961,11 +2805,11 @@ export class GameEngine {
         forward: 0, strafe: 0, steer: 0, yaw, pitch,
         sprint: false,
         jump: false, crouch: false, fire: false, zoom: false, reload: false,
-        melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false,
+        melee: false, grenade: null, swap: false, interact: false, equipment: false, drop: false, moab: false,
       };
     }
-    const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const forward = this.inputForward();
+    const strafe = this.inputStrafe();
     const drivingInput = Boolean(local?.vehicleId);
     const steer = drivingInput ? clamp(strafe + this.vehicleMouseSteer, -1, 1) : 0;
     const input: PlayerInput = {
@@ -1976,17 +2820,18 @@ export class GameEngine {
       yaw,
       pitch,
       sprint: this.wantsSprint(forward),
-      jump: this.keys.has('Space'),
-      crouch: this.keys.has('KeyC'),
-      fire: this.fireHeld,
+      jump: this.keys.has('Space') || this.pad.jump,
+      crouch: this.keys.has('KeyC') || this.pad.crouch,
+      fire: this.fireHeld || this.pad.fire,
       zoom: this.isZoomActive(),
-      reload: this.keys.has('KeyR'),
+      reload: this.keys.has('KeyR') || this.pad.reload,
       melee: this.edges.melee,
       grenade: this.edges.grenade,
       swap: this.edges.swap,
       interact: this.edges.interact,
       equipment: this.edges.equipment,
       drop: this.edges.drop,
+      moab: this.edges.moab,
     };
     this.edges = ZERO_EDGES();
     return input;
@@ -2033,6 +2878,7 @@ export class GameEngine {
     const renderer = this.renderer;
     if (!renderer) return;
     const serverNow = this.serverNow();
+    this.pollGamepad(dt);
     const active = this.isActive();
 
     // Decay camera/post-processing feedback impulses once per frame.
@@ -2154,9 +3000,9 @@ export class GameEngine {
   private updatePrediction(dt: number): void {
     const local = this.local;
     if (!local || !local.alive || local.vehicleId || !this.map) return;
-    const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
-    const crouch = this.keys.has('KeyC');
+    const forward = this.inputForward();
+    const strafe = this.inputStrafe();
+    const crouch = this.keys.has('KeyC') || this.pad.crouch;
     const cfg = TUNING_CONFIG.movement;
 
     // Speed modifiers mirror the authoritative server exactly.
@@ -2170,7 +3016,7 @@ export class GameEngine {
     this.moveCmd.strafe = strafe;
     this.moveCmd.yaw = this.localYaw;
     this.moveCmd.sprint = this.wantsSprint(forward);
-    this.moveCmd.jump = this.keys.has('Space');
+    this.moveCmd.jump = this.keys.has('Space') || this.pad.jump;
     this.moveCmd.crouch = crouch;
     this.moveCtx.colliders = this.map.colliders;
     this.moveCtx.halfSize = this.map.halfSize;
@@ -2358,6 +3204,9 @@ export class GameEngine {
         pose.reloading = s.reloading;
         pose.vehicleId = s.vehicleId;
         pose.time = this.time;
+        pose.pitch = interp.pitch;
+        pose.crouching = Boolean(s.crouching);
+        pose.sprinting = Boolean(s.sprinting);
         r.model.update(dt, pose, s.health, s.maxShield, s.shield);
       } else if (!alive) {
         // Allow the death fall animation to run, then keep the body on the ground.
@@ -2373,6 +3222,9 @@ export class GameEngine {
         pose.reloading = false;
         pose.vehicleId = null;
         pose.time = this.time;
+        pose.pitch = 0;
+        pose.crouching = false;
+        pose.sprinting = false;
         r.model.update(dt, pose, s.health, s.maxShield, s.shield);
       } else {
         r.model.root.visible = false;
@@ -2386,6 +3238,19 @@ export class GameEngine {
         r.model.updateLabel(this.camera, width, height, pos.x, pos.y, pos.z, false, local?.team ?? 'alpha', isEnemy);
       }
       void serverNow;
+    }
+  }
+
+  /** Touchdown feedback: dust burst, landing thud and a camera dip for the pilot. */
+  private emitVehicleLanding(r: VehicleRunner, x: number, y: number, z: number, yaw: number, localDriver: boolean): void {
+    const scale = r.kind === 'gunship' ? 1.3 : 1;
+    this.fx?.landingDust({ x, y, z }, yaw, scale);
+    const dist = this.camera.position.distanceTo(_a.set(x, y + 0.8, z));
+    const near = localDriver ? 1 : clamp(1 - dist / 42, 0, 1);
+    if (near > 0.03) this.audio.vehicleLand(localDriver ? 1 : near * 0.7);
+    if (localDriver) {
+      this.triggerLandingDip(3.4);
+      this.shake = Math.min(1, this.shake + 0.1);
     }
   }
 
@@ -2420,6 +3285,7 @@ export class GameEngine {
           z = latest.z + latest.vz * extra;
           // Extrapolate heading with the authoritative yaw rate so turns do not freeze between snapshots.
           yaw = normalizeAngle(latest.yaw + latest.yawVel * extra);
+          turretYaw = latest.turretYaw;
           yawVel = latest.yawVel;
           vx = latest.vx; vz = latest.vz;
           vy = latest.vy; pitch = latest.pitch;
@@ -2427,7 +3293,7 @@ export class GameEngine {
           turretYaw = latest.turretYaw; turretPitch = latest.turretPitch;
         } else if (nextIdx === 0) {
           const s = samples[0];
-          x = s.x; y = s.y; z = s.z; yaw = s.yaw; yawVel = s.yawVel; vx = s.vx; vz = s.vz;
+          x = s.x; y = s.y; z = s.z; yaw = s.yaw; turretYaw = s.turretYaw; yawVel = s.yawVel; vx = s.vx; vz = s.vz;
           vy = s.vy; pitch = s.pitch;
           speed = s.speed; steer = s.steer; boost = s.boost; health = s.health; wheelSpin = s.wheelSpin; driverId = s.driverId;
           turretYaw = s.turretYaw; turretPitch = s.turretPitch;
@@ -2439,6 +3305,7 @@ export class GameEngine {
           y = a.y + (b.y - a.y) * alpha;
           z = a.z + (b.z - a.z) * alpha;
           yaw = lerpAngle(a.yaw, b.yaw, alpha);
+          turretYaw = lerpAngle(a.turretYaw, b.turretYaw, alpha);
           yawVel = b.yawVel;
           vx = b.vx; vz = b.vz;
           vy = b.vy; pitch = a.pitch + (b.pitch - a.pitch) * alpha;
@@ -2452,7 +3319,7 @@ export class GameEngine {
           turretPitch = a.turretPitch + (b.turretPitch - a.turretPitch) * alpha;
         }
       }
-      r.x = x; r.y = y; r.z = z; r.vy = vy; r.pitch = pitch; r.yaw = yaw; r.yawVel = yawVel; r.vx = vx; r.vz = vz;
+      r.x = x; r.y = y; r.z = z; r.vy = vy; r.pitch = pitch; r.yaw = yaw; r.turretYaw = turretYaw; r.yawVel = yawVel; r.vx = vx; r.vz = vz;
       r.speed = speed; r.steer = steer; r.boost = boost; r.health = health; r.wheelSpin = wheelSpin; r.driverId = driverId;
       r.turretYaw = turretYaw; r.turretPitch = turretPitch;
       const destroyed = health <= 0;
@@ -2471,22 +3338,52 @@ export class GameEngine {
       const group = r.model.group;
       group.position.set(x, y + (destroyed ? -0.22 : 0), z);
       group.rotation.y = yaw;
-      const spec = VEHICLE_SPECS[normalizeVehicleKind(r.kind)];
+      const spec = vehicleViewSpec(r.kind);
       const flying = spec.flying;
-      let targetRoll = 0.24;
-      if (!destroyed) {
-        if (spec.camera.bank > 0) {
-          const bank = clamp(-steer * (spec.camera.bank * 0.885) - (Math.abs(speed) > 4 ? steer * 0.12 : 0), -spec.camera.bank, spec.camera.bank);
-          targetRoll = bank * Math.min(1, 0.35 + Math.abs(speed) / 14);
-        } else {
-          targetRoll = 0;
+      const localDriver = this.local?.vehicleId === r.id;
+      // Touchdown detection and ramp slope tilt for flying vehicles. Wrecks and
+      // parked craft reset to grounded so a respawn never fires a false landing.
+      let rampTargetPitch = 0;
+      let rampTargetRoll = 0;
+      if (flying && !destroyed && this.map) {
+        const radius = VEHICLE_SPECS[normalizeVehicleKind(r.kind)].radius;
+        const map = this.map;
+        const support = supportHeightAt(x, z, radius, map.colliders, y + 0.6, map.ramps);
+        const seated = y <= support + 0.06 && Math.abs(vy) < 0.6;
+        const landedNow = seated || (r.grounded && y <= support + 0.35 && Math.abs(vy) < 0.9);
+        if (landedNow && !r.grounded) this.emitVehicleLanding(r, x, y, z, yaw, localDriver);
+        r.grounded = landedNow;
+        if (landedNow) {
+          // Sample the surface fore/aft and left/right to match a ramp deck.
+          const halfBase = r.kind === 'gunship' ? 1.35 : 0.95;
+          const fX = -Math.sin(yaw);
+          const fZ = -Math.cos(yaw);
+          const rX = Math.cos(yaw);
+          const rZ = -Math.sin(yaw);
+          const maxH = y + 1.0;
+          const hF = supportHeightAt(x + fX * halfBase, z + fZ * halfBase, radius * 0.6, map.colliders, maxH, map.ramps);
+          const hB = supportHeightAt(x - fX * halfBase, z - fZ * halfBase, radius * 0.6, map.colliders, maxH, map.ramps);
+          const hR = supportHeightAt(x + rX * halfBase, z + rZ * halfBase, radius * 0.6, map.colliders, maxH, map.ramps);
+          const hL = supportHeightAt(x - rX * halfBase, z - rZ * halfBase, radius * 0.6, map.colliders, maxH, map.ramps);
+          rampTargetPitch = Math.atan(clamp((hF - hB) / (2 * halfBase), -0.42, 0.42));
+          rampTargetRoll = Math.atan(clamp((hR - hL) / (2 * halfBase), -0.42, 0.42));
         }
+      } else if (flying) {
+        r.grounded = true;
       }
+      const rampFollow = 1 - Math.exp(-(r.grounded ? 10 : 6) * dt);
+      r.rampPitch += (rampTargetPitch - r.rampPitch) * rampFollow;
+      r.rampRoll += (rampTargetRoll - r.rampRoll) * rampFollow;
+      let bankRoll = 0;
+      if (spec.camera.bank > 0) {
+        bankRoll = clamp(-steer * (spec.camera.bank * 0.885) - (Math.abs(speed) > 4 ? steer * 0.12 : 0), -spec.camera.bank, spec.camera.bank);
+        bankRoll *= Math.min(1, 0.35 + Math.abs(speed) / 14);
+      }
+      const targetRoll = destroyed ? 0.24 : (flying && r.grounded) ? r.rampRoll + bankRoll * 0.25 : bankRoll;
       group.rotation.z += (targetRoll - group.rotation.z) * Math.min(1, dt * (flying ? 6 : 4));
-      const targetPitch = destroyed ? -0.1 : pitch;
+      const targetPitch = destroyed ? -0.1 : pitch + (flying ? r.rampPitch : 0);
       group.rotation.x += (targetPitch - group.rotation.x) * Math.min(1, dt * (flying ? 8 : 10));
       // Turret aim: the local driver follows live aim; remote vehicles follow snapshots.
-      const localDriver = this.local?.vehicleId === r.id;
       let targetTurretYaw = 0;
       let targetTurretPitch = 0;
       if (!destroyed) {
@@ -2508,6 +3405,20 @@ export class GameEngine {
         }
       }
       for (const w of r.model.wheels) w.rotation.x = wheelSpin;
+      // Independent Tank 120mm turret rotation relative to hull heading.
+      const turret = r.model.turret;
+      if (turret) {
+        const relTurret = localDriver && !destroyed ? r.turretAimYaw : clamp(normalizeAngle(turretYaw), -spec.turretTraverse, spec.turretTraverse);
+        turret.rotation.y = lerpAngle(turret.rotation.y, relTurret, Math.min(1, dt * 14));
+        turret.rotation.x += ((localDriver && !destroyed ? r.turretAimPitch : clamp(turretPitch, -0.6, 0.6)) - turret.rotation.x) * Math.min(1, dt * 14);
+      }
+      // Gunship spinning main & tail rotors (idle spin on pad, full RPM when piloted).
+      const rotors = r.model.rotors;
+      if (rotors && !destroyed) {
+        const rpm = driverId ? 24 : 4.2;
+        if (rotors.length > 0) rotors[0].rotation.y += dt * rpm;
+        if (rotors.length > 1) rotors[1].rotation.x += dt * (rpm * 1.45);
+      }
       const boostingNow = !destroyed && boost > 0.15;
       const glowS = 0.8 + boost * 0.5 + Math.sin(nowPerf * 0.03) * 0.08;
       let glowX = 0.32;
@@ -2515,6 +3426,9 @@ export class GameEngine {
       if (r.kind === 'skybike') {
         glowX = 0.3;
         glowY = 1.3;
+      } else if (r.kind === 'gunship') {
+        glowX = 0.26;
+        glowY = 1.05;
       } else if (r.kind === 'goliath') {
         glowX = 0.44;
         glowY = 1.5;
@@ -2646,16 +3560,19 @@ export class GameEngine {
     if (driving && veh) {
       // Chase camera behind the active vehicle. Orbit, anchor position, height and body
       // roll are smoothed separately so 20 Hz snapshots and hard steering do not
-      // snap or jitter the view. Skybike flight follows the chassis altitude.
-      const camSpec = VEHICLE_SPECS[normalizeVehicleKind(veh.kind)];
+      // snap or jitter the view. Skybike & Gunship flight follow chassis altitude;
+      // Tank keeps its independent 120mm turret aim, and parked vehicles aim like a turret.
+      const drivingKind = normalizeVehicleKind(veh.kind);
+      const camSpec = vehicleViewSpec(drivingKind);
       const isBike = camSpec.flying;
+      const isTank = drivingKind === 'tank';
       const chaseDist = camSpec.camera.distance;
       const camHeight = camSpec.camera.height;
       const minCeilBottom = veh.y > 0.2 ? veh.y + 1.6 : 1.4;
-      const targetYaw = veh.yaw;
       // Parked vehicles aim with the mouse like a turret: the view orbits the vehicle
       // behind the aim direction so the crosshair and shots stay aligned.
       const parked = this.vehicleParkedForAim(veh);
+      const targetYaw = isTank && !parked ? this.localYaw : veh.yaw;
       const aimOffset = clamp(this.vehicleTurretAim, -camSpec.turretTraverse, camSpec.turretTraverse);
       const targetAimYaw = normalizeAngle(targetYaw + aimOffset);
       // Keep the boom tied to the aim while parked and while the turret returns forward after moving off.
@@ -2677,7 +3594,7 @@ export class GameEngine {
         this.localYaw = lerpAngle(this.localYaw, targetAimYaw, 1 - Math.exp(-(parked ? 26 : 18) * dt));
         this.vehicleCamYaw = this.localYaw;
       } else {
-        this.vehicleCamYaw = lerpAngle(this.vehicleCamYaw, targetYaw, 1 - Math.exp(-8.5 * dt));
+        this.vehicleCamYaw = lerpAngle(this.vehicleCamYaw, targetYaw, 1 - Math.exp(-(isTank ? 12 : 8.5) * dt));
         // Slightly faster aim yaw keeps the crosshair close to where the turret fires.
         this.localYaw = lerpAngle(this.localYaw, targetYaw, 1 - Math.exp(-16 * dt));
       }
@@ -2712,8 +3629,9 @@ export class GameEngine {
       const shakeY = (Math.random() - 0.5) * this.shake * 0.16;
       const camX = this.vehicleCamX + shakeX;
       const camZ = this.vehicleCamZ + (Math.random() - 0.5) * this.shake * 0.16;
-      const camY = clamp(this.vehicleCamY + shakeY, 1.4, hardCamMaxY);
+      const camY = clamp(this.vehicleCamY + shakeY + this.cameraDip.value * 0.6, 1.4, hardCamMaxY);
       camera.position.set(camX, camY, camZ);
+      this.world?.updateCascadeShadow(camX, camZ);
       // Look along the turret pitch so the crosshair matches where the cannon fires.
       const cp = Math.cos(this.vehiclePitch);
       const sp = Math.sin(this.vehiclePitch);
@@ -2744,10 +3662,10 @@ export class GameEngine {
       _a.set(lookX, lookY, lookZ);
       camera.up.set(0, 1, 0);
       camera.lookAt(_a);
-      const targetRoll = -this.boostSteerVisual(veh) * (isBike ? 0.085 : 0.03);
+      const targetRoll = isTank ? 0 : -this.boostSteerVisual(veh) * (isBike ? 0.075 : 0.03);
       this.vehicleRoll += (targetRoll - this.vehicleRoll) * (1 - Math.exp(-7 * dt));
       camera.rotation.z += this.vehicleRoll + (Math.random() - 0.5) * this.shake * 0.02;
-      const boostFov = veh.boost > 0.15 ? (isBike ? 7.5 : 5) : 0;
+      const boostFov = veh.boost > 0.15 ? (isBike ? 7.5 : isTank ? 3.5 : 5) : 0;
       const targetFov = Math.max(72, this.baseFov() * 0.92) + boostFov + Math.min(5, Math.abs(veh.speed) * 0.18);
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
       camera.updateProjectionMatrix();
@@ -2787,7 +3705,7 @@ export class GameEngine {
     // First person camera + procedural weapon rig.
     const weapon = local.weapon;
     const wdef = WEAPONS[weapon];
-    const crouching = active && (this.keys.has('KeyC') || this.pred.crouching);
+    const crouching = active && (this.keys.has('KeyC') || this.pad.crouch || this.pred.crouching);
     this.crouchAmt += ((crouching ? 1 : 0) - this.crouchAmt) * Math.min(1, dt * 11);
     const moveCfg = TUNING_CONFIG.movement;
     const eye = moveCfg.playerEye - (moveCfg.playerEye - moveCfg.crouchEye) * this.crouchAmt;
@@ -2795,8 +3713,8 @@ export class GameEngine {
     const fz = -Math.cos(this.localYaw);
     const rx = Math.cos(this.localYaw);
     const rz = -Math.sin(this.localYaw);
-    const strafe = active ? (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0) : 0;
-    const forward = active ? (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0) : 0;
+    const strafe = active ? this.inputStrafe() : 0;
+    const forward = active ? this.inputForward() : 0;
     const sniperScoped = zoomed && weapon === 'sniper';
 
     let reloadTarget = 0;
@@ -2836,6 +3754,7 @@ export class GameEngine {
       this.pred.y + eye + bobY + this.cameraDip.value * 0.7 + shakeY,
       this.pred.z + rz * bobX,
     );
+    this.world?.updateCascadeShadow(camera.position.x, camera.position.z);
     const targetRoll = rp.strafeRoll * 0.5
       + Math.cos(rp.bobPhase) * 0.006 * rp.movingBob
       - this.punchX * 0.012
@@ -2931,6 +3850,13 @@ export class GameEngine {
     const snap = this.snapshot;
     const local = this.local;
 
+    // Decay dynamic muzzle-flash point light smoothly without per-frame allocations.
+    if (this.muzzleLight.intensity > 0.02) {
+      this.muzzleLight.intensity *= Math.exp(-26 * dt);
+    } else if (this.muzzleLight.intensity !== 0) {
+      this.muzzleLight.intensity = 0;
+    }
+
     // Countdown numbers.
     if (snap && snap.phase === 'countdown' && snap.countdownEndsAt) {
       const sec = Math.ceil((snap.countdownEndsAt - serverNow) / 1000);
@@ -3010,7 +3936,7 @@ export class GameEngine {
       let best = VEHICLE_ENTER_RANGE + 0.35;
       for (const r of this.vehicles.values()) {
         if (r.driverId || r.current.destroyedAt !== null) continue;
-        const verticalTolerance = VEHICLE_SPECS[normalizeVehicleKind(r.kind)].enterVerticalTolerance;
+        const verticalTolerance = vehicleViewSpec(r.kind).enterVerticalTolerance;
         if (Math.abs(r.y - this.pred.y) > verticalTolerance) continue;
         const d = Math.hypot(r.x - this.pred.x, r.z - this.pred.z);
         if (d <= best) {
@@ -3022,7 +3948,7 @@ export class GameEngine {
     }
     const info = this.hudLive;
     info.serverNow = serverNow;
-    info.localYaw = veh ? veh.yaw : this.localYaw;
+    info.localYaw = veh && veh.kind !== 'tank' ? veh.yaw : this.localYaw;
     info.zoomed = this.effectiveZoomed;
     info.inVehicle = Boolean(veh);
     info.nearVehicle = nearVehicle;
@@ -3031,6 +3957,16 @@ export class GameEngine {
     info.vehicleSpeed = veh?.speed ?? 0;
     info.vehicleAltitude = veh?.y ?? 0;
     info.vehicleVerticalSpeed = veh?.vy ?? 0;
+    let vehicleLanded = false;
+    if (veh && this.map) {
+      const spec = vehicleViewSpec(veh.kind);
+      if (spec.flying) {
+        const radius = VEHICLE_SPECS[normalizeVehicleKind(veh.kind)].radius;
+        const support = supportHeightAt(veh.x, veh.z, radius, this.map.colliders, veh.y + 0.6, this.map.ramps);
+        vehicleLanded = veh.y <= support + 0.06 && Math.abs(veh.vy) < 0.6;
+      }
+    }
+    info.vehicleLanded = vehicleLanded;
     if (veh?.current?.lockTargetId) {
       const lockId = veh.current.lockTargetId;
       let lockName: string | null = null;

@@ -23,6 +23,10 @@ const KINDS: ForgeObjectKind[] = ['wall', 'crate', 'rock', 'tower', 'weaponPad']
 const PAD_ITEMS: PadItem[] = [
   'pulse',
   'sidearm',
+  'smg',
+  'dmr',
+  'lmg',
+  'gl',
   'shotgun',
   'sniper',
   'rocket',

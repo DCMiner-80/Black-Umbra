@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Quality, Team, WeaponId } from '../../shared/types';
+import type { OperatorClass, Quality, Team, WeaponId } from '../../shared/types';
 import { INFECTION_TEAM_COLORS, TEAM_COLORS, WEAPONS } from '../../shared/weapons';
 import { TUNING_CONFIG, onTuningChange } from '../../shared/tuning';
 import { TextureKit } from './textures';
+import { emblemSvg } from '../app/emblemArt';
 
 export type GeoKey =
   | 'box'
@@ -34,7 +35,13 @@ export type MatKey =
   | 'apparel'
   | 'camo'
   | 'olive'
-  | 'tan';
+  | 'tan'
+  | 'urban'
+  | 'brass'
+  | 'wood'
+  | 'armorOlive'
+  | 'armorSand'
+  | 'visorTint';
 
 export interface PlayerLook {
   id: string;
@@ -43,6 +50,7 @@ export interface PlayerLook {
   color: string;
   emblem: string;
   infected: boolean;
+  operator?: OperatorClass;
 }
 
 type V3 = [number, number, number];
@@ -65,41 +73,59 @@ function seededRandom(seed: number): () => number {
 function makeOperatorCamoTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   try {
-    const size = 96;
+    const size = 256;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     const rand = seededRandom(0x5f0a11);
-    ctx.fillStyle = '#75684f';
+    ctx.fillStyle = '#74674d';
     ctx.fillRect(0, 0, size, size);
-    const palette = ['#4b5540', '#3b4637', '#887455', '#644f3b', '#9b8765', '#5c5942', '#7b6c50'];
-    // Large soft-edged blotches, repeated across edges so the 2x2 tiling has no hard seam.
-    for (let i = 0; i < 64; i++) {
+    const palette = ['#48533d', '#374232', '#897555', '#5f4b37', '#9c8866', '#58563f', '#7a6b4f', '#2e3528'];
+    // Large soft-edged multi-terrain patches wrapped seamlessly across edges.
+    for (let i = 0; i < 84; i++) {
       const x = rand() * size;
       const y = rand() * size;
-      const rx = 9 + rand() * 21;
-      const ry = 5 + rand() * 11;
+      const rx = 20 + rand() * 44;
+      const ry = 10 + rand() * 24;
       const rot = rand() * Math.PI;
       ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
-      ctx.globalAlpha = 0.5 + rand() * 0.32;
+      ctx.globalAlpha = 0.48 + rand() * 0.34;
       for (const ox of [-size, 0, size]) {
         for (const oy of [-size, 0, size]) {
-          if (x + ox < -34 || x + ox > size + 34 || y + oy < -24 || y + oy > size + 24) continue;
+          if (x + ox < -68 || x + ox > size + 68 || y + oy < -48 || y + oy > size + 48) continue;
           ctx.beginPath();
           ctx.ellipse(x + ox, y + oy, rx, ry, rot, 0, Math.PI * 2);
           ctx.fill();
         }
       }
     }
-    // Fine mottling breaks up the flat shapes under direct light.
-    for (let i = 0; i < 320; i++) {
+    // Secondary organic twigs/micro-blotches for higher visual fidelity up close.
+    for (let i = 0; i < 140; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const rx = 4 + rand() * 12;
+      const ry = 2 + rand() * 5;
+      const rot = rand() * Math.PI;
+      ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
+      ctx.globalAlpha = 0.32 + rand() * 0.34;
+      for (const ox of [-size, 0, size]) {
+        for (const oy of [-size, 0, size]) {
+          if (x + ox < -20 || x + ox > size + 20 || y + oy < -20 || y + oy > size + 20) continue;
+          ctx.beginPath();
+          ctx.ellipse(x + ox, y + oy, rx, ry, rot, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    // Fine woven cloth grain breaks up flat surfaces under direct sunlight.
+    for (let i = 0; i < 1200; i++) {
       const x = Math.floor(rand() * size);
       const y = Math.floor(rand() * size);
       ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
-      ctx.globalAlpha = 0.22 + rand() * 0.28;
-      ctx.fillRect(x, y, 1 + rand() * 2.2, 1 + rand() * 1.4);
+      ctx.globalAlpha = 0.16 + rand() * 0.22;
+      ctx.fillRect(x, y, 1 + rand() * 2.4, 1 + rand() * 1.4);
     }
     ctx.globalAlpha = 1;
     const tex = new THREE.CanvasTexture(canvas);
@@ -108,7 +134,7 @@ function makeOperatorCamoTexture(): THREE.CanvasTexture | null {
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(2, 2);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = 8;
     tex.needsUpdate = true;
     return tex;
   } catch {
@@ -120,7 +146,7 @@ function makeOperatorCamoTexture(): THREE.CanvasTexture | null {
 function makeRipstopTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   try {
-    const size = 64;
+    const size = 128;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
@@ -129,8 +155,8 @@ function makeRipstopTexture(): THREE.CanvasTexture | null {
     const rand = seededRandom(0x1c1a7e);
     ctx.fillStyle = '#d2d2d0';
     ctx.fillRect(0, 0, size, size);
-    // 8 px ripstop grid with a thin reinforcement thread.
-    ctx.strokeStyle = 'rgba(110, 112, 106, 0.55)';
+    // Crisp 8 px ripstop grid with subtle micro-twill weave.
+    ctx.strokeStyle = 'rgba(105, 108, 102, 0.52)';
     ctx.lineWidth = 1;
     for (let p = 4; p < size; p += 8) {
       ctx.beginPath();
@@ -140,11 +166,11 @@ function makeRipstopTexture(): THREE.CanvasTexture | null {
       ctx.lineTo(size, p + 0.5);
       ctx.stroke();
     }
-    // Subtle weave grain.
-    for (let i = 0; i < 420; i++) {
+    // Subtle weave grain and seam variation.
+    for (let i = 0; i < 1400; i++) {
       const x = Math.floor(rand() * size);
       const y = Math.floor(rand() * size);
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(60,64,58,0.14)';
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(56,60,54,0.15)';
       ctx.fillRect(x, y, 1, 1);
     }
     const tex = new THREE.CanvasTexture(canvas);
@@ -153,7 +179,7 @@ function makeRipstopTexture(): THREE.CanvasTexture | null {
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(3, 3);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = 8;
     tex.needsUpdate = true;
     return tex;
   } catch {
@@ -354,6 +380,12 @@ export class ModelFactory {
     std('camo', camoMap ? '#ece6da' : '#7a6a4e', 0.02, 0.9, detail(camoMap, this.armorBump, undefined, 0.02));
     std('olive', '#3f4939', 0.04, 0.84, detail(undefined, this.armorBump, undefined, 0.024));
     std('tan', '#9a7f5b', 0.04, 0.82, detail(undefined, this.armorBump, undefined, 0.022));
+    std('urban', '#272c33', 0.03, 0.92, detail(ripstopMap, this.armorBump, undefined, 0.022));
+    std('brass', '#caa352', 0.84, 0.32, detail(undefined, this.armorBump, this.armorRough, 0.012));
+    std('wood', '#593e28', 0.04, 0.72, detail(undefined, this.armorBump, undefined, 0.024));
+    std('armorOlive', '#4a533d', 0.42, 0.56, detail(armorMap, this.armorBump, this.armorRough, 0.024));
+    std('armorSand', '#9d8c6d', 0.36, 0.58, detail(armorMap, this.armorBump, this.armorRough, 0.024));
+    std('visorTint', '#101920', 0.76, 0.14);
 
     // Team colour armour panels (painted plates with a soft glow so teams read at range).
     std('alpha', '#1f8db8', 0.55, 0.36, {
@@ -416,6 +448,12 @@ export class ModelFactory {
     set('camo', 0.02, 0.92, metalEnv * 0.28);
     set('olive', 0.04, 0.86, metalEnv * 0.34);
     set('tan', 0.04, 0.84, metalEnv * 0.32);
+    set('urban', 0.03, 0.92, metalEnv * 0.28);
+    set('brass', 0.84, 0.3, metalEnv * 1.15);
+    set('wood', 0.04, 0.72, metalEnv * 0.3);
+    set('armorOlive', Math.max(0.18, p.armorMetalness * 0.52), Math.min(0.85, p.armorRoughness + 0.22), metalEnv * 0.72);
+    set('armorSand', Math.max(0.14, p.armorMetalness * 0.44), Math.min(0.88, p.armorRoughness + 0.25), metalEnv * 0.66);
+    set('visorTint', 0.74, 0.14, metalEnv * 1.35);
     // White-hot energy accents read better with a tiny environment lift.
     for (const [key, m] of this.mats) {
       if (key.startsWith('accent:')) m.envMapIntensity = metalEnv * 0.8;
@@ -667,34 +705,44 @@ export interface WeaponModelInfo {
   muzzle: THREE.Vector3;
 }
 
-/** Gloved hands + armoured sleeves for the first-person view variant. */
-function addGlovedHands(f: ModelFactory, group: THREE.Group, accent: THREE.Material, gripZ: number, foreZ: number | null, foreX = -0.012): void {
+/** Gloved hands + ripstop tactical combat sleeves for the first-person view variant. */
+function addGlovedHands(f: ModelFactory, group: THREE.Group, _accent: THREE.Material, gripZ: number, foreZ: number | null, foreX = -0.012): void {
   const rubber = f.mat('rubber');
   const dark = f.mat('dark');
-  const gun = f.mat('gun');
-  const undersuit = f.mat('undersuit');
+  const tan = f.mat('tan');
+  const olive = f.mat('olive');
+  const apparel = f.mat('apparel');
+  const steel = f.mat('steel');
+  const visorTint = f.mat('visorTint');
 
-  // Right hand wrapped around the pistol grip.
-  rb(f, group, rubber, [0.012, -0.115, gripZ + 0.004], [0.085, 0.1, 0.115], [-0.22, 0, 0], false);
-  rb(f, group, rubber, [-0.033, -0.09, gripZ - 0.03], [0.034, 0.078, 0.085], [-0.22, 0, 0.3], false);
-  rb(f, group, rubber, [0.03, -0.15, gripZ + 0.03], [0.072, 0.05, 0.095], [-0.22, 0, 0], false);
-  rb(f, group, gun, [0.048, -0.12, gripZ - 0.018], [0.03, 0.08, 0.08], [-0.22, 0, 0], false);
-  // Right gauntlet and sleeve running down-right out of frame.
-  rb(f, group, dark, [0.058, -0.2, gripZ + 0.105], [0.11, 0.1, 0.2], [0.52, 0.22, 0.08], false);
-  rb(f, group, gun, [0.07, -0.172, gripZ + 0.1], [0.078, 0.04, 0.155], [0.52, 0.22, 0.08], false);
-  rb(f, group, accent, [0.1, -0.185, gripZ + 0.08], [0.014, 0.024, 0.095], [0.52, 0.22, 0.08], false);
-  rb(f, group, undersuit, [0.15, -0.305, gripZ + 0.245], [0.125, 0.15, 0.27], [0.7, 0.42, 0.1], false);
+  // Right tactical glove (coyote suede back, dark grip palm, molded carbon knuckle bridge).
+  rb(f, group, tan, [0.014, -0.114, gripZ + 0.008], [0.084, 0.098, 0.112], [-0.22, 0, 0], false);
+  rb(f, group, rubber, [-0.032, -0.09, gripZ - 0.03], [0.032, 0.076, 0.084], [-0.22, 0, 0.28], false);
+  rb(f, group, rubber, [0.028, -0.15, gripZ + 0.032], [0.072, 0.048, 0.094], [-0.22, 0, 0], false);
+  // Carbon knuckle pad and index trigger finger wrap.
+  rb(f, group, dark, [0.048, -0.116, gripZ - 0.018], [0.024, 0.076, 0.072], [-0.22, 0, 0], false);
+  rb(f, group, rubber, [0.036, -0.078, gripZ - 0.056], [0.022, 0.024, 0.068], [-0.14, 0.14, 0], false);
+  // Velcro wrist cuff and olive ripstop combat shirt sleeve running out of frame.
+  rb(f, group, olive, [0.046, -0.17, gripZ + 0.068], [0.096, 0.084, 0.068], [0.46, 0.2, 0.06], false);
+  rb(f, group, dark, [0.052, -0.168, gripZ + 0.064], [0.102, 0.022, 0.045], [0.46, 0.2, 0.06], false);
+  rb(f, group, apparel, [0.088, -0.235, gripZ + 0.16], [0.116, 0.115, 0.23], [0.58, 0.3, 0.08], false);
+  rb(f, group, olive, [0.148, -0.315, gripZ + 0.26], [0.128, 0.145, 0.22], [0.7, 0.42, 0.1], false);
 
   if (foreZ !== null) {
-    // Left hand cradles the handguard or fore-end.
-    rb(f, group, rubber, [foreX, -0.052, foreZ], [0.092, 0.075, 0.13], [0.1, 0, 0], false);
-    rb(f, group, rubber, [foreX - 0.036, -0.016, foreZ], [0.042, 0.052, 0.115], [0.1, 0, 0.25], false);
-    rb(f, group, rubber, [foreX + 0.026, -0.082, foreZ + 0.02], [0.052, 0.046, 0.09], [0.1, 0, -0.3], false);
-    rb(f, group, gun, [foreX + 0.008, -0.05, foreZ + 0.088], [0.1, 0.07, 0.07], [0.1, 0, 0], false);
-    rb(f, group, dark, [foreX - 0.088, -0.138, foreZ + 0.185], [0.115, 0.11, 0.22], [0.56, -0.42, -0.18], false);
-    rb(f, group, gun, [foreX - 0.085, -0.108, foreZ + 0.178], [0.08, 0.04, 0.155], [0.56, -0.42, -0.18], false);
-    rb(f, group, accent, [foreX - 0.115, -0.126, foreZ + 0.16], [0.014, 0.024, 0.095], [0.56, -0.42, -0.18], false);
-    rb(f, group, undersuit, [foreX - 0.2, -0.25, foreZ + 0.34], [0.125, 0.145, 0.28], [0.7, -0.6, -0.12], false);
+    // Left tactical glove cradling the handguard or foregrip.
+    rb(f, group, tan, [foreX, -0.052, foreZ], [0.09, 0.074, 0.126], [0.1, 0, 0], false);
+    rb(f, group, rubber, [foreX - 0.038, -0.016, foreZ - 0.002], [0.04, 0.05, 0.112], [0.1, 0, 0.24], false);
+    rb(f, group, rubber, [foreX + 0.026, -0.08, foreZ + 0.018], [0.05, 0.044, 0.088], [0.1, 0, -0.28], false);
+    // Molded knuckle armor on outer edge of support hand.
+    rb(f, group, dark, [foreX - 0.044, -0.046, foreZ + 0.015], [0.022, 0.058, 0.076], [0.1, 0, 0.12], false);
+    // Wrist strap + tactical ballistic GPS watch on left wrist.
+    rb(f, group, olive, [foreX - 0.025, -0.082, foreZ + 0.102], [0.098, 0.08, 0.068], [0.42, -0.32, -0.14], false);
+    rb(f, group, dark, [foreX - 0.056, -0.062, foreZ + 0.118], [0.036, 0.022, 0.056], [0.42, -0.32, -0.14], false);
+    rb(f, group, visorTint, [foreX - 0.062, -0.052, foreZ + 0.118], [0.024, 0.008, 0.04], [0.42, -0.32, -0.14], false);
+    rb(f, group, steel, [foreX - 0.072, -0.062, foreZ + 0.122], [0.01, 0.012, 0.012], [0.42, -0.32, -0.14], false);
+    // Left ripstop combat sleeve with rolled forearm seam.
+    rb(f, group, apparel, [foreX - 0.115, -0.165, foreZ + 0.215], [0.118, 0.114, 0.24], [0.58, -0.46, -0.16], false);
+    rb(f, group, olive, [foreX - 0.2, -0.258, foreZ + 0.34], [0.126, 0.142, 0.25], [0.7, -0.6, -0.12], false);
   }
 }
 
@@ -712,6 +760,8 @@ export function createWeaponModel(f: ModelFactory, id: WeaponId, variant: 'view'
   const accent = f.accent(WEAPONS[id].color, 0.35);
   const tan = f.mat('tan');
   const olive = f.mat('olive');
+  const brass = f.mat('brass');
+  const visorTint = f.mat('visorTint');
   const muzzle = new THREE.Vector3(0, 0.06, -0.8);
   const R = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, group, mat, pos, size, rot, shadows);
 
@@ -985,6 +1035,186 @@ export function createWeaponModel(f: ModelFactory, id: WeaponId, variant: 'view'
       muzzle.set(0, 0, -0.86);
       break;
     }
+    case 'smg': {
+      // MP-7V Viper: compact tactical PDW with integrated suppressor, micro reflex sight, folding grip & 32-rd stick mag.
+      R(dark, [0, 0.055, -0.08], [0.064, 0.095, 0.4]);
+      R(gun, [0, 0.095, -0.09], [0.056, 0.032, 0.36]);
+      R(olive, [0, 0.048, -0.22], [0.07, 0.05, 0.14], undefined, false);
+      // Full-length picatinny top rail with cross slots.
+      R(dark, [0, 0.116, -0.1], [0.038, 0.016, 0.38], undefined, false);
+      for (let i = 0; i < 6; i++) R(steel, [0, 0.126, -0.25 + i * 0.055], [0.04, 0.006, 0.022], undefined, false);
+      // Integrated compact suppressor with heat-shroud vents.
+      cylX(f, group, steel, 0, 0.062, -0.34, 0.018, 0.14);
+      cylX(f, group, nozzle, 0, 0.062, -0.51, 0.028, 0.28);
+      cylX(f, group, dark, 0, 0.062, -0.49, 0.031, 0.16, false);
+      cylX(f, group, steel, 0, 0.062, -0.655, 0.024, 0.025, false);
+      // Compact vertical folding foregrip.
+      R(tan, [0, -0.03, -0.27], [0.036, 0.11, 0.042], [0.1, 0, 0]);
+      R(rubber, [0, -0.065, -0.272], [0.042, 0.04, 0.048], [0.1, 0, 0], false);
+      // Center-fed pistol grip & extended 32-round stick magazine.
+      R(dark, [0, -0.075, 0.08], [0.048, 0.145, 0.068], [-0.14, 0, 0]);
+      R(rubber, [0, -0.085, 0.082], [0.052, 0.06, 0.072], [-0.14, 0, 0], false);
+      R(dark, [0, -0.21, 0.095], [0.038, 0.175, 0.05], [-0.14, 0, 0]);
+      R(tan, [0, -0.295, 0.105], [0.044, 0.022, 0.058], [-0.14, 0, 0], false);
+      // Trigger guard & selector switch.
+      R(dark, [0, -0.04, -0.015], [0.028, 0.014, 0.095], undefined, false);
+      R(steel, [0, -0.028, -0.008], [0.01, 0.03, 0.012], [0.25, 0, 0], false);
+      // Collapsible twin-rod wire stock with rubber buttpad.
+      cylX(f, group, steel, -0.034, 0.055, 0.21, 0.008, 0.26, false);
+      cylX(f, group, steel, 0.034, 0.055, 0.21, 0.008, 0.26, false);
+      R(dark, [0, 0.05, 0.34], [0.078, 0.125, 0.034]);
+      R(rubber, [0, 0.05, 0.36], [0.082, 0.132, 0.022], undefined, false);
+      // Micro reflex red-dot optic + side weapon light.
+      R(dark, [0, 0.144, -0.06], [0.042, 0.034, 0.072], undefined, false);
+      R(gun, [0, 0.172, -0.06], [0.04, 0.038, 0.058]);
+      R(glass, [0, 0.172, -0.092], [0.03, 0.028, 0.008], undefined, false);
+      R(dark, [0.042, 0.064, -0.21], [0.026, 0.028, 0.08], undefined, false);
+      R(steel, [0.042, 0.064, -0.255], [0.024, 0.026, 0.018], undefined, false);
+      muzzle.set(0, 0.062, -0.68);
+      if (variant === 'view') addGlovedHands(f, group, accent, 0.08, -0.27);
+      break;
+    }
+    case 'dmr': {
+      // M14-EBR Marksman: machined aluminum chassis, ventilated handguard, heavy fluted barrel & variable 2.4x scope.
+      R(gun, [0, 0.042, -0.06], [0.072, 0.096, 0.5]);
+      R(dark, [0, -0.008, 0.01], [0.066, 0.064, 0.32]);
+      R(olive, [0, 0.046, -0.45], [0.072, 0.086, 0.36]);
+      // Side heat vents and M-LOK rail strips along handguard.
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 4; i++) R(dark, [side * 0.038, 0.05, -0.32 - i * 0.072], [0.007, 0.024, 0.042], undefined, false);
+        R(tan, [side * 0.038, 0.018, -0.45], [0.012, 0.022, 0.28], undefined, false);
+      }
+      // Top monolithic scope rail.
+      R(dark, [0, 0.104, -0.24], [0.044, 0.022, 0.72], undefined, false);
+      for (let i = 0; i < 8; i++) R(steel, [0, 0.118, -0.54 + i * 0.075], [0.046, 0.008, 0.028], undefined, false);
+      // Heavy match-grade steel barrel, under-barrel gas cylinder & ported muzzle brake.
+      cylX(f, group, steel, 0, 0.065, -0.78, 0.02, 0.5);
+      cylX(f, group, dark, 0, 0.028, -0.68, 0.015, 0.28, false);
+      R(dark, [0, 0.065, -1.02], [0.046, 0.046, 0.1]);
+      for (let i = 0; i < 3; i++) R(steel, [0, 0.065, -1.04 - i * 0.024], [0.036, 0.052, 0.01], undefined, false);
+      // Operating rod charging handle & bolt assembly.
+      R(dark, [0.04, 0.062, -0.05], [0.01, 0.03, 0.11], undefined, false);
+      cylXAxis(f, group, steel, 0.058, 0.062, -0.02, 0.01, 0.048, false);
+      // Straight 20-round 7.62mm steel box magazine.
+      R(dark, [0, -0.105, -0.12], [0.054, 0.155, 0.102]);
+      R(tan, [0, -0.184, -0.12], [0.06, 0.02, 0.11], undefined, false);
+      // Pistol grip, trigger guard & telescoping EBR precision stock with cheek riser.
+      R(dark, [0, -0.05, 0.065], [0.03, 0.014, 0.095], undefined, false);
+      R(steel, [0, -0.04, 0.07], [0.01, 0.032, 0.012], [0.28, 0, 0], false);
+      R(tan, [0, -0.1, 0.14], [0.048, 0.135, 0.066], [-0.28, 0, 0]);
+      R(rubber, [0, -0.108, 0.138], [0.052, 0.045, 0.07], [-0.28, 0, 0], false);
+      cylX(f, group, gun, -0.028, 0.048, 0.27, 0.011, 0.22, false);
+      cylX(f, group, gun, 0.028, 0.048, 0.27, 0.011, 0.22, false);
+      R(tan, [0, 0.072, 0.29], [0.066, 0.058, 0.16]);
+      R(dark, [0, 0.038, 0.39], [0.074, 0.145, 0.06]);
+      R(rubber, [0, 0.038, 0.425], [0.078, 0.156, 0.024], undefined, false);
+      // Folded steel bipod under forend.
+      cylX(f, group, dark, -0.036, -0.015, -0.52, 0.012, 0.24, false);
+      cylX(f, group, dark, 0.036, -0.015, -0.52, 0.012, 0.24, false);
+      // Variable 2.4x tactical scope with cantilevered mount and coated lens.
+      R(gun, [0, 0.135, -0.18], [0.052, 0.052, 0.04]);
+      R(gun, [0, 0.135, 0.02], [0.052, 0.052, 0.04]);
+      cylX(f, group, dark, 0, 0.175, -0.09, 0.038, 0.34);
+      cylX(f, group, gun, 0, 0.175, -0.28, 0.048, 0.08);
+      cylX(f, group, glass, 0, 0.175, -0.324, 0.042, 0.012, false);
+      cylX(f, group, visorTint, 0, 0.175, 0.088, 0.038, 0.014, false);
+      cylY(f, group, steel, 0, 0.22, -0.09, 0.022, 0.04, false);
+      cylXAxis(f, group, steel, 0.044, 0.175, -0.09, 0.022, 0.04, false);
+      muzzle.set(0, 0.065, -1.08);
+      if (variant === 'view') addGlovedHands(f, group, accent, 0.14, -0.44);
+      break;
+    }
+    case 'lmg': {
+      // M249-S Sawtooth: heavy squad automatic weapon with perforated heat shield, box drum & linked brass belt.
+      R(dark, [0, 0.055, -0.08], [0.106, 0.138, 0.5]);
+      R(gun, [0, 0.134, -0.06], [0.094, 0.04, 0.42]);
+      R(olive, [0, 0.015, -0.44], [0.098, 0.082, 0.34]);
+      // Heavy ribbed quick-change barrel, perforated heat shield & birdcage flash hider.
+      cylX(f, group, steel, 0, 0.078, -0.68, 0.025, 0.68);
+      cylX(f, group, dark, 0, 0.025, -0.58, 0.019, 0.42, false);
+      R(dark, [0, 0.115, -0.48], [0.072, 0.026, 0.34]);
+      for (let i = 0; i < 6; i++) R(steel, [0, 0.13, -0.35 - i * 0.05], [0.056, 0.008, 0.02], undefined, false);
+      cylX(f, group, nozzle, 0, 0.078, -1.01, 0.03, 0.08);
+      // Folding barrel carry handle offset on right top.
+      R(steel, [0.055, 0.145, -0.36], [0.014, 0.045, 0.14], [0, 0, -0.32], false);
+      R(tan, [0.072, 0.17, -0.36], [0.024, 0.024, 0.11], undefined, false);
+      // 75-round olive/tan polymer belt box drum slung beneath feed tray.
+      R(olive, [-0.015, -0.105, -0.14], [0.145, 0.175, 0.14]);
+      R(tan, [-0.015, -0.185, -0.14], [0.15, 0.028, 0.145], undefined, false);
+      R(dark, [-0.015, -0.105, -0.214], [0.11, 0.12, 0.014], undefined, false);
+      // Visible linked brass 5.56mm ammo belt feeding from drum into left receiver feed tray.
+      for (let i = 0; i < 6; i++) {
+        const t = i / 5;
+        const bx = -0.078 - Math.sin(t * Math.PI) * 0.024;
+        const by = -0.015 + t * 0.11;
+        cylXAxis(f, group, brass, bx, by, -0.145, 0.009, 0.058, false);
+        R(dark, [bx - 0.006, by, -0.145], [0.018, 0.014, 0.016], undefined, false);
+      }
+      // Heavy ELCAN prism optic mounted on top feed cover.
+      R(dark, [0, 0.165, -0.02], [0.058, 0.024, 0.18], undefined, false);
+      cylX(f, group, olive, 0, 0.205, -0.02, 0.038, 0.17);
+      cylX(f, group, dark, 0, 0.205, -0.11, 0.042, 0.032, false);
+      cylX(f, group, glass, 0, 0.205, -0.128, 0.034, 0.01, false);
+      // Sturdy folded bipod under gas block.
+      cylX(f, group, steel, -0.056, -0.025, -0.58, 0.015, 0.3, false);
+      cylX(f, group, steel, 0.056, -0.025, -0.58, 0.015, 0.3, false);
+      R(dark, [-0.056, -0.028, -0.73], [0.034, 0.036, 0.034], undefined, false);
+      R(dark, [0.056, -0.028, -0.73], [0.034, 0.036, 0.034], undefined, false);
+      // Pistol grip, trigger guard & heavy matte paratrooper stock.
+      R(dark, [0, -0.048, 0.06], [0.036, 0.016, 0.1], undefined, false);
+      R(steel, [0, -0.036, 0.065], [0.012, 0.034, 0.014], [0.25, 0, 0], false);
+      R(dark, [0, -0.105, 0.14], [0.052, 0.14, 0.068], [-0.26, 0, 0]);
+      R(rubber, [0, -0.112, 0.138], [0.056, 0.048, 0.072], [-0.26, 0, 0], false);
+      cylX(f, group, gun, -0.032, 0.07, 0.26, 0.013, 0.22, false);
+      cylX(f, group, gun, 0.032, 0.07, 0.26, 0.013, 0.22, false);
+      R(dark, [0, 0.05, 0.385], [0.092, 0.155, 0.055]);
+      R(rubber, [0, 0.05, 0.415], [0.096, 0.162, 0.026], undefined, false);
+      muzzle.set(0, 0.078, -1.04);
+      if (variant === 'view') addGlovedHands(f, group, accent, 0.14, -0.45);
+      break;
+    }
+    case 'gl': {
+      // M32-X Thumper: 6-chamber revolving 40mm grenade launcher with fluted cylinder, stub rail barrel & leaf sight.
+      // Central 6-chamber revolving cylinder with visible brass 40mm cartridge rims & olive warheads.
+      cylX(f, group, dark, 0, 0.048, -0.12, 0.062, 0.21);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const cx = Math.cos(a) * 0.052;
+        const cy = 0.048 + Math.sin(a) * 0.052;
+        cylX(f, group, gun, cx, cy, -0.12, 0.028, 0.22);
+        cylX(f, group, brass, cx, cy, -0.008, 0.022, 0.018, false);
+        cylX(f, group, olive, cx, cy, -0.226, 0.021, 0.024, false);
+      }
+      // Front & rear receiver yokes framing the revolving drum.
+      R(dark, [0, 0.05, -0.255], [0.12, 0.135, 0.06]);
+      R(dark, [0, 0.045, 0.035], [0.115, 0.135, 0.09]);
+      R(gun, [0, 0.128, -0.11], [0.062, 0.028, 0.34]);
+      // Wide-bore 40mm rifled stub barrel & quad picatinny handguard shroud.
+      cylX(f, group, dark, 0, 0.075, -0.5, 0.036, 0.46);
+      cylX(f, group, steel, 0, 0.075, -0.735, 0.038, 0.045);
+      R(olive, [0, 0.065, -0.4], [0.088, 0.095, 0.24]);
+      for (const side of [-1, 1]) {
+        R(dark, [side * 0.048, 0.065, -0.4], [0.014, 0.032, 0.22], undefined, false);
+      }
+      // Vertical forward grip under rail.
+      R(dark, [0, -0.035, -0.36], [0.042, 0.125, 0.048], [0.08, 0, 0]);
+      R(rubber, [0, -0.05, -0.36], [0.048, 0.075, 0.054], [0.08, 0, 0], false);
+      // Quadrant reflex 40mm leaf optic mounted on upper frame.
+      R(dark, [0, 0.165, -0.11], [0.056, 0.048, 0.12], undefined, false);
+      R(gun, [0, 0.205, -0.11], [0.05, 0.056, 0.09]);
+      R(glass, [0, 0.205, -0.158], [0.036, 0.036, 0.01], undefined, false);
+      // Rear grip, trigger guard & angled buffer-tube collapsible stock.
+      R(dark, [0, -0.052, 0.075], [0.034, 0.016, 0.095], undefined, false);
+      R(steel, [0, -0.04, 0.08], [0.012, 0.032, 0.014], [0.28, 0, 0], false);
+      R(tan, [0, -0.105, 0.155], [0.05, 0.14, 0.068], [-0.26, 0, 0]);
+      R(rubber, [0, -0.115, 0.152], [0.054, 0.048, 0.072], [-0.26, 0, 0], false);
+      cylX(f, group, steel, 0, 0.045, 0.22, 0.024, 0.26, false);
+      R(tan, [0, 0.025, 0.345], [0.068, 0.135, 0.16]);
+      R(rubber, [0, 0.015, 0.43], [0.074, 0.155, 0.032], undefined, false);
+      muzzle.set(0, 0.075, -0.78);
+      if (variant === 'view') addGlovedHands(f, group, accent, 0.16, -0.36);
+      break;
+    }
   }
   // Collapse parts into one mesh per material: a full rifle becomes ~8 draw calls.
   mergeGroup(group);
@@ -1015,6 +1245,9 @@ export interface PoseInput {
   reloading: boolean;
   vehicleId: string | null;
   time: number;
+  pitch?: number;
+  crouching?: boolean;
+  sprinting?: boolean;
 }
 
 const SHIELD_BASE: V3 = [0.66, 1.08, 0.6];
@@ -1034,8 +1267,13 @@ export class PlayerModel {
   teamGunMat: THREE.MeshStandardMaterial;
   team: Team;
   infected: boolean;
+  operator: OperatorClass;
   labelEl: HTMLDivElement;
   nameEl: HTMLDivElement;
+  nameCrestEl: HTMLSpanElement;
+  nameTextEl: HTMLSpanElement;
+  private nameEmblemKey = '';
+  private nameTextValue = '';
   shieldBarEl: HTMLDivElement;
   healthBarEl: HTMLDivElement;
   private weaponId: WeaponId | null = null;
@@ -1060,22 +1298,33 @@ export class PlayerModel {
   constructor(private f: ModelFactory, look: PlayerLook, labelLayer: HTMLElement) {
     this.team = look.team;
     this.infected = look.infected;
+    this.operator = look.operator ?? 'assault';
     this.accentMat = f.accent(look.color, 2.2);
     this.teamMat = f.teamMat(look.team, look.infected, false);
     this.teamGunMat = f.teamMat(look.team, look.infected, true);
     this.root.name = `player-${look.id}`;
     this.root.add(this.body);
 
+    const op = this.operator;
     const camo = f.mat('camo');
     const apparel = f.mat('apparel');
+    const urban = f.mat('urban');
     const olive = f.mat('olive');
     const tan = f.mat('tan');
     const steel = f.mat('steel');
     const rubber = f.mat('rubber');
     const undersuit = f.mat('undersuit');
     const polymer = f.mat('nozzle');
+    const armorOlive = f.mat('armorOlive');
+    const visorTint = f.mat('visorTint');
+    const brass = f.mat('brass');
     const team = this.teamMat;
     const teamGun = this.teamGunMat;
+
+    // Class-specific BDU fabrics: Ghost wears dark urban charcoal; Recon/Assault/Heavy wear field camo + ranger green.
+    const trouserMat = op === 'breacher' ? urban : camo;
+    const shirtMat = op === 'breacher' ? urban : op === 'recon' ? camo : apparel;
+    const vestMat = op === 'breacher' ? polymer : op === 'heavy' ? armorOlive : olive;
 
     // ------------------------------------------------------------------
     // Legs (pivot at the hips, y = 0.98)
@@ -1084,33 +1333,38 @@ export class PlayerModel {
     this.legR.position.set(0.148, 0.98, 0);
     for (const [leg, side] of [[this.legL, -1], [this.legR, 1]] as [THREE.Group, number][]) {
       // Combat trousers with a cargo pocket and bloused cuff.
-      f.part(leg, 'sphere', camo, [0, -0.01, 0], [0.096, 0.09, 0.102], undefined, false);
-      cp(f, leg, camo, [0, -0.24, 0.006], 0.18, 0.52);
-      rb(f, leg, camo, [side * 0.092, -0.275, 0.012], [0.055, 0.16, 0.135]);
-      rb(f, leg, olive, [side * 0.118, -0.24, 0.012], [0.016, 0.055, 0.14], undefined, false);
+      f.part(leg, 'sphere', trouserMat, [0, -0.01, 0], [0.096, 0.09, 0.102], undefined, false);
+      cp(f, leg, trouserMat, [0, -0.24, 0.006], 0.18, 0.52);
+      rb(f, leg, trouserMat, [side * 0.092, -0.275, 0.012], [0.055, 0.16, 0.135]);
+      rb(f, leg, vestMat, [side * 0.118, -0.24, 0.012], [0.016, 0.055, 0.14], undefined, false);
       rb(f, leg, tan, [side * 0.098, -0.335, 0.012], [0.03, 0.022, 0.09], undefined, false);
       rb(f, leg, teamGun, [side * 0.121, -0.37, 0.012], [0.012, 0.045, 0.058], undefined, false);
+      // Heavy Juggernaut laminated ballistic thigh armor plates.
+      if (op === 'heavy') {
+        rb(f, leg, armorOlive, [side * 0.078, -0.22, -0.068], [0.14, 0.24, 0.09], [0, side * 0.25, 0]);
+        rb(f, leg, polymer, [side * 0.088, -0.22, -0.115], [0.09, 0.16, 0.025], [0, side * 0.25, 0], false);
+      }
       // Coyote knee pad with a suede hard face.
-      rb(f, leg, olive, [0, -0.455, -0.078], [0.15, 0.17, 0.11], [-0.08, 0, 0]);
+      rb(f, leg, vestMat, [0, -0.455, -0.078], [0.15, 0.17, 0.11], [-0.08, 0, 0]);
       rb(f, leg, tan, [0, -0.45, -0.14], [0.105, 0.105, 0.034], [-0.08, 0, 0], false);
       rb(f, leg, rubber, [0, -0.455, -0.16], [0.075, 0.06, 0.012], [-0.08, 0, 0], false);
       // Lower leg, calf and bloused trouser cuff.
-      cp(f, leg, camo, [0, -0.665, 0.005], 0.15, 0.4);
-      rb(f, leg, camo, [0, -0.675, 0.05], [0.14, 0.25, 0.08], [0.04, 0, 0]);
-      rb(f, leg, camo, [0, -0.795, 0.005], [0.16, 0.085, 0.165], undefined, false);
+      cp(f, leg, trouserMat, [0, -0.665, 0.005], 0.15, 0.4);
+      rb(f, leg, trouserMat, [0, -0.675, 0.05], [0.14, 0.25, 0.08], [0.04, 0, 0]);
+      rb(f, leg, trouserMat, [0, -0.795, 0.005], [0.16, 0.085, 0.165], undefined, false);
       rb(f, leg, olive, [0, -0.79, 0.005], [0.168, 0.026, 0.172], undefined, false);
       // Coyote combat boot: suede upper, rubber toe rand and sole, laces.
-      rb(f, leg, tan, [0, -0.875, -0.015], [0.155, 0.12, 0.235]);
-      rb(f, leg, tan, [0, -0.895, -0.135], [0.15, 0.09, 0.115]);
+      rb(f, leg, op === 'breacher' ? rubber : tan, [0, -0.875, -0.015], [0.155, 0.12, 0.235]);
+      rb(f, leg, op === 'breacher' ? rubber : tan, [0, -0.895, -0.135], [0.15, 0.09, 0.115]);
       rb(f, leg, rubber, [0, -0.925, -0.14], [0.158, 0.055, 0.12]);
-      rb(f, leg, tan, [0, -0.9, 0.075], [0.145, 0.12, 0.075]);
+      rb(f, leg, op === 'breacher' ? rubber : tan, [0, -0.9, 0.075], [0.145, 0.12, 0.075]);
       rb(f, leg, rubber, [0, -0.958, -0.045], [0.17, 0.04, 0.30], undefined, false);
       rb(f, leg, olive, [0, -0.832, -0.115], [0.075, 0.012, 0.018], undefined, false);
       rb(f, leg, olive, [0, -0.855, -0.14], [0.075, 0.012, 0.018], undefined, false);
       rb(f, leg, rubber, [0, -0.812, 0.04], [0.15, 0.04, 0.12], undefined, false);
       if (side > 0) {
         // Right-thigh drop-leg holster and pistol grip.
-        rb(f, leg, olive, [0.136, -0.385, 0.0], [0.045, 0.18, 0.12]);
+        rb(f, leg, vestMat, [0.136, -0.385, 0.0], [0.045, 0.18, 0.12]);
         rb(f, leg, tan, [0.105, -0.315, 0.0], [0.04, 0.035, 0.15], undefined, false);
         rb(f, leg, polymer, [0.16, -0.36, -0.015], [0.024, 0.075, 0.05]);
         rb(f, leg, polymer, [0.164, -0.425, -0.02], [0.022, 0.11, 0.04], undefined, false);
@@ -1126,9 +1380,9 @@ export class PlayerModel {
     // Torso: combat shirt, rigger belt, plate carrier, magazines, radio, pack
     // ------------------------------------------------------------------
     // Pelvis, belt, dump pouch and utility pouch.
-    rb(f, this.body, camo, [0, 1.0, 0], [0.4, 0.19, 0.26]);
-    rb(f, this.body, apparel, [0, 1.085, 0.005], [0.405, 0.09, 0.265]);
-    rb(f, this.body, olive, [0, 1.065, 0], [0.448, 0.06, 0.292]);
+    rb(f, this.body, trouserMat, [0, 1.0, 0], [0.4, 0.19, 0.26]);
+    rb(f, this.body, shirtMat, [0, 1.085, 0.005], [0.405, 0.09, 0.265]);
+    rb(f, this.body, vestMat, [0, 1.065, 0], [0.448, 0.06, 0.292]);
     rb(f, this.body, steel, [0, 1.065, -0.158], [0.065, 0.045, 0.025]);
     rb(f, this.body, tan, [-0.155, 1.025, 0.14], [0.115, 0.13, 0.08]);
     rb(f, this.body, olive, [-0.155, 1.075, 0.182], [0.12, 0.028, 0.035], undefined, false);
@@ -1137,51 +1391,81 @@ export class PlayerModel {
     rb(f, this.body, teamGun, [0, 1.065, 0.15], [0.07, 0.03, 0.02], undefined, false);
 
     // Ranger-green combat shirt torso and shoulder yoke.
-    cp(f, this.body, apparel, [0, 1.22, 0.01], 0.34, 0.28, undefined, false);
-    rb(f, this.body, apparel, [0, 1.38, 0.01], [0.43, 0.35, 0.25]);
-    rb(f, this.body, apparel, [0, 1.52, 0.01], [0.49, 0.11, 0.22]);
+    cp(f, this.body, shirtMat, [0, 1.22, 0.01], 0.34, 0.28, undefined, false);
+    rb(f, this.body, shirtMat, [0, 1.38, 0.01], [0.43, 0.35, 0.25]);
+    rb(f, this.body, shirtMat, [0, 1.52, 0.01], [0.49, 0.11, 0.22]);
 
     // Plate carrier cummerbund, MOLLE webbing and front/back plate bags.
-    rb(f, this.body, olive, [-0.205, 1.31, 0.0], [0.078, 0.26, 0.27], [0, 0, 0.02]);
-    rb(f, this.body, olive, [0.205, 1.31, 0.0], [0.078, 0.26, 0.27], [0, 0, -0.02]);
+    const vestScale = op === 'heavy' ? 1.12 : 1.0;
+    rb(f, this.body, vestMat, [-0.205 * vestScale, 1.31, 0.0], [0.078 * vestScale, 0.26, 0.27 * vestScale], [0, 0, 0.02]);
+    rb(f, this.body, vestMat, [0.205 * vestScale, 1.31, 0.0], [0.078 * vestScale, 0.26, 0.27 * vestScale], [0, 0, -0.02]);
     for (const yy of [1.225, 1.295, 1.365]) {
-      rb(f, this.body, olive, [-0.246, yy, 0.0], [0.014, 0.022, 0.235], undefined, false);
-      rb(f, this.body, olive, [0.246, yy, 0.0], [0.014, 0.022, 0.235], undefined, false);
+      rb(f, this.body, vestMat, [-0.246 * vestScale, yy, 0.0], [0.014, 0.022, 0.235], undefined, false);
+      rb(f, this.body, vestMat, [0.246 * vestScale, yy, 0.0], [0.014, 0.022, 0.235], undefined, false);
     }
-    rb(f, this.body, olive, [0, 1.385, -0.135], [0.335, 0.345, 0.085]);
-    rb(f, this.body, olive, [0, 1.405, 0.14], [0.34, 0.355, 0.085]);
+    rb(f, this.body, vestMat, [0, 1.385, -0.135 * vestScale], [0.335 * vestScale, 0.345, 0.085 * vestScale]);
+    rb(f, this.body, vestMat, [0, 1.405, 0.14 * vestScale], [0.34 * vestScale, 0.355, 0.085 * vestScale]);
     // Padded shoulder straps with front yoke tabs.
     for (const side of [-1, 1]) {
-      rb(f, this.body, olive, [side * 0.135, 1.555, -0.01], [0.075, 0.055, 0.31], [0.02, 0, -side * 0.08]);
-      rb(f, this.body, olive, [side * 0.14, 1.53, -0.118], [0.07, 0.06, 0.08], [0.35, 0, 0]);
+      rb(f, this.body, vestMat, [side * 0.135, 1.555, -0.01], [0.075, 0.055, 0.31], [0.02, 0, -side * 0.08]);
+      rb(f, this.body, vestMat, [side * 0.14, 1.53, -0.118], [0.07, 0.06, 0.08], [0.35, 0, 0]);
     }
     // Left shoulder PTT with a matte dark switch.
     rb(f, this.body, polymer, [-0.145, 1.585, -0.085], [0.04, 0.026, 0.06]);
     rb(f, this.body, rubber, [-0.145, 1.602, -0.09], [0.013, 0.008, 0.013], undefined, false);
 
     // Admin pouch, team IR patch and three front magazine pouches.
-    rb(f, this.body, tan, [0, 1.455, -0.188], [0.18, 0.095, 0.035]);
-    rb(f, this.body, olive, [0, 1.487, -0.201], [0.185, 0.028, 0.025], undefined, false);
-    rb(f, this.body, team, [-0.095, 1.455, -0.21], [0.075, 0.045, 0.014], undefined, false);
-    rb(f, this.body, team, [-0.095, 1.455, -0.219], [0.014, 0.014, 0.008], undefined, false);
+    rb(f, this.body, tan, [0, 1.455, -0.188 * vestScale], [0.18, 0.095, 0.035]);
+    rb(f, this.body, olive, [0, 1.487, -0.201 * vestScale], [0.185, 0.028, 0.025], undefined, false);
+    rb(f, this.body, team, [-0.095, 1.455, -0.21 * vestScale], [0.075, 0.045, 0.014], undefined, false);
+    rb(f, this.body, team, [-0.095, 1.455, -0.219 * vestScale], [0.014, 0.014, 0.008], undefined, false);
     for (const x of [-0.105, 0, 0.105]) {
-      rb(f, this.body, tan, [x, 1.245, -0.196], [0.09, 0.165, 0.065]);
-      rb(f, this.body, olive, [x, 1.317, -0.224], [0.088, 0.036, 0.026], undefined, false);
-      rb(f, this.body, polymer, [x, 1.332, -0.197], [0.06, 0.036, 0.04], undefined, false);
+      rb(f, this.body, op === 'breacher' ? polymer : tan, [x, 1.245, -0.196 * vestScale], [0.09, 0.165, 0.065]);
+      rb(f, this.body, olive, [x, 1.317, -0.224 * vestScale], [0.088, 0.036, 0.026], undefined, false);
+      rb(f, this.body, polymer, [x, 1.332, -0.197 * vestScale], [0.06, 0.036, 0.04], undefined, false);
+    }
+
+    // Class-specific torso combat rigging.
+    if (op === 'heavy') {
+      // Ballistic collar/throat guard, groin armor flap & heavy reinforced chest plate.
+      rb(f, this.body, armorOlive, [0, 1.59, -0.085], [0.3, 0.11, 0.14], [0.22, 0, 0]);
+      rb(f, this.body, armorOlive, [0, 1.59, 0.095], [0.32, 0.12, 0.12], [-0.18, 0, 0]);
+      rb(f, this.body, armorOlive, [0, 1.03, -0.165], [0.22, 0.2, 0.055], [-0.08, 0, 0]);
+      rb(f, this.body, polymer, [0, 1.03, -0.196], [0.16, 0.12, 0.018], [-0.08, 0, 0], false);
+    } else if (op === 'recon') {
+      // Draped sniper scrim/ghillie cape layers across upper shoulders and back.
+      rb(f, this.body, olive, [0, 1.55, 0.12], [0.54, 0.08, 0.32], [-0.16, 0, 0]);
+      rb(f, this.body, camo, [-0.18, 1.48, 0.22], [0.22, 0.24, 0.12], [0.18, 0.2, 0.14]);
+      rb(f, this.body, camo, [0.18, 1.48, 0.22], [0.22, 0.24, 0.12], [0.18, -0.2, -0.14]);
+      rb(f, this.body, tan, [0, 1.42, 0.26], [0.34, 0.22, 0.09], [0.14, 0, 0], false);
+      // Chest laser rangefinder unit.
+      rb(f, this.body, polymer, [0.09, 1.46, -0.215], [0.085, 0.055, 0.045], undefined, false);
+      cylX(f, this.body, visorTint, 0.072, 1.46, -0.24, 0.014, 0.014, false);
+      cylX(f, this.body, visorTint, 0.108, 1.46, -0.24, 0.014, 0.014, false);
+    } else if (op === 'breacher') {
+      // CQB chest shotgun-shell bandolier (visible brass bases & matte tan hulls).
+      for (let i = 0; i < 5; i++) {
+        const sx = -0.11 + i * 0.055;
+        cylY(f, this.body, tan, sx, 1.455, -0.218, 0.012, 0.052, false);
+        cylY(f, this.body, brass, sx, 1.483, -0.218, 0.013, 0.014, false);
+      }
+      // Breaching crowbar / Halligan entry tool strapped across rear pack.
+      rb(f, this.body, steel, [0.02, 1.46, 0.375], [0.032, 0.56, 0.032], [0, 0, 0.42]);
+      rb(f, this.body, polymer, [0.15, 1.69, 0.375], [0.085, 0.045, 0.045], [0, 0, 0.42], false);
     }
 
     // Right-waist tourniquet pouch.
     rb(f, this.body, tan, [0.165, 1.2, -0.158], [0.06, 0.115, 0.05]);
     rb(f, this.body, olive, [0.165, 1.25, -0.175], [0.065, 0.028, 0.035], undefined, false);
     // Left-cummerbund radio with whip antenna.
-    rb(f, this.body, polymer, [-0.238, 1.33, 0.02], [0.055, 0.14, 0.095]);
-    rb(f, this.body, olive, [-0.241, 1.391, 0.02], [0.062, 0.035, 0.10], undefined, false);
-    cylY(f, this.body, polymer, -0.241, 1.54, 0.075, 0.008, 0.24, false);
-    rb(f, this.body, rubber, [-0.241, 1.416, -0.03], [0.022, 0.018, 0.012], undefined, false);
+    rb(f, this.body, polymer, [-0.238 * vestScale, 1.33, 0.02], [0.055, 0.14, 0.095]);
+    rb(f, this.body, olive, [-0.241 * vestScale, 1.391, 0.02], [0.062, 0.035, 0.10], undefined, false);
+    cylY(f, this.body, polymer, -0.241 * vestScale, 1.54, 0.075, 0.008, 0.24, false);
+    rb(f, this.body, rubber, [-0.241 * vestScale, 1.416, -0.03], [0.022, 0.018, 0.012], undefined, false);
 
     // Assault pack with outer pocket, compression straps, team patch and hydration tube.
-    rb(f, this.body, olive, [0, 1.37, 0.26], [0.29, 0.36, 0.16]);
-    rb(f, this.body, camo, [0, 1.535, 0.26], [0.28, 0.10, 0.17]);
+    rb(f, this.body, vestMat, [0, 1.37, 0.26], [0.29, 0.36, 0.16]);
+    rb(f, this.body, trouserMat, [0, 1.535, 0.26], [0.28, 0.10, 0.17]);
     rb(f, this.body, tan, [0, 1.37, 0.345], [0.23, 0.13, 0.045]);
     rb(f, this.body, olive, [0, 1.452, 0.35], [0.235, 0.03, 0.04], undefined, false);
     rb(f, this.body, polymer, [0, 1.385, 0.372], [0.12, 0.012, 0.012], undefined, false);
@@ -1195,7 +1479,7 @@ export class PlayerModel {
 
     // Collar and neck gaiter.
     cp(f, this.body, undersuit, [0, 1.615, 0], 0.155, 0.15, undefined, false);
-    rb(f, this.body, apparel, [0, 1.575, 0.01], [0.235, 0.07, 0.21]);
+    rb(f, this.body, shirtMat, [0, 1.575, 0.01], [0.235, 0.07, 0.21]);
 
     // ------------------------------------------------------------------
     // Head / helmet (built at a 0.6 scale for human proportions)
@@ -1209,8 +1493,9 @@ export class PlayerModel {
     rb(f, hg, undersuit, [0, -0.055, -0.13], [0.15, 0.13, 0.14]);
     rb(f, hg, undersuit, [0, -0.125, 0.0], [0.15, 0.10, 0.15], undefined, false);
     // High-cut ballistic helmet with cover, rails, NVG shroud and team band.
-    f.part(hg, 'sphere', camo, [0, 0.105, 0.02], [0.25, 0.185, 0.265]);
-    rb(f, hg, camo, [0, 0.17, -0.185], [0.205, 0.072, 0.125], [0.3, 0, 0]);
+    const helmetMat = op === 'breacher' ? polymer : op === 'heavy' ? armorOlive : camo;
+    f.part(hg, 'sphere', helmetMat, [0, 0.105, 0.02], [0.25, 0.185, 0.265]);
+    rb(f, hg, helmetMat, [0, 0.17, -0.185], [0.205, 0.072, 0.125], [0.3, 0, 0]);
     rb(f, hg, olive, [-0.225, 0.075, 0.015], [0.042, 0.075, 0.22], [0, 0, -0.06]);
     rb(f, hg, olive, [0.225, 0.075, 0.015], [0.042, 0.075, 0.22], [0, 0, 0.06]);
     rb(f, hg, polymer, [0, 0.18, -0.245], [0.085, 0.08, 0.05], [0.16, 0, 0]);
@@ -1238,6 +1523,42 @@ export class PlayerModel {
     rb(f, hg, rubber, [0.242, -0.035, 0.005], [0.02, 0.078, 0.078], undefined, false);
     rb(f, hg, rubber, [0.145, -0.06, -0.11], [0.016, 0.016, 0.15], [0, 0.55, 0.12], false);
     f.part(hg, 'sphere', rubber, [0.085, -0.085, -0.195], [0.024, 0.026, 0.03], undefined, false);
+
+    // Operator-class headgear signatures.
+    if (op === 'assault') {
+      // Vanguard GPNVG-18 panoramic quad-tube night vision goggles flipped ready on brow.
+      rb(f, hg, tan, [0, 0.245, -0.305], [0.28, 0.042, 0.05], [0.22, 0, 0], false);
+      for (const nx of [-0.115, -0.042, 0.042, 0.115]) {
+        cylX(f, hg, tan, nx, 0.228, -0.355, 0.026, 0.115, false);
+        cylX(f, hg, visorTint, nx, 0.228, -0.415, 0.021, 0.016, false);
+      }
+    } else if (op === 'recon') {
+      // Spectre draped sniper hood and camo foliage scrim over helmet crown and sides.
+      f.part(hg, 'sphere', olive, [0, 0.14, 0.03], [0.285, 0.205, 0.295]);
+      rb(f, hg, camo, [0, 0.24, -0.16], [0.24, 0.06, 0.18], [0.26, 0, 0]);
+      rb(f, hg, camo, [-0.25, 0.02, 0.02], [0.07, 0.26, 0.26], [0, 0, -0.14]);
+      rb(f, hg, camo, [0.25, 0.02, 0.02], [0.07, 0.26, 0.26], [0, 0, 0.14]);
+      rb(f, hg, tan, [0, 0.12, 0.26], [0.3, 0.24, 0.11], [-0.16, 0, 0], false);
+    } else if (op === 'heavy') {
+      // Juggernaut Altyn-style heavy titanium ballistic face shield with narrow armored slit.
+      rb(f, hg, armorOlive, [0, 0.01, -0.248], [0.3, 0.24, 0.085], [0.05, 0, 0]);
+      rb(f, hg, armorOlive, [-0.18, 0.02, -0.165], [0.09, 0.23, 0.14], [0, -0.42, 0]);
+      rb(f, hg, armorOlive, [0.18, 0.02, -0.165], [0.09, 0.23, 0.14], [0, 0.42, 0]);
+      rb(f, hg, visorTint, [0, 0.05, -0.292], [0.21, 0.052, 0.016], [0.05, 0, 0], false);
+      rb(f, hg, polymer, [0, 0.088, -0.295], [0.23, 0.022, 0.024], [0.05, 0, 0], false);
+    } else if (op === 'breacher') {
+      // Ghost twin-canister CBRN tactical gas mask + dual-tube NVG mount.
+      rb(f, hg, rubber, [0, -0.05, -0.235], [0.165, 0.13, 0.09], [0.14, 0, 0], false);
+      cylX(f, hg, polymer, 0, -0.075, -0.285, 0.036, 0.032, false);
+      cylX(f, hg, polymer, -0.11, -0.085, -0.245, 0.048, 0.07, false);
+      cylX(f, hg, polymer, 0.11, -0.085, -0.245, 0.048, 0.07, false);
+      rb(f, hg, visorTint, [0, 0.045, -0.252], [0.185, 0.068, 0.025], [0.04, 0, 0], false);
+      for (const nx of [-0.048, 0.048]) {
+        cylX(f, hg, polymer, nx, 0.235, -0.34, 0.026, 0.1, false);
+        cylX(f, hg, visorTint, nx, 0.235, -0.392, 0.02, 0.014, false);
+      }
+    }
+
     mergeGroup(hg);
     this.body.add(this.head);
 
@@ -1245,11 +1566,16 @@ export class PlayerModel {
     // Shoulders and arms
     // ------------------------------------------------------------------
     for (const [arm, side] of [[this.armL, -1], [this.armR, 1]] as [THREE.Group, number][]) {
-      arm.position.set(side * 0.355, 1.5, 0);
+      arm.position.set(side * (op === 'heavy' ? 0.39 : 0.355), 1.5, 0);
       // Combat-shirt shoulder and upper sleeve with a team armband.
-      f.part(arm, 'sphere', apparel, [side * 0.012, 0.005, 0], [0.115, 0.108, 0.128]);
-      cp(f, arm, apparel, [0, -0.17, 0.0], 0.138, 0.33);
+      f.part(arm, 'sphere', shirtMat, [side * 0.012, 0.005, 0], [0.115, 0.108, 0.128]);
+      cp(f, arm, shirtMat, [0, -0.17, 0.0], 0.138, 0.33);
       cylY(f, arm, team, 0, -0.105, 0, 0.072, 0.055, false);
+      if (op === 'heavy') {
+        // Heavy laminated ballistic shoulder pauldrons.
+        rb(f, arm, armorOlive, [side * 0.052, -0.045, 0.0], [0.135, 0.2, 0.22], [0, 0, side * -0.16]);
+        rb(f, arm, polymer, [side * 0.112, -0.05, 0.0], [0.032, 0.13, 0.15], [0, 0, side * -0.16], false);
+      }
       if (side > 0) {
         // Subdued US flag patch on the right shoulder (stars toward the front).
         rb(f, arm, tan, [0.076, -0.175, 0.0], [0.014, 0.085, 0.065], undefined, false);
@@ -1263,10 +1589,10 @@ export class PlayerModel {
         rb(f, arm, olive, [-0.085, -0.175, 0.0], [0.006, 0.018, 0.018], undefined, false);
       }
       // Sleeve elbow with a soft elbow pad.
-      f.part(arm, 'sphere', apparel, [0, -0.325, 0.01], [0.058, 0.055, 0.062]);
-      rb(f, arm, olive, [0, -0.325, 0.054], [0.10, 0.10, 0.06]);
+      f.part(arm, 'sphere', shirtMat, [0, -0.325, 0.01], [0.058, 0.055, 0.062]);
+      rb(f, arm, vestMat, [0, -0.325, 0.054], [0.10, 0.10, 0.06]);
       // Forearm sleeve and glove cuff.
-      cp(f, arm, apparel, [0, -0.49, 0.0], 0.132, 0.33);
+      cp(f, arm, shirtMat, [0, -0.49, 0.0], 0.132, 0.33);
       rb(f, arm, tan, [0, -0.61, -0.005], [0.108, 0.075, 0.115], undefined, false);
       rb(f, arm, olive, [0, -0.635, -0.005], [0.115, 0.024, 0.12], undefined, false);
       if (side < 0) {
@@ -1275,7 +1601,7 @@ export class PlayerModel {
         rb(f, arm, rubber, [-0.08, -0.565, -0.012], [0.01, 0.038, 0.04], undefined, false);
       }
       // Coyote tactical glove with padded back and rubber grip fingers.
-      f.part(arm, 'sphere', tan, [0, -0.655, -0.012], [0.06, 0.066, 0.076]);
+      f.part(arm, 'sphere', op === 'breacher' ? rubber : tan, [0, -0.655, -0.012], [0.06, 0.066, 0.076]);
       rb(f, arm, olive, [0, -0.638, -0.055], [0.078, 0.05, 0.05]);
       rb(f, arm, rubber, [0, -0.66, -0.074], [0.072, 0.028, 0.022], undefined, false);
       rb(f, arm, rubber, [side * -0.028, -0.67, -0.04], [0.036, 0.052, 0.055], undefined, false);
@@ -1315,11 +1641,18 @@ export class PlayerModel {
     mergeGroup(this.body);
 
     // Keep shadow-pass draws low: only the bulk cloth and armor pieces cast shadows.
-    // Tiny straps, radios, gloves, pouches, visors and the shield bubble stay out.
+    // Tiny straps, radios, gloves, pouches, optics and the shield bubble stay out.
     this.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
-      mesh.castShadow = mesh.castShadow && (mesh.material === camo || mesh.material === apparel || mesh.material === olive || mesh.material === tan);
+      mesh.castShadow =
+        mesh.castShadow &&
+        (mesh.material === camo ||
+          mesh.material === apparel ||
+          mesh.material === olive ||
+          mesh.material === tan ||
+          mesh.material === urban ||
+          mesh.material === armorOlive);
     });
 
     // Tag accent/team meshes so live look changes (infection, profile edits) recolour them.
@@ -1330,7 +1663,12 @@ export class PlayerModel {
     this.labelEl.className = 'bu-nameplate';
     this.nameEl = document.createElement('div');
     this.nameEl.className = 'bu-np-name';
-    this.nameEl.textContent = `${look.emblem ? look.emblem + ' ' : ''}${look.name}`;
+    this.nameCrestEl = document.createElement('span');
+    this.nameCrestEl.className = 'bu-np-emblem';
+    this.nameTextEl = document.createElement('span');
+    this.nameTextEl.className = 'bu-np-name-text';
+    this.nameEl.append(this.nameCrestEl, this.nameTextEl);
+    this.renderName(look);
     const bars = document.createElement('div');
     bars.className = 'bu-np-bars';
     const sbar = document.createElement('div');
@@ -1378,6 +1716,18 @@ export class PlayerModel {
     });
   }
 
+  private renderName(look: PlayerLook): void {
+    if (look.emblem !== this.nameEmblemKey) {
+      this.nameEmblemKey = look.emblem;
+      this.nameCrestEl.innerHTML = look.emblem ? emblemSvg(look.emblem, 'bu-np-emblem-svg') : '';
+      this.nameCrestEl.style.display = look.emblem ? '' : 'none';
+    }
+    if (look.name !== this.nameTextValue) {
+      this.nameTextValue = look.name;
+      this.nameTextEl.textContent = look.name;
+    }
+  }
+
   setLook(look: PlayerLook): void {
     let changed = false;
     const teamChanged = look.team !== this.team;
@@ -1399,7 +1749,7 @@ export class PlayerModel {
       this.shieldBarTeam = this.team;
       this.shieldBarEl.style.background = TEAM_COLORS[this.team];
     }
-    this.nameEl.textContent = `${look.emblem ? look.emblem + ' ' : ''}${look.name}`;
+    this.renderName(look);
     this.labelEl.dataset.team = look.team;
   }
 
@@ -1430,6 +1780,7 @@ export class PlayerModel {
     this.wasAlive = !dead;
     this.root.rotation.x = dead ? -Math.PI / 2 : 0;
     this.body.position.y = dead ? 0.28 : 0;
+    this.body.rotation.x = 0;
   }
 
   update(dt: number, pose: PoseInput, health: number, maxShield: number, shield: number): void {
@@ -1438,6 +1789,7 @@ export class PlayerModel {
       this.wasAlive = false;
       this.root.rotation.x = (-Math.PI / 2) * this.easeOut(this.deathLerp);
       this.body.position.y = 0.24 * this.deathLerp;
+      this.body.rotation.x = 0;
       this.shieldBubble.visible = false;
       this.weaponMount.visible = false;
       return;
@@ -1447,35 +1799,53 @@ export class PlayerModel {
       this.deathLerp = 0;
       this.root.rotation.x = 0;
       this.body.position.y = 0;
+      this.body.rotation.x = 0;
       this.weaponMount.visible = true;
     }
     this.deathLerp = 0;
     this.root.rotation.x = 0;
     this.weaponMount.visible = !pose.vehicleId;
 
-    // Walk cycle.
+    // Articulated walk / sprint / crouch cycle.
+    const crouching = Boolean(pose.crouching);
+    const sprinting = Boolean(pose.sprinting) && !crouching;
     const moving = Math.min(1, pose.movingSpeed / 5.5);
-    this.walkPhase += dt * (5.2 + pose.movingSpeed * 1.15) * (moving > 0.05 ? 1 : 0);
-    const sw = Math.sin(this.walkPhase) * 0.6 * moving;
-    this.legL.rotation.x = sw;
-    this.legR.rotation.x = -sw;
-    this.body.position.y = Math.abs(Math.sin(this.walkPhase)) * 0.042 * moving;
-    this.armL.rotation.set(this.armBaseL[0] + Math.sin(this.walkPhase + Math.PI) * 0.05 * moving, this.armBaseL[1], this.armBaseL[2]);
-    this.armR.rotation.set(this.armBaseR[0] + Math.sin(this.walkPhase) * 0.032 * moving, this.armBaseR[1], this.armBaseR[2]);
-    this.head.rotation.x = Math.sin(pose.time * 0.9) * 0.016;
+    const strideScale = sprinting ? 1.24 : crouching ? 0.72 : 1.0;
+    this.walkPhase += dt * (5.2 + pose.movingSpeed * 1.15) * strideScale * (moving > 0.05 ? 1 : 0);
+    const sw = Math.sin(this.walkPhase) * (sprinting ? 0.76 : 0.6) * moving;
+    const crouchHip = crouching ? 0.34 : 0;
+    this.legL.rotation.x = sw + crouchHip;
+    this.legR.rotation.x = -sw + crouchHip;
+    const crouchDrop = crouching ? -0.32 : 0;
+    this.body.position.y = crouchDrop + Math.abs(Math.sin(this.walkPhase)) * (sprinting ? 0.055 : 0.042) * moving;
+    this.body.rotation.x = crouching ? 0.14 : sprinting && moving > 0.35 ? 0.1 : 0;
+    const sprintArm = sprinting && moving > 0.35 ? 0.14 : 0;
+    this.armL.rotation.set(
+      this.armBaseL[0] + Math.sin(this.walkPhase + Math.PI) * 0.06 * moving + sprintArm * 0.6,
+      this.armBaseL[1],
+      this.armBaseL[2],
+    );
+    this.armR.rotation.set(
+      this.armBaseR[0] + Math.sin(this.walkPhase) * 0.04 * moving - sprintArm * 0.5,
+      this.armBaseR[1],
+      this.armBaseR[2],
+    );
+    const lookPitch = pose.pitch !== undefined ? Math.max(-0.55, Math.min(0.55, pose.pitch * 0.65)) : 0;
+    this.head.rotation.x = lookPitch + Math.sin(pose.time * 0.9) * 0.016 - this.body.rotation.x * 0.5;
     this.head.rotation.y = Math.sin(this.walkPhase * 0.5) * 0.03 * moving;
 
-    // Reload dip and recoil.
+    // Reload dip, sprint cant, and recoil.
     const recoil = pose.firing;
+    const sprintCant = sprinting && moving > 0.45 && !pose.reloading ? 1 : 0;
     this.weaponMount.position.set(
-      this.mountBase.x,
-      this.mountBase.y - (pose.reloading ? 0.075 + 0.035 * Math.abs(Math.sin(pose.time * 5)) : 0),
+      this.mountBase.x - sprintCant * 0.05,
+      this.mountBase.y - (pose.reloading ? 0.075 + 0.035 * Math.abs(Math.sin(pose.time * 5)) : sprintCant * 0.045),
       this.mountBase.z + recoil * 0.07,
     );
     this.weaponMount.rotation.set(
-      recoil * 0.16 - (pose.reloading ? -0.35 : 0),
-      0,
-      pose.reloading ? 0.38 : 0,
+      recoil * 0.16 - (pose.reloading ? -0.35 : 0) + lookPitch * 0.55 - sprintCant * 0.14,
+      sprintCant * 0.42,
+      pose.reloading ? 0.38 : -sprintCant * 0.22,
     );
 
     // Idle breathing.
@@ -1732,6 +2102,9 @@ export interface RaiderModel {
   group: THREE.Group;
   wheels: THREE.Object3D[];
   boostGlows: THREE.Mesh[];
+  /** Independent turret pivot (tank main gun). */
+  turret?: THREE.Object3D;
+  rotors?: THREE.Object3D[];
   /** Rotating turret groups. Each group pivots at its mount; yaw turns, pitch tilts. */
   turrets?: THREE.Group[];
   /** Per-vehicle hull scorch decals (hidden until hull HP drops below 50%). */
@@ -1748,83 +2121,97 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
   const steel = f.mat('steel');
   const rubber = f.mat('rubber');
   const nozzle = f.mat('nozzle');
-  const accent = f.accent('#62e8ff', 1.7);
-  const glowCyan = f.glow('#c8f7ff', 1, false);
-  const glowRed = f.glow('#ff4a36', 1, false);
+  const armorOlive = f.mat('armorOlive');
+  const armorSand = f.mat('armorSand');
+  const olive = f.mat('olive');
+  const tan = f.mat('tan');
+  const visorTint = f.mat('visorTint');
+  const amber = f.accent('#e09b3d', 0.9);
+  const glowHeadlight = f.glow('#fff2d6', 1, false);
+  const glowRed = f.glow('#ff3d2e', 1, false);
   const R = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, group, mat, pos, size, rot, shadows);
 
-  // Hull and skid plates.
-  R(gun, [0, 0.88, 0.05], [1.5, 0.46, 3.0]);
-  R(dark, [0, 0.62, 0.05], [1.28, 0.28, 2.66]);
-  R(gun, [0, 1.07, -0.95], [1.3, 0.22, 1.02], [0.06, 0, 0]);
-  R(dark, [0, 1.0, -1.5], [1.5, 0.2, 0.2]);
-  R(steel, [0, 0.82, -1.6], [1.68, 0.16, 0.16]);
-  R(dark, [0, 0.86, -1.36], [1.28, 0.12, 0.5], [0.2, 0, 0]);
-  // Hood plating and vents.
-  R(dark, [0, 1.135, -0.95], [0.86, 0.06, 0.72], [0.06, 0, 0], false);
-  for (let i = 0; i < 4; i++) R(gun, [0, 1.115, -1.26 + i * 0.075], [0.56, 0.035, 0.03], [0.06, 0, 0], false);
-  R(accent, [0, 1.155, -0.68], [0.5, 0.018, 0.05], [0.06, 0, 0], false);
+  // Armored V-hull chassis, desert/olive NATO body plating & heavy skid plates.
+  R(armorOlive, [0, 0.88, 0.05], [1.52, 0.46, 3.04]);
+  R(dark, [0, 0.62, 0.05], [1.28, 0.28, 2.68]);
+  R(armorOlive, [0, 1.07, -0.95], [1.34, 0.22, 1.04], [0.06, 0, 0]);
+  R(dark, [0, 1.0, -1.52], [1.52, 0.2, 0.22]);
+  R(steel, [0, 0.82, -1.62], [1.68, 0.16, 0.16]);
+  R(dark, [0, 0.86, -1.36], [1.28, 0.12, 0.52], [0.2, 0, 0]);
+  // Armored hood intake louver, tie-downs and sand tactical stencil plate.
+  R(dark, [0, 1.14, -0.95], [0.88, 0.06, 0.74], [0.06, 0, 0], false);
+  for (let i = 0; i < 4; i++) R(armorSand, [0, 1.12, -1.26 + i * 0.075], [0.58, 0.032, 0.03], [0.06, 0, 0], false);
+  R(armorSand, [0, 1.16, -0.68], [0.46, 0.018, 0.06], [0.06, 0, 0], false);
 
-  // Engine bay / rear bed.
-  R(gun, [0, 1.22, 0.72], [1.12, 0.56, 0.92]);
-  R(dark, [0, 1.505, 0.72], [0.92, 0.075, 0.78]);
-  R(gun, [0, 1.47, 0.3], [1.1, 0.09, 0.14]);
+  // Rear armored cargo deck, spare wheel, jerry cans & recovery gear.
+  R(armorOlive, [0, 1.22, 0.74], [1.14, 0.56, 0.94]);
+  R(dark, [0, 1.505, 0.74], [0.94, 0.075, 0.8]);
+  R(armorSand, [0, 1.47, 0.3], [1.12, 0.09, 0.14]);
   for (let i = 0; i < 3; i++) R(dark, [0.3, 1.44, 0.5 + i * 0.16], [0.36, 0.055, 0.06], undefined, false);
-  R(accent, [-0.5, 1.5, 0.72], [0.02, 0.035, 0.62], undefined, false);
-  R(accent, [0.5, 1.5, 0.72], [0.02, 0.035, 0.62], undefined, false);
-  R(dark, [0, 1.1, 1.54], [1.42, 0.32, 0.14]);
-  R(steel, [0, 1.3, 1.56], [1.5, 0.09, 0.12]);
-  R(dark, [-0.42, 1.24, 1.12], [0.42, 0.3, 0.46]);
-  R(gun, [0.42, 1.24, 1.12], [0.42, 0.3, 0.46]);
+  R(olive, [-0.5, 1.5, 0.72], [0.035, 0.04, 0.62], undefined, false);
+  R(olive, [0.5, 1.5, 0.72], [0.035, 0.04, 0.62], undefined, false);
+  R(dark, [0, 1.1, 1.56], [1.44, 0.32, 0.14]);
+  R(steel, [0, 1.3, 1.58], [1.52, 0.09, 0.12]);
+  // Twin fuel jerry cans and stowage crate on rear deck.
+  R(tan, [-0.44, 1.26, 1.16], [0.22, 0.36, 0.34]);
+  R(tan, [-0.2, 1.26, 1.16], [0.22, 0.36, 0.34]);
+  R(olive, [0.4, 1.24, 1.14], [0.44, 0.3, 0.46]);
+  // Rear-mounted spare off-road tire on tailgate carrier.
+  cylX(f, group, rubber, 0, 1.24, 1.72, 0.42, 0.24);
+  cylX(f, group, dark, 0, 1.24, 1.73, 0.24, 0.26, false);
 
-  // Cabin cage.
-  R(dark, [-0.5, 1.42, -0.22], [0.07, 0.62, 0.07], [-0.38, 0, 0]);
-  R(dark, [0.5, 1.42, -0.22], [0.07, 0.62, 0.07], [-0.38, 0, 0]);
-  R(gun, [0, 1.7, -0.1], [1.12, 0.075, 0.11]);
-  R(dark, [-0.5, 1.46, 0.98], [0.07, 0.62, 0.07], [0.28, 0, 0]);
-  R(dark, [0.5, 1.46, 0.98], [0.07, 0.62, 0.07], [0.28, 0, 0]);
-  R(gun, [0, 1.77, 0.88], [1.12, 0.075, 0.085]);
-  R(dark, [0, 1.75, 0.4], [0.07, 0.07, 0.9]);
-  R(dark, [-0.5, 1.5, 0.36], [0.055, 0.05, 0.86]);
-  R(dark, [0.5, 1.5, 0.36], [0.055, 0.05, 0.86]);
-  // Windshield frame and glass.
-  R(dark, [0, 1.68, -0.1], [1.04, 0.06, 0.09]);
-  R(f.mat('glass'), [0, 1.42, -0.27], [0.9, 0.46, 0.04], [-0.38, 0, 0], false);
-  R(dark, [0, 1.18, -0.26], [0.96, 0.08, 0.12], [-0.38, 0, 0]);
-  // Roof light bar + antenna.
-  R(dark, [0, 1.79, -0.08], [0.5, 0.06, 0.12]);
-  for (const x of [-0.17, 0, 0.17]) R(glowCyan, [x, 1.79, -0.146], [0.11, 0.045, 0.03], undefined, false);
-  cylY(f, group, nozzle, 0.44, 2.02, 1.06, 0.012, 0.6, false);
-  f.part(group, 'sphere', accent, [0.44, 2.33, 1.06], [0.026, 0.026, 0.026], undefined, false);
+  // Heavy tubular roll cage and armored cab pillars.
+  R(dark, [-0.5, 1.42, -0.22], [0.075, 0.62, 0.075], [-0.38, 0, 0]);
+  R(dark, [0.5, 1.42, -0.22], [0.075, 0.62, 0.075], [-0.38, 0, 0]);
+  R(armorOlive, [0, 1.7, -0.1], [1.14, 0.08, 0.12]);
+  R(dark, [-0.5, 1.46, 0.98], [0.075, 0.62, 0.075], [0.28, 0, 0]);
+  R(dark, [0.5, 1.46, 0.98], [0.075, 0.62, 0.075], [0.28, 0, 0]);
+  R(armorOlive, [0, 1.77, 0.88], [1.14, 0.08, 0.09]);
+  R(dark, [0, 1.75, 0.4], [0.075, 0.075, 0.92]);
+  R(dark, [-0.5, 1.5, 0.36], [0.06, 0.055, 0.86]);
+  R(dark, [0.5, 1.5, 0.36], [0.06, 0.055, 0.86]);
+  // Armored split ballistic windshield.
+  R(dark, [0, 1.68, -0.1], [1.06, 0.065, 0.095]);
+  R(visorTint, [0, 1.42, -0.27], [0.92, 0.46, 0.045], [-0.38, 0, 0], false);
+  R(dark, [0, 1.42, -0.29], [0.055, 0.46, 0.05], [-0.38, 0, 0], false);
+  R(dark, [0, 1.18, -0.26], [0.98, 0.08, 0.12], [-0.38, 0, 0]);
+  // Roof LED floodlight bar + whip comms antenna.
+  R(dark, [0, 1.79, -0.08], [0.54, 0.065, 0.12]);
+  for (const x of [-0.18, 0, 0.18]) R(glowHeadlight, [x, 1.79, -0.146], [0.12, 0.042, 0.03], undefined, false);
+  cylY(f, group, nozzle, 0.44, 2.15, 1.06, 0.012, 0.9, false);
+  f.part(group, 'sphere', amber, [0.44, 2.61, 1.06], [0.024, 0.024, 0.024], undefined, false);
 
-  // Side armour, rails and fenders.
+  // Side armored rock sliders, fenders & coilover struts.
   for (const side of [-1, 1]) {
-    R(dark, [side * 0.8, 0.78, 0.15], [0.14, 0.28, 2.2]);
-    R(gun, [side * 0.82, 1.02, 0.12], [0.1, 0.09, 2.2]);
-    R(accent, [side * 0.872, 0.93, -0.1], [0.02, 0.045, 1.0], undefined, false);
-    R(accent, [side * 0.872, 0.93, 1.12], [0.02, 0.035, 0.36], undefined, false);
-    R(light, [side * 0.82, 0.82, 1.3], [0.16, 0.2, 0.42]);
+    R(dark, [side * 0.8, 0.78, 0.15], [0.14, 0.28, 2.22]);
+    R(armorOlive, [side * 0.82, 1.02, 0.12], [0.11, 0.1, 2.22]);
+    R(armorSand, [side * 0.878, 0.93, -0.1], [0.022, 0.05, 1.05], undefined, false);
+    R(amber, [side * 0.878, 0.93, -1.2], [0.022, 0.035, 0.12], undefined, false);
+    R(armorOlive, [side * 0.82, 0.82, 1.3], [0.16, 0.2, 0.42]);
     R(steel, [side * 0.78, 0.88, -0.72], [0.13, 0.09, 0.52]);
-    // Fenders.
-    R(dark, [side * 1.0, 1.03, -1.06], [0.38, 0.12, 1.06]);
-    R(dark, [side * 1.0, 1.03, 1.08], [0.38, 0.12, 1.06]);
-    R(gun, [side * 1.0, 1.1, -1.06], [0.3, 0.045, 0.66], undefined, false);
-    R(gun, [side * 1.0, 1.1, 1.08], [0.3, 0.045, 0.66], undefined, false);
-    // Step bars.
-    R(steel, [side * 0.92, 0.46, 0.08], [0.12, 0.05, 1.05]);
+    // Heavy angular wheel-arch fenders.
+    R(dark, [side * 1.0, 1.05, -1.06], [0.4, 0.12, 1.08]);
+    R(dark, [side * 1.0, 1.05, 1.08], [0.4, 0.12, 1.08]);
+    R(armorOlive, [side * 1.0, 1.12, -1.06], [0.32, 0.05, 0.68], undefined, false);
+    R(armorOlive, [side * 1.0, 1.12, 1.08], [0.32, 0.05, 0.68], undefined, false);
+    // Suspension coilover shock struts visible above wheels.
+    cylY(f, group, steel, side * 0.74, 0.82, -1.06, 0.045, 0.48, false);
+    cylY(f, group, steel, side * 0.74, 0.82, 1.08, 0.045, 0.48, false);
+    // Steel step bars.
+    R(steel, [side * 0.92, 0.46, 0.08], [0.12, 0.05, 1.06]);
   }
 
-  // Front bull bar.
-  cylY(f, group, steel, -0.56, 0.95, -1.64, 0.05, 0.74);
-  cylY(f, group, steel, 0.56, 0.95, -1.64, 0.05, 0.74);
-  cylXAxis(f, group, steel, 0, 1.3, -1.66, 0.045, 1.3);
-  cylXAxis(f, group, dark, 0, 0.78, -1.66, 0.04, 1.22);
-  for (const x of [-0.3, 0.3]) cylY(f, group, dark, x, 1.04, -1.66, 0.032, 0.5);
-  // Winch.
-  cylXAxis(f, group, nozzle, 0, 0.95, -1.5, 0.075, 0.42);
+  // Front reinforced bull bar and recovery winch.
+  cylY(f, group, steel, -0.56, 0.95, -1.65, 0.05, 0.74);
+  cylY(f, group, steel, 0.56, 0.95, -1.65, 0.05, 0.74);
+  cylXAxis(f, group, steel, 0, 1.3, -1.67, 0.045, 1.32);
+  cylXAxis(f, group, dark, 0, 0.78, -1.67, 0.04, 1.24);
+  for (const x of [-0.3, 0.3]) cylY(f, group, dark, x, 1.04, -1.67, 0.032, 0.5);
+  cylXAxis(f, group, nozzle, 0, 0.95, -1.5, 0.075, 0.44);
   R(steel, [0, 0.95, -1.42], [0.38, 0.14, 0.1], undefined, false);
 
-  // Turret ring stays bolted to the hull; the twin cannon turret pivots above it.
+  // Turret ring stays bolted to the hull; the twin autocannon turret pivots above it
+  // so a parked Raider can aim with the mouse.
   cylY(f, group, gun, 0, 1.42, -0.42, 0.3, 0.22);
   cylY(f, group, nozzle, 0, 1.55, -0.42, 0.22, 0.06, false);
   // Twin cannon turret: its own group pivots on the turret ring so parking lets it aim.
@@ -1833,23 +2220,27 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
   turret.position.set(0, 1.42, -0.42);
   turret.rotation.order = 'YXZ';
   const TR = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, turret, mat, pos, size, rot, shadows);
+  // Armored twin autocannon housing with roof cover.
   TR(gun, [0, 0.18, -0.2], [0.58, 0.26, 0.46]);
   TR(dark, [0, 0.3, -0.18], [0.44, 0.06, 0.34]);
   TR(dark, [0, 0.16, -0.44], [0.46, 0.18, 0.1]);
+  // Angled frontal ballistic shield plates flanking the barrels.
+  TR(armorOlive, [-0.34, 0.24, -0.42], [0.24, 0.44, 0.06], [0, 0.24, 0]);
+  TR(armorOlive, [0.34, 0.24, -0.42], [0.24, 0.44, 0.06], [0, -0.24, 0]);
   cylX(f, turret, dark, -0.16, 0.18, -0.93, 0.062, 1.25);
   cylX(f, turret, dark, 0.16, 0.18, -0.93, 0.062, 1.25);
   cylX(f, turret, gun, -0.16, 0.18, -0.56, 0.085, 0.26, false);
   cylX(f, turret, gun, 0.16, 0.18, -0.56, 0.085, 0.26, false);
   cylX(f, turret, steel, -0.16, 0.18, -1.54, 0.078, 0.12);
   cylX(f, turret, steel, 0.16, 0.18, -1.54, 0.078, 0.12);
-  TR(accent, [0, 0.36, -0.16], [0.2, 0.035, 0.24], undefined, false);
-  TR(accent, [-0.298, 0.18, -0.2], [0.018, 0.08, 0.24], undefined, false);
-  TR(accent, [0.298, 0.18, -0.2], [0.018, 0.08, 0.24], undefined, false);
+  TR(amber, [0, 0.36, -0.16], [0.2, 0.035, 0.24], undefined, false);
+  TR(amber, [-0.298, 0.18, -0.2], [0.018, 0.08, 0.24], undefined, false);
+  TR(amber, [0.298, 0.18, -0.2], [0.018, 0.08, 0.24], undefined, false);
   mergeGroup(turret);
   group.add(turret);
-  // Ammo box.
-  R(dark, [-0.4, 1.36, -0.4], [0.22, 0.22, 0.34]);
-  R(gun, [0.4, 1.36, -0.4], [0.22, 0.22, 0.34]);
+  // Twin armored side ammo boxes on the hull.
+  R(olive, [-0.42, 1.38, -0.4], [0.22, 0.24, 0.34]);
+  R(olive, [0.42, 1.38, -0.4], [0.22, 0.24, 0.34]);
 
   // Seats and steering.
   R(rubber, [-0.26, 1.12, 0.38], [0.4, 0.12, 0.4]);
@@ -1858,30 +2249,30 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
   R(dark, [0.3, 1.34, 0.6], [0.36, 0.44, 0.12], [0.14, 0, 0]);
   f.part(group, 'torus', dark, [-0.26, 1.38, 0.05], [0.15, 0.15, 0.15], [0.5, 0, 0]);
   cylY(f, group, nozzle, -0.26, 1.28, 0.08, 0.025, 0.24);
-  // Exhausts.
+  // Twin rear diesel exhausts.
   cylX(f, group, steel, -0.42, 0.88, 1.64, 0.085, 0.24);
   cylX(f, group, steel, 0.42, 0.88, 1.64, 0.085, 0.24);
   cylX(f, group, nozzle, -0.42, 0.88, 1.75, 0.065, 0.06, false);
   cylX(f, group, nozzle, 0.42, 0.88, 1.75, 0.065, 0.06, false);
 
-  // Headlights and taillights.
+  // Armored halogen headlights and red brake taillights.
   for (const side of [-1, 1]) {
-    R(dark, [side * 0.48, 1.06, -1.47], [0.3, 0.16, 0.1]);
-    const hl = R(glowCyan, [side * 0.48, 1.06, -1.5], [0.24, 0.1, 0.05], undefined, false);
-    R(dark, [side * 0.55, 0.98, 1.51], [0.26, 0.13, 0.08]);
-    R(glowRed, [side * 0.55, 0.98, 1.54], [0.2, 0.085, 0.04], undefined, false);
+    R(dark, [side * 0.48, 1.06, -1.48], [0.3, 0.16, 0.1]);
+    const hl = R(glowHeadlight, [side * 0.48, 1.06, -1.52], [0.24, 0.1, 0.05], undefined, false);
+    R(dark, [side * 0.55, 0.98, 1.52], [0.26, 0.13, 0.08]);
+    R(glowRed, [side * 0.55, 0.98, 1.56], [0.2, 0.085, 0.04], undefined, false);
     hl.userData.noMerge = true;
   }
-  // Number plate / accent warning panel.
+  // Rear tactical callsign plate.
   R(steel, [0, 0.86, 1.6], [0.34, 0.12, 0.03], undefined, false);
-  R(accent, [0, 0.86, 1.62], [0.16, 0.035, 0.012], undefined, false);
+  R(armorSand, [0, 0.86, 1.62], [0.2, 0.045, 0.012], undefined, false);
 
-  // Boost glow.
-  const boostGlow = f.part(group, 'cone', f.glow('#63f0ff', 0.85), [0, 0.88, 2.0], [0.32, 1.15, 0.32], [Math.PI / 2, 0, 0], false);
+  // Warm overdrive exhaust boost flame.
+  const boostGlow = f.part(group, 'cone', f.glow('#ff9c48', 0.88), [0, 0.88, 2.04], [0.3, 1.15, 0.3], [Math.PI / 2, 0, 0], false);
   boostGlow.visible = false;
   boostGlow.userData.noMerge = true;
 
-  // Wheels.
+  // Heavy off-road lugged tires with military steel beadlock rims.
   const wheels: THREE.Object3D[] = [];
   const wheelPos: V3[] = [
     [-1.0, 0.5, -1.06],
@@ -1893,26 +2284,23 @@ export function createRaiderModel(f: ModelFactory): RaiderModel {
     const wg = new THREE.Group();
     wg.position.set(wx, wy, wz);
     f.part(wg, 'cylinder', rubber, [0, 0, 0], [0.52, 0.38, 0.52], [0, 0, Math.PI / 2]);
-    // Tread blocks.
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
       f.part(wg, 'rbox', dark, [0, Math.cos(a) * 0.51, Math.sin(a) * 0.51], [0.4, 0.075, 0.15], [a, 0, 0], false);
     }
-    // Sidewall shoulders.
     f.part(wg, 'cylinder', dark, [0, 0, 0], [0.47, 0.41, 0.47], [0, 0, Math.PI / 2], false);
-    // Rim and spokes.
-    f.part(wg, 'cylinder', light, [0, 0, 0], [0.29, 0.42, 0.29], [0, 0, Math.PI / 2]);
+    f.part(wg, 'cylinder', armorOlive, [0, 0, 0], [0.29, 0.42, 0.29], [0, 0, Math.PI / 2]);
     f.part(wg, 'cylinder', nozzle, [0, 0, 0], [0.23, 0.44, 0.23], [0, 0, Math.PI / 2], false);
     for (let i = 0; i < 5; i++) {
       const a = (i / 5) * Math.PI * 2;
       f.part(wg, 'rbox', steel, [0, Math.cos(a) * 0.16, Math.sin(a) * 0.16], [0.3, 0.11, 0.055], [a, 0, 0], false);
     }
     f.part(wg, 'cylinder', steel, [0, 0, 0], [0.085, 0.46, 0.085], [0, 0, Math.PI / 2], false);
-    // Beadlock ring accents.
+    // Steel beadlock bolt studs.
     for (const zx of [-0.192, 0.192]) {
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
-        f.part(wg, 'box', accent, [zx, Math.cos(a) * 0.34, Math.sin(a) * 0.34], [0.024, 0.035, 0.035], [a, 0, 0], false);
+        f.part(wg, 'box', light, [zx, Math.cos(a) * 0.34, Math.sin(a) * 0.34], [0.022, 0.03, 0.03], [a, 0, 0], false);
       }
     }
     mergeGroup(wg);
@@ -2431,3 +2819,319 @@ export function createSkybikeModel(f: ModelFactory): RaiderModel {
 
   return { group, wheels, boostGlows, scorch: scorch.group, scorchMats: scorch.mats };
 }
+
+// ---------------------------------------------------------------------------
+// M1A-V Vanguard Main Battle Tank
+// Sloped composite armor hull, ERA side skirts, dual armored tracks with road
+// wheels, and an independent 360-degree rotating turret mounting a 120mm cannon.
+// ---------------------------------------------------------------------------
+
+export function createTankModel(f: ModelFactory): RaiderModel {
+  const group = new THREE.Group();
+  group.name = 'tank';
+
+  const dark = f.mat('dark');
+  const gun = f.mat('gun');
+  const steel = f.mat('steel');
+  const rubber = f.mat('rubber');
+  const nozzle = f.mat('nozzle');
+  const armorOlive = f.mat('armorOlive');
+  const armorSand = f.mat('armorSand');
+  const olive = f.mat('olive');
+  const tan = f.mat('tan');
+  const visorTint = f.mat('visorTint');
+  const glowHead = f.glow('#fff2d4', 1, false);
+  const glowRed = f.glow('#ff3d2e', 1, false);
+  const R = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, group, mat, pos, size, rot, shadows);
+
+  // Lower & upper composite hull body (forward is -Z).
+  R(armorOlive, [0, 0.96, 0.08], [2.42, 0.66, 4.95]);
+  R(dark, [0, 0.56, 0.06], [2.16, 0.28, 4.55]);
+  // Sloped upper & lower frontal glacis armor wedge.
+  R(armorOlive, [0, 0.96, -2.55], [2.36, 0.26, 0.96], [0.42, 0, 0]);
+  R(armorSand, [0, 0.72, -2.72], [2.24, 0.24, 0.52], [-0.46, 0, 0]);
+  // Driver's armored vision periscope hood.
+  R(dark, [0, 1.32, -1.78], [0.58, 0.16, 0.44]);
+  R(visorTint, [0, 1.33, -2.01], [0.44, 0.075, 0.03], undefined, false);
+  // Heavy tow shackles & front mudguards.
+  for (const side of [-1, 1]) {
+    R(steel, [side * 0.78, 0.76, -2.94], [0.16, 0.18, 0.24]);
+    R(armorOlive, [side * 1.46, 1.08, -2.52], [0.68, 0.16, 0.72], [0.22, 0, 0]);
+    R(dark, [side * 1.32, 1.18, -2.42], [0.24, 0.16, 0.14]);
+    const hl = R(glowHead, [side * 1.32, 1.18, -2.5], [0.16, 0.1, 0.04], undefined, false);
+    hl.userData.noMerge = true;
+  }
+
+  // Rear turbine engine deck louvers, grill panels & twin heat-shielded exhaust vents.
+  R(dark, [0, 1.31, 1.56], [1.98, 0.08, 1.72], undefined, false);
+  for (let i = 0; i < 6; i++) {
+    R(steel, [0, 1.36, 0.88 + i * 0.26], [1.74, 0.035, 0.12], undefined, false);
+  }
+  R(armorOlive, [0, 1.0, 2.58], [2.42, 0.58, 0.34]);
+  R(nozzle, [0, 0.94, 2.74], [1.45, 0.32, 0.14], undefined, false);
+  for (const side of [-1, 1]) {
+    R(dark, [side * 0.98, 1.12, 2.74], [0.28, 0.14, 0.1]);
+    R(glowRed, [side * 0.98, 1.12, 2.8], [0.2, 0.08, 0.03], undefined, false);
+    // Rear external fuel stowage drums.
+    cylXAxis(f, group, olive, side * 0.62, 1.42, 2.48, 0.2, 0.78);
+  }
+
+  // Left & right armored track sponsons, ERA reactive side-skirt blocks & road wheels.
+  const wheels: THREE.Object3D[] = [];
+  for (const side of [-1, 1]) {
+    const tx = side * 1.46;
+    // Continuous heavy rubber/steel caterpillar track loop.
+    R(rubber, [tx, 0.52, 0.0], [0.64, 0.84, 4.92]);
+    R(dark, [tx, 0.12, 0.0], [0.68, 0.12, 4.46], undefined, false);
+    R(dark, [tx, 0.96, 0.0], [0.68, 0.12, 4.86], undefined, false);
+    // Sloped track ends at front idler and rear drive sprocket.
+    R(rubber, [tx, 0.56, -2.56], [0.62, 0.56, 0.58], [0.62, 0, 0]);
+    R(rubber, [tx, 0.56, 2.56], [0.62, 0.56, 0.58], [-0.62, 0, 0]);
+    // Armored ballistic side skirt + 7 modular ERA reactive armor blocks.
+    R(armorOlive, [side * 1.76, 0.98, 0.0], [0.14, 0.54, 5.06]);
+    for (let i = 0; i < 7; i++) {
+      R(i % 2 === 0 ? armorSand : armorOlive, [side * 1.84, 0.98, -2.04 + i * 0.68], [0.09, 0.44, 0.6], undefined, false);
+    }
+    // 6 pairs of armored road wheels along each track (rotated as vehicle drives).
+    for (let i = 0; i < 6; i++) {
+      const wz = -1.9 + i * 0.76;
+      const wg = new THREE.Group();
+      wg.position.set(tx, 0.42, wz);
+      f.part(wg, 'cylinder', dark, [0, 0, 0], [0.34, 0.68, 0.34], [0, 0, Math.PI / 2], false);
+      f.part(wg, 'cylinder', armorOlive, [0, 0, 0], [0.24, 0.72, 0.24], [0, 0, Math.PI / 2], false);
+      f.part(wg, 'cylinder', steel, [0, 0, 0], [0.1, 0.75, 0.1], [0, 0, Math.PI / 2], false);
+      mergeGroup(wg);
+      group.add(wg);
+      wheels.push(wg);
+    }
+  }
+
+  // Independent 360-degree rotating composite turret with 120mm smoothbore cannon.
+  const turret = new THREE.Group();
+  turret.name = 'tank-turret';
+  turret.position.set(0, 1.54, -0.05);
+  const T = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, turret, mat, pos, size, rot, shadows);
+
+  // Main Abrams-style low-profile angular turret shell & composite cheek wedges.
+  T(armorOlive, [0, 0.3, 0.22], [2.18, 0.68, 2.52]);
+  T(armorOlive, [-0.74, 0.28, -1.26], [0.84, 0.62, 1.08], [0, 0.34, 0]);
+  T(armorOlive, [0.74, 0.28, -1.26], [0.84, 0.62, 1.08], [0, -0.34, 0]);
+  T(armorSand, [0, 0.66, 0.14], [1.74, 0.08, 1.88], undefined, false);
+  // Heavy armored gun mantlet center block.
+  T(dark, [0, 0.3, -1.52], [0.78, 0.5, 0.56]);
+  T(armorSand, [0, 0.3, -1.78], [0.68, 0.38, 0.18]);
+
+  // 120mm smoothbore main cannon barrel, bore evacuator (fume extractor), thermal sleeve & muzzle sensor.
+  cylX(f, turret, armorOlive, 0, 0.32, -3.52, 0.105, 3.6);
+  cylX(f, turret, dark, 0, 0.32, -2.08, 0.145, 0.72);
+  // Distinctive cylindrical bore evacuator mid-barrel.
+  cylX(f, turret, armorSand, 0, 0.32, -3.28, 0.165, 0.62);
+  cylX(f, turret, dark, 0, 0.32, -4.92, 0.115, 0.56);
+  cylX(f, turret, nozzle, 0, 0.32, -5.3, 0.125, 0.18, false);
+  // Muzzle reference sensor mast at tip.
+  T(steel, [0, 0.48, -5.24], [0.05, 0.16, 0.06], undefined, false);
+
+  // Rear turret bustle rack with tactical stowage packs & ammo boxes.
+  T(dark, [0, 0.38, 1.84], [1.96, 0.44, 0.78]);
+  T(tan, [-0.56, 0.46, 1.88], [0.64, 0.34, 0.56]);
+  T(olive, [0.16, 0.44, 1.88], [0.62, 0.3, 0.52]);
+  T(armorSand, [0.74, 0.42, 1.86], [0.42, 0.32, 0.48]);
+
+  // Commander cupola, CITV independent thermal sight, loader hatch & pintle .50 cal MG.
+  cylY(f, turret, dark, 0.52, 0.74, 0.16, 0.34, 0.2);
+  cylY(f, turret, visorTint, 0.52, 0.78, 0.16, 0.3, 0.08, false);
+  cylY(f, turret, armorOlive, -0.54, 0.72, 0.2, 0.28, 0.14);
+  // Independent thermal viewer (CITV) turret.
+  cylY(f, turret, armorSand, -0.58, 0.84, -0.58, 0.18, 0.3);
+  T(visorTint, [-0.58, 0.88, -0.74], [0.22, 0.14, 0.06], undefined, false);
+  // Pintle-mounted heavy machine gun on commander's ring.
+  T(dark, [0.56, 1.02, -0.18], [0.14, 0.16, 0.62]);
+  cylX(f, turret, steel, 0.56, 1.04, -0.82, 0.032, 0.76, false);
+  T(olive, [0.74, 0.98, -0.18], [0.16, 0.18, 0.22], undefined, false);
+
+  // Dual 4-barrel smoke grenade dischargers + twin whip comms antennas.
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      cylX(f, turret, gun, side * (1.1 + i * 0.04), 0.54 + (i % 2) * 0.09, -0.64 - i * 0.07, 0.045, 0.28, false);
+    }
+    cylY(f, turret, nozzle, side * 0.88, 1.56, 1.38, 0.014, 1.85, false);
+  }
+
+  mergeGroup(turret);
+  group.add(turret);
+
+  // Rear turbine overdrive exhaust glow cones.
+  const boostGlows: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const cone = f.part(group, 'cone', f.glow('#ff9842', 0.85), [side * 0.44, 0.94, 3.04], [0.34, 1.05, 0.34], [Math.PI / 2, 0, 0], false);
+    cone.visible = false;
+    cone.userData.noMerge = true;
+    boostGlows.push(cone);
+  }
+
+  mergeGroup(group);
+
+  return { group, wheels, boostGlows, turret };
+}
+
+// ---------------------------------------------------------------------------
+// AH-9 Kestrel Attack Helicopter
+// Tandem-cockpit armored VTOL gunship with spinning 4-blade main & tail rotors,
+// chin 30mm chain gun, stub-wing Hydra rocket pods, and AGM guided missiles.
+// ---------------------------------------------------------------------------
+
+export function createGunshipModel(f: ModelFactory): RaiderModel {
+  const group = new THREE.Group();
+  group.name = 'gunship';
+
+  const dark = f.mat('dark');
+  const gun = f.mat('gun');
+  const steel = f.mat('steel');
+  const nozzle = f.mat('nozzle');
+  const armorOlive = f.mat('armorOlive');
+  const armorSand = f.mat('armorSand');
+  const olive = f.mat('olive');
+  const tan = f.mat('tan');
+  const visorTint = f.mat('visorTint');
+  const glowNavRed = f.glow('#ff3a2d', 1, false);
+  const glowNavGreen = f.glow('#44ee88', 1, false);
+  const glowSearch = f.glow('#fff3d4', 0.95, false);
+  const R = (mat: THREE.Material, pos: V3, size: V3, rot?: V3, shadows = true) => rb(f, group, mat, pos, size, rot, shadows);
+
+  // Narrow-profile faceted armored fuselage (forward is -Z, ground clearance via skids).
+  R(armorOlive, [0, 1.24, -0.1], [1.26, 0.98, 4.1]);
+  R(dark, [0, 0.84, -0.25], [1.06, 0.32, 3.6]);
+  // Tapered avionics nose cone + FLIR/TADS optical targeting turret ball.
+  R(armorOlive, [0, 1.12, -2.55], [0.96, 0.62, 1.18], [0.16, 0, 0]);
+  R(dark, [0, 1.14, -3.22], [0.62, 0.44, 0.48]);
+  f.part(group, 'sphere', dark, [0, 1.12, -3.52], [0.24, 0.22, 0.24], undefined, false);
+  cylX(f, group, visorTint, -0.09, 1.14, -3.72, 0.085, 0.06, false);
+  cylX(f, group, visorTint, 0.09, 1.14, -3.72, 0.065, 0.06, false);
+  R(glowSearch, [0, 0.94, -3.44], [0.16, 0.08, 0.05], undefined, false);
+
+  // Stepped tandem armored cockpit canopy (gunner front, pilot elevated rear).
+  R(visorTint, [0, 1.66, -1.78], [0.88, 0.52, 1.26], [0.34, 0, 0], false);
+  R(visorTint, [0, 1.94, -0.66], [0.98, 0.56, 1.38], [0.06, 0, 0], false);
+  // Structural armored canopy bow frames.
+  R(dark, [0, 1.88, -1.32], [1.02, 0.1, 0.14]);
+  R(dark, [0, 2.22, -0.58], [0.96, 0.12, 1.28]);
+  for (const side of [-1, 1]) {
+    R(dark, [side * 0.48, 1.72, -1.76], [0.08, 0.56, 0.1], [0.34, 0, 0], false);
+    R(dark, [side * 0.51, 1.94, -0.7], [0.08, 0.58, 0.1], undefined, false);
+    // Side avionics EFAB sponsons.
+    R(armorOlive, [side * 0.78, 1.06, -0.68], [0.36, 0.48, 2.55]);
+    R(armorSand, [side * 0.96, 1.06, -0.55], [0.06, 0.24, 1.55], undefined, false);
+  }
+
+  // Chin-mounted 30mm M230 chain gun turret beneath nose.
+  cylY(f, group, dark, 0, 0.64, -2.35, 0.2, 0.22);
+  R(dark, [0, 0.52, -2.42], [0.3, 0.22, 0.52]);
+  cylX(f, group, steel, 0, 0.5, -3.26, 0.048, 1.38);
+  cylX(f, group, nozzle, 0, 0.5, -3.96, 0.062, 0.14, false);
+
+  // Twin high-mounted turboshaft engine nacelles, intake screens & IR exhausts.
+  R(armorOlive, [0, 2.02, 0.44], [1.08, 0.62, 1.85]);
+  for (const side of [-1, 1]) {
+    cylX(f, group, armorOlive, side * 0.74, 1.84, 0.36, 0.34, 1.95);
+    cylX(f, group, dark, side * 0.74, 1.84, -0.65, 0.28, 0.16, false);
+    cylX(f, group, nozzle, side * 0.78, 1.84, 1.42, 0.26, 0.34, false);
+    R(dark, [side * 0.94, 1.84, 1.32], [0.22, 0.3, 0.52], [0, side * 0.2, 0], false);
+  }
+
+  // Swept armored stub wings, 7-tube Hydra rocket pods & 4 under-wing AGM missiles.
+  for (const side of [-1, 1]) {
+    R(armorOlive, [side * 1.48, 1.38, -0.22], [1.75, 0.18, 0.94], [0.06, side * 0.12, side * -0.14]);
+    // Outer wingtip navigation beacons (red port, green starboard).
+    R(side < 0 ? glowNavRed : glowNavGreen, [side * 2.38, 1.28, -0.14], [0.1, 0.09, 0.14], undefined, false);
+    // Inboard 7-tube 70mm Hydra rocket pod.
+    cylX(f, group, olive, side * 1.32, 1.06, -0.24, 0.22, 1.42);
+    cylX(f, group, dark, side * 1.32, 1.06, -0.96, 0.2, 0.06, false);
+    cylX(f, group, nozzle, side * 1.32, 1.06, 0.48, 0.19, 0.08, false);
+    // Outboard twin AGM guided anti-armor missiles on wing pylon.
+    R(dark, [side * 1.95, 1.18, -0.22], [0.14, 0.22, 0.76], undefined, false);
+    for (const mx of [-0.14, 0.14]) {
+      const x = side * 1.95 + mx;
+      cylX(f, group, dark, x, 0.98, -0.28, 0.068, 1.36);
+      cylX(f, group, tan, x, 0.98, -0.68, 0.072, 0.14, false);
+      f.part(group, 'cone', steel, [x, 0.98, -1.04], [0.065, 0.18, 0.065], [-Math.PI / 2, 0, 0], false);
+      R(dark, [x, 0.98, 0.28], [0.22, 0.02, 0.22], undefined, false);
+      R(dark, [x, 0.98, 0.28], [0.02, 0.22, 0.22], undefined, false);
+    }
+  }
+
+  // Tapered tail boom, dorsal spine, horizontal stabilator & swept vertical tail fin.
+  R(armorOlive, [0, 1.48, 2.74], [0.56, 0.56, 2.75], [-0.04, 0, 0]);
+  R(armorOlive, [0, 1.56, 4.42], [0.36, 0.42, 1.4], [-0.02, 0, 0]);
+  R(armorSand, [0, 1.82, 2.7], [0.26, 0.12, 2.4], undefined, false);
+  // Swept vertical tail fin + horizontal stabilator wings.
+  R(armorOlive, [0, 2.18, 4.92], [0.18, 1.38, 0.96], [-0.34, 0, 0]);
+  R(armorSand, [0, 2.76, 5.14], [0.2, 0.22, 0.72], [-0.2, 0, 0], false);
+  R(armorOlive, [0, 1.62, 4.28], [1.96, 0.1, 0.52]);
+  R(glowNavRed, [0, 2.9, 5.2], [0.1, 0.12, 0.1], undefined, false);
+
+  // Armored twin tubular landing skids and struts.
+  for (const side of [-1, 1]) {
+    cylX(f, group, dark, side * 1.05, 0.16, -0.2, 0.075, 3.35);
+    R(steel, [side * 1.05, 0.26, -1.96], [0.13, 0.12, 0.34], [0.5, 0, 0], false);
+    R(dark, [side * 0.8, 0.52, -1.0], [0.12, 0.78, 0.14], [0, 0, side * 0.42]);
+    R(dark, [side * 0.8, 0.52, 0.66], [0.12, 0.78, 0.14], [0, 0, side * 0.42]);
+  }
+
+  // Main 4-blade composite rotor assembly (rotates around Y in engine.ts).
+  cylY(f, group, steel, 0, 2.46, 0.0, 0.15, 0.56);
+  const mainRotor = new THREE.Group();
+  mainRotor.name = 'gunship-main-rotor';
+  mainRotor.position.set(0, 2.76, 0.0);
+  cylY(f, mainRotor, dark, 0, 0, 0, 0.26, 0.22);
+  f.part(mainRotor, 'sphere', armorOlive, [0, 0.16, 0], [0.3, 0.16, 0.3], undefined, false);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const bx = Math.sin(a);
+    const bz = Math.cos(a);
+    rb(f, mainRotor, dark, [bx * 2.15, 0.02, bz * 2.15], [0.24, 0.036, 4.05], [0, a, 0], false);
+    rb(f, mainRotor, armorSand, [bx * 3.95, 0.024, bz * 3.95], [0.25, 0.04, 0.34], [0, a, 0], false);
+  }
+  // Subtle translucent rotor-wash blur disc.
+  const discMat = new THREE.MeshBasicMaterial({
+    color: '#222830',
+    transparent: true,
+    opacity: 0.16,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  f.extraMats.push(discMat);
+  const rotorDisc = new THREE.Mesh(new THREE.RingGeometry(0.45, 4.1, 28), discMat);
+  f.extraGeos.push(rotorDisc.geometry);
+  rotorDisc.rotation.x = -Math.PI / 2;
+  rotorDisc.position.y = 0.01;
+  rotorDisc.userData.noMerge = true;
+  mainRotor.add(rotorDisc);
+  mergeGroup(mainRotor);
+  group.add(mainRotor);
+
+  // Tail 4-blade X-pattern anti-torque rotor assembly (rotates around X in engine.ts).
+  const tailRotor = new THREE.Group();
+  tailRotor.name = 'gunship-tail-rotor';
+  tailRotor.position.set(0.26, 2.38, 4.96);
+  cylXAxis(f, tailRotor, steel, -0.06, 0, 0, 0.08, 0.24, false);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    rb(f, tailRotor, dark, [0.04, Math.cos(a) * 0.44, Math.sin(a) * 0.44], [0.03, 0.82, 0.11], [a, 0, 0], false);
+  }
+  mergeGroup(tailRotor);
+  group.add(tailRotor);
+
+  // Twin side turboshaft exhaust heat plumes (toggled on boost).
+  const boostGlows: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const cone = f.part(group, 'cone', f.glow('#ff9c48', 0.8), [side * 0.8, 1.84, 1.82], [0.24, 0.95, 0.24], [Math.PI / 2, 0, 0], false);
+    cone.visible = false;
+    cone.userData.noMerge = true;
+    boostGlows.push(cone);
+  }
+
+  mergeGroup(group);
+
+  return { group, wheels: [], boostGlows, rotors: [mainRotor, tailRotor] };
+}
+

@@ -41,14 +41,26 @@ export class Volumetrics {
   private readonly timeOffset: number;
 
   constructor(parent: THREE.Object3D, theme: MapTheme, quality: Quality, halfSize: number, overrides?: RenderOverrides) {
-    this.timeOffset = theme === 'frost' ? 1.3 : theme === 'citadel' ? 2.1 : 0.4;
+    this.timeOffset = theme === 'frost' ? 1.3 : theme === 'citadel' ? 2.1 : theme === 'harbor' ? 1.7 : 0.4;
     const profile = resolveRenderProfile(quality, undefined, undefined, overrides);
     if (profile.volumetricShafts <= 0) return;
 
     const cfg = TUNING_CONFIG.postfx.volumetricFog;
     const strength = Math.max(0, cfg.strength);
-    const sunTint = theme === 'citadel' ? '#9fb6ff' : theme === 'frost' ? '#e8f4ff' : theme === 'forge' ? '#ffd9a6' : '#ffd3a1';
-    const accent = theme === 'citadel' ? '#a98cff' : theme === 'forge' ? '#ffc46b' : theme === 'frost' ? '#bfe9ff' : '#ffbe86';
+    const sunTint =
+      theme === 'citadel' ? '#9fb6ff'
+      : theme === 'frost' ? '#e8f4ff'
+      : theme === 'forge' ? '#ffd9a6'
+      : theme === 'desert' ? '#ffe0ae'
+      : theme === 'harbor' ? '#c8d6e2'
+      : '#ffd3a1';
+    const accent =
+      theme === 'citadel' ? '#a98cff'
+      : theme === 'forge' ? '#ffc46b'
+      : theme === 'frost' ? '#bfe9ff'
+      : theme === 'desert' ? '#e7bd84'
+      : theme === 'harbor' ? '#9cb2c4'
+      : '#ffbe86';
 
     this.shaftTex = makeShaftTexture();
     const ultra = String(quality) === 'ultra';
@@ -153,7 +165,13 @@ export class Volumetrics {
       this.dustTex = makeDustTexture();
       this.dustMat = new THREE.PointsMaterial({
         map: this.dustTex,
-        color: new THREE.Color(theme === 'citadel' ? '#c9b9ff' : theme === 'forge' ? '#ffe0ad' : '#fff1da'),
+        color: new THREE.Color(
+          theme === 'citadel' ? '#c9b9ff'
+          : theme === 'forge' ? '#ffe0ad'
+          : theme === 'desert' ? '#f2d9b1'
+          : theme === 'harbor' ? '#cfdce6'
+          : '#fff1da',
+        ),
         size: 0.15,
         transparent: true,
         opacity: 0,

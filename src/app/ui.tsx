@@ -1,4 +1,5 @@
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -19,6 +20,7 @@ import {
   TEAM_COLORS,
   TEAM_NAMES,
 } from '../../shared/weapons';
+import { EMBLEM_NAMES, emblemSvg } from './emblemArt';
 import type { ToastItem } from './types';
 
 export function LogoMark({ size = 34 }: { size?: number }) {
@@ -136,20 +138,26 @@ export function EmblemBadge({
   size?: number;
   className?: string;
 }) {
+  const name = EMBLEM_NAMES[emblem] ?? 'Operator emblem';
   return (
     <span
-      className={`emblem-badge ${className}`}
+      className={`emblem-badge ${className}`.trim()}
       style={
         {
           width: size,
           height: size,
-          fontSize: Math.round(size * 0.46),
           '--emblem-color': color,
         } as CSSProperties
       }
-      aria-hidden="true"
+      role="img"
+      aria-label={`${name} emblem`}
+      title={name}
     >
-      <span>{emblem}</span>
+      <span
+        className="emblem-badge-art"
+        aria-hidden="true"
+        dangerouslySetInnerHTML={{ __html: emblemSvg(emblem, 'emblem-art emblem-badge-svg') }}
+      />
     </span>
   );
 }
@@ -303,7 +311,7 @@ export function Modal({
     };
   }, [onClose]);
 
-  return (
+  const content = (
     <div
       className="modal-backdrop"
       role="presentation"
@@ -326,6 +334,10 @@ export function Modal({
       </div>
     </div>
   );
+  // Render at the document root so fixed modals are never clipped by a menu
+  // or HUD stacking context and always sit above the footer, credit and HUD.
+  if (typeof document === 'undefined' || !document.body) return content;
+  return createPortal(content, document.body);
 }
 
 // ---------- Toasts ----------

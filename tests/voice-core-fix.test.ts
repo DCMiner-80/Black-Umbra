@@ -168,12 +168,13 @@ function installWindow(options: { embedded?: boolean; policyBlocked?: boolean } 
   return { win, gum };
 }
 
-function makeClient(selfId = 'a') {
+function makeClient(selfId = 'a', iceServers?: RTCIceServer[]) {
   const signals: Array<{ to: string; data: unknown }> = [];
   const presence: Array<{ muted: boolean; speaking: boolean }> = [];
   const peerStates: Array<Record<string, string>> = [];
   const states: Array<{ state: string; error: string | null }> = [];
   const client = new VoiceClient({
+    ...(iceServers ? { iceServers } : {}),
     selfId,
     sendSignal: (to, data) => signals.push({ to, data }),
     sendPresence: (muted, speaking) => presence.push({ muted, speaking }),
@@ -297,6 +298,28 @@ describe('VoiceClient microphone startup', () => {
 });
 
 describe('VoiceClient peer connection resilience', () => {
+  it('adds TURN relay servers from the game server to peer connections', async () => {
+    installWindow();
+    const { client } = makeClient('a', [
+      { urls: 'turn:relay.example:443?transport=tcp', username: 'relay-user', credential: 'relay-pass' },
+    ]);
+    client.setPeers(['b']);
+    await client.enable();
+
+    const pc = MockPeerConnection.instances[0];
+    const servers = pc.config.iceServers ?? [];
+    const urls = servers.flatMap((server) => (Array.isArray(server.urls) ? server.urls : [server.urls]));
+    expect(urls).toContain('stun:stun.l.google.com:19302');
+    expect(urls).toContain('turn:relay.example:443?transport=tcp');
+    const relay = servers.find((server) => {
+      const list = Array.isArray(server.urls) ? server.urls : [server.urls];
+      return list.includes('turn:relay.example:443?transport=tcp');
+    });
+    expect(relay?.username).toBe('relay-user');
+    expect(relay?.credential).toBe('relay-pass');
+    client.destroy();
+  });
+
   it('uses backup STUN servers and never the retired Open Relay TURN host', async () => {
     installWindow();
     const { client } = makeClient('a');

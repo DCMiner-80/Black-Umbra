@@ -443,10 +443,19 @@
 .bu-roster-row.dead { opacity: 0.44; }
 .bu-roster-row.dead .bu-rr-kd { color: #ff8a78; }
 .bu-rr-emblem {
-  width: 14px;
-  text-align: center;
-  font-size: 11px;
+  width: 17px;
+  height: 17px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
+  color: inherit;
+}
+.bu-rr-emblem svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  filter: drop-shadow(0 0 4px currentColor);
 }
 .bu-rr-name {
   flex: 1 1 auto;
@@ -571,6 +580,78 @@
   font-size: 7.5px;
   letter-spacing: 0.1em;
   color: #e3b8ff;
+}
+
+/* ---------- Vehicle wreck respawn tracker ---------- */
+.bu-vehicle-respawn {
+  position: absolute;
+  top: 312px;
+  left: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 208px;
+  pointer-events: none;
+}
+.bu-vehicle-respawn[hidden] { display: none; }
+.bu-wreck-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  background: linear-gradient(90deg, rgba(5, 12, 19, 0.84), rgba(5, 12, 19, 0.32));
+  border-left: 2px solid #ffb25c;
+  font-family: 'Orbitron', sans-serif;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #ffe9c4;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+  animation: buFeedIn 0.18s ease-out;
+}
+.bu-wreck-row[hidden] { display: none; }
+.bu-wreck-mark {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  background: #ffb25c;
+  transform: rotate(45deg);
+  box-shadow: 0 0 8px rgba(255, 150, 70, 0.6);
+}
+.bu-wreck-name { color: #fff3d6; }
+.bu-wreck-label { color: rgba(225, 235, 240, 0.62); font-size: 8px; letter-spacing: 0.12em; }
+.bu-wreck-timer { margin-left: auto; color: #ffcf8a; font-variant-numeric: tabular-nums; }
+.bu-wreck-row.is-ready { border-left-color: #8be28b; }
+.bu-wreck-row.is-ready .bu-wreck-mark { background: #8be28b; box-shadow: 0 0 8px rgba(139, 226, 139, 0.55); }
+.bu-wreck-row.is-ready .bu-wreck-timer { color: #b9ffe6; }
+.bu-kf-row.bu-kf-vehicle { border-right-color: #ffb25c; }
+.bu-kf-row.bu-kf-vehicle.is-respawned { border-right-color: #8be28b; }
+.bu-kf-vname {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #fff3d6;
+}
+.bu-kf-veta {
+  font-family: 'Orbitron', sans-serif;
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: #ffcf8a;
+}
+.bu-kf-row.bu-kf-vehicle.is-respawned .bu-kf-weapon {
+  color: #b9ffe6;
+  border-color: rgba(139, 226, 139, 0.35);
+}
+@media (max-width: 1180px) {
+  .bu-vehicle-respawn { width: 184px; }
+}
+@media (max-width: 940px) {
+  .bu-vehicle-respawn { top: 146px; left: 14px; width: 170px; }
+}
+@media (max-width: 700px) {
+  .bu-vehicle-respawn { width: 152px; }
+  .bu-wreck-row { font-size: 8px; padding: 3px 7px; }
 }
 
 /* ---------- Announcements, medals, popups ---------- */
@@ -906,7 +987,9 @@
   letter-spacing: 0.12em;
   color: #f2fcff;
 }
-.bu-emblem { font-size: 13px; text-shadow: 0 0 8px currentColor; }
+.bu-emblem { display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 19px; flex: 0 0 auto; text-shadow: 0 0 8px currentColor; }
+.bu-emblem svg { width: 18px; height: 18px; display: block; filter: drop-shadow(0 0 5px currentColor); }
+.bu-hud.skybike .bu-veh-hint { color: rgba(242, 214, 170, 0.9); }
 .bu-player-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -979,6 +1062,9 @@
 .bu-gear-item b { color: #ffffff; margin-left: 2px; }
 .bu-gear-item.empty { opacity: 0.38; }
 .bu-gear-item kbd { font-size: 9px; min-width: 16px; padding: 0 4px; margin-right: 2px; }
+.bu-gear-moab { display: none; color: #ffd9a0; }
+.bu-hud.skybike .bu-gear-item.bu-gear-frag { display: none; }
+.bu-hud.skybike .bu-gear-item.bu-gear-moab { display: inline-flex; align-items: center; }
 
 .bu-radar-wrap {
   width: 154px;
@@ -1258,6 +1344,10 @@
   color: #f0dcb4;
   border-color: rgba(214, 179, 122, 0.62);
 }
+.bu-veh-flight-state[data-state="landed"] {
+  color: #d9efd4;
+  border-color: rgba(159, 191, 154, 0.55);
+}
 
 .bu-veh-lock {
   display: none;
@@ -1536,6 +1626,9 @@
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
 }
 .bu-np-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 1px 6px 2px;
   font-size: 12px;
   font-weight: 700;
@@ -1547,6 +1640,9 @@
 }
 .bu-nameplate.enemy .bu-np-name { color: #ffc0ad; }
 .bu-nameplate.ally .bu-np-name { color: #bdf4ff; }
+.bu-np-emblem { display: inline-flex; flex: 0 0 auto; width: 13px; height: 13px; }
+.bu-np-emblem svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 0 3px currentColor); }
+.bu-np-name-text { line-height: 1.15; }
 .bu-np-bars { width: 64px; }
 .bu-np-bar {
   height: 3px;
@@ -1752,6 +1848,10 @@
 }
 .bu-pause-card {
   width: min(660px, 92vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: clamp(22px, 3.4vw, 38px);
   text-align: center;
   background: linear-gradient(155deg, rgba(10, 18, 28, 0.96), rgba(5, 11, 18, 0.92));
@@ -1793,6 +1893,187 @@
   justify-content: center;
   flex-wrap: wrap;
   gap: 12px;
+}
+.bu-pause-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 160px;
+  overflow: auto;
+  margin: 0 0 16px;
+  padding: 8px 10px;
+  text-align: left;
+  background: rgba(4, 10, 16, 0.56);
+  border: 1px solid rgba(140, 215, 240, 0.13);
+}
+.bu-pause-roster:empty {
+  display: none;
+}
+.bu-pause-roster-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: rgba(186, 218, 232, 0.72);
+}
+.bu-pause-member {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bu-pause-member-name {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+  color: #e9f7ff;
+}
+.bu-pause-member-btn {
+  pointer-events: auto;
+  padding: 4px 9px;
+  font: 700 10px/1.2 'Rajdhani', sans-serif;
+  letter-spacing: 0.08em;
+  color: rgba(225, 240, 248, 0.88);
+  background: rgba(16, 29, 42, 0.9);
+  border: 1px solid rgba(140, 215, 240, 0.26);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.bu-pause-member-btn:hover,
+.bu-pause-member-btn:focus-visible {
+  border-color: rgba(125, 249, 255, 0.7);
+  color: #fff;
+}
+.bu-pause-member-btn.is-on {
+  color: #ffd694;
+  border-color: rgba(255, 180, 84, 0.55);
+}
+.bu-pause-member-btn.danger {
+  color: #ff9d8c;
+  border-color: rgba(255, 110, 92, 0.5);
+}
+
+/* ---------- Touch controls (phones and tablets) ---------- */
+.bu-touch {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+}
+.bu-hud.touch-on.locked:not(.paused):not(.briefing-open):not(.results) .bu-touch {
+  display: block;
+}
+.bu-touch-look {
+  position: absolute;
+  left: 38%;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+.bu-touch-stick {
+  position: absolute;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  z-index: 2;
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: none;
+  background: radial-gradient(circle, rgba(24, 42, 58, 0.42), rgba(6, 14, 22, 0.55));
+  border: 1px solid rgba(140, 215, 240, 0.35);
+  box-shadow: inset 0 0 22px rgba(98, 232, 255, 0.1);
+}
+.bu-touch-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  background: rgba(125, 249, 255, 0.28);
+  border: 1px solid rgba(125, 249, 255, 0.7);
+  box-shadow: 0 0 14px rgba(98, 232, 255, 0.25);
+}
+.bu-touch-buttons {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(54px, 64px));
+  gap: 7px;
+  pointer-events: none;
+}
+.bu-touch-buttons button {
+  pointer-events: auto;
+  touch-action: none;
+  min-height: 46px;
+  padding: 6px 4px;
+  font: 700 10px/1.1 'Rajdhani', sans-serif;
+  letter-spacing: 0.06em;
+  color: #eafcff;
+  background: rgba(8, 18, 28, 0.62);
+  border: 1px solid rgba(140, 215, 240, 0.4);
+  border-radius: 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+.bu-touch-buttons button:active {
+  background: rgba(98, 232, 255, 0.28);
+  border-color: rgba(125, 249, 255, 0.8);
+}
+.bu-touch-buttons button[data-touch="fire"] {
+  border-color: rgba(255, 180, 84, 0.6);
+  color: #ffe3bd;
+}
+.bu-touch-buttons button[data-touch="moab"] {
+  border-color: rgba(255, 110, 92, 0.65);
+  color: #ffd0c8;
+}
+.bu-touch-buttons button[data-touch="pause"] {
+  border-color: rgba(255, 255, 255, 0.5);
+  color: #ffffff;
+}
+
+@media (max-width: 760px), (max-height: 540px) {
+  .bu-pause-card {
+    max-height: 94vh;
+    padding: 16px 14px;
+  }
+  .bu-pause-title {
+    font-size: clamp(30px, 7vw, 42px);
+  }
+  .bu-pause-sub {
+    margin-bottom: 10px;
+    font-size: 14px;
+  }
+  .bu-pause-controls {
+    margin-bottom: 12px;
+    padding: 8px 10px;
+    font-size: 11px;
+  }
+  .bu-touch-stick {
+    width: 100px;
+    height: 100px;
+  }
+  .bu-touch-buttons {
+    grid-template-columns: repeat(3, minmax(46px, 54px));
+    gap: 5px;
+  }
+  .bu-touch-buttons button {
+    min-height: 40px;
+    font-size: 9px;
+  }
 }
 
 /* ---------- Animations ---------- */
@@ -1862,6 +2143,13 @@
   .bu-timer { font-size: 22px; }
   .bu-score-num { font-size: 26px; }
   .bu-brief-note { margin-left: 0; }
+  .bu-touch-stick { width: 100px; height: 100px; }
+  .bu-touch-buttons { grid-template-columns: repeat(3, minmax(48px, 56px)); gap: 6px; }
+  .bu-touch-buttons button { min-height: 42px; font-size: 9px; }
+  .bu-hud.touch-on .bu-bottomright,
+  .bu-hud.touch-on .bu-bottomleft { opacity: 0.82; }
+  .bu-hud.touch-on .bu-roster { display: none; }
+  .bu-pause-card { max-height: 92vh; overflow-y: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bu-link-rings i,
@@ -2382,5 +2670,33 @@
   .bu-objective { top: 122px; }
   .bu-killfeed { top: 168px; }
   .bu-dev-badge { bottom: 240px; }
+}
+
+/* Vehicle wreck respawn timers and rebuild feed. */
+.bu-vehicle-respawn { top: 312px; }
+.bu-wreck-row {
+  background: linear-gradient(90deg, rgba(13, 14, 14, 0.88), rgba(13, 14, 14, 0.42));
+  border-left-color: var(--hud-sand);
+  color: var(--hud-bone);
+  text-shadow: none;
+  animation: none;
+}
+.bu-wreck-mark { background: var(--hud-sand); box-shadow: none; }
+.bu-wreck-name { color: var(--hud-bone); }
+.bu-wreck-label { color: var(--hud-dim); letter-spacing: 0.1em; }
+.bu-wreck-timer { color: var(--hud-sand); }
+.bu-wreck-row.is-ready { border-left-color: #9fbf9a; }
+.bu-wreck-row.is-ready .bu-wreck-mark { background: #9fbf9a; box-shadow: none; }
+.bu-wreck-row.is-ready .bu-wreck-timer { color: #cfe3c9; }
+.bu-kf-row.bu-kf-vehicle { border-right-color: var(--hud-sand); }
+.bu-kf-row.bu-kf-vehicle.is-respawned { border-right-color: #9fbf9a; }
+.bu-kf-vname { color: var(--hud-bone); }
+.bu-kf-veta { color: var(--hud-sand); }
+.bu-kf-row.bu-kf-vehicle.is-respawned .bu-kf-weapon {
+  color: #cfe3c9;
+  border-color: rgba(159, 191, 154, 0.38);
+}
+@media (max-width: 940px) {
+  .bu-vehicle-respawn { top: 168px; }
 }
 
